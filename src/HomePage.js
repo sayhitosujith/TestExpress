@@ -1,12 +1,9 @@
 import "./App.css";
-import "slick-carousel/slick/slick.css";
-import "slick-carousel/slick/slick-theme.css";
-import { Fragment, useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { FaChevronUp, FaChevronLeft, FaChevronRight, FaLinkedin } from "react-icons/fa";
 import { FaXTwitter, FaInstagram } from "react-icons/fa6";
 import { MdMenu, MdClose } from "react-icons/md";
 import { useNavigate } from "react-router-dom";
-import Slider from "react-slick";
 import TestExpressMark from "./TestExpressMark";
 import { useBranding } from "./appBranding";
 import PageLoader from "./PageLoader";
@@ -18,10 +15,6 @@ import {
 import { PLANS, addedBy, capabilitiesOf, planKind, priceLabel } from "./plans";
 import { VscArrowRight } from "react-icons/vsc";
 import backendPackageJson from "./Backend/package.json";
-// Light or dark, shared with the rest of the app -- see the note at the top
-// of theme.js. This page used to be 100% hardcoded dark; it now joins the
-// same choice everything else already honours.
-import { useAppTheme } from "./theme";
 
 const Icon = ({ size = 22, children, ...rest }) => (
   <svg
@@ -162,10 +155,241 @@ function CountUp({ value }) {
   return <span ref={ref}>{display}</span>;
 }
 
+// The page's palette: sky blue for actions and accents, deep navy for headings
+// and the dark band. Light only, by decision -- the toggle no longer applies here.
+const SKY = "#0ea5e9";
+const SKY_DEEP = "#0284c7";
+const NAVY = "#0b3b5c";
+
+// Pastel card colours for the plan carousel, cycled by position. Each dot under
+// the carousel takes its card's colour, so a dot says which card it stands for.
+const PLAN_TONES = [
+  { from: "#e0f2fe", to: "#7dd3fc", border: "#38bdf8", dot: "#38bdf8" },
+  { from: "#f1f5f9", to: "#cbd5e1", border: "#94a3b8", dot: "#cbd5e1" },
+  { from: "#ede9fe", to: "#c4b5fd", border: "#a78bfa", dot: "#b4a7ea" },
+  { from: "#ccfbf1", to: "#99f6e4", border: "#2dd4bf", dot: "#a5e7ee" },
+  { from: "#fef3c7", to: "#e7d3a8", border: "#d6b46a", dot: "#e2d3a8" },
+];
+
+const IconGem = (p) => (
+  <Icon {...p}><path d="M6 3h12l3 6-9 12L3 9l3-6z" /><path d="M3 9h18M9 3l-1.5 6L12 21M15 3l1.5 6L12 21" /></Icon>
+);
+
+/** A centred section title in the page's style: navy heading, italic sky tagline, muted lead. */
+function SectionHeading({ title, tagline, children }) {
+  return (
+    <div className="sr text-center mb-12 max-w-2xl mx-auto">
+      <h2
+        className="font-black tracking-tight leading-tight"
+        style={{ color: NAVY, fontSize: "clamp(1.9rem, 4.5vw, 2.8rem)", textShadow: "0 6px 18px rgba(11,59,92,0.16)" }}
+      >
+        {title}
+      </h2>
+      {tagline && <p className="mt-2 text-lg italic font-semibold" style={{ color: SKY }}>{tagline}</p>}
+      {children && <p className="mt-4 text-[15px] leading-relaxed text-[#475569]">{children}</p>}
+    </div>
+  );
+}
+
+/**
+ * The three engines as a stacked deck: the front card in full, the next two
+ * fanned behind it. Swipe (or use the arrows / dots) to bring the next one
+ * forward. Built by hand rather than with a carousel library because the
+ * stacked look is the point, and three cards need no virtualisation.
+ */
+function EngineDeck({ engines, onTry }) {
+  const [active, setActive] = useState(0);
+  const touchX = useRef(null);
+  const count = engines.length;
+  const go = (step) => setActive((current) => (current + step + count) % count);
+
+  return (
+    <div className="max-w-md mx-auto">
+      <div
+        className="relative"
+        onTouchStart={(e) => { touchX.current = e.touches[0].clientX; }}
+        onTouchEnd={(e) => {
+          if (touchX.current === null) return;
+          const dx = e.changedTouches[0].clientX - touchX.current;
+          touchX.current = null;
+          if (Math.abs(dx) > 40) go(dx < 0 ? 1 : -1);
+        }}
+      >
+        {/* The two cards behind, drawn first so the front one covers them. */}
+        {[2, 1].map((depth) => {
+          const engine = engines[(active + depth) % count];
+          return (
+            <div
+              key={`back-${depth}`}
+              aria-hidden="true"
+              className="absolute inset-0 rounded-[28px] bg-white shadow-lg overflow-hidden transition-transform duration-500"
+              style={{
+                transform: `rotate(${depth === 1 ? -5 : 5}deg) translateY(${depth * 6}px) scale(${1 - depth * 0.03})`,
+                zIndex: 3 - depth,
+              }}
+            >
+              <div className="h-40" style={{ background: `linear-gradient(135deg, ${SKY} 0%, ${NAVY} 100%)`, opacity: 0.85 }} />
+              <div className="p-6 text-sm font-black uppercase" style={{ color: NAVY }}>{engine.name}</div>
+            </div>
+          );
+        })}
+
+        {(() => {
+          const { name, tag, Icon: EngineIcon, blurb, limit } = engines[active];
+          return (
+            <div key={name} className="relative z-10 rounded-[28px] bg-white shadow-2xl overflow-hidden" style={{ animation: "deckIn .45s ease both" }}>
+              <div className="h-40 flex items-center justify-center text-white" style={{ background: `linear-gradient(135deg, ${SKY} 0%, ${NAVY} 100%)` }}>
+                <EngineIcon size={64} />
+              </div>
+              <div className="p-6">
+                <h3 className="text-2xl font-black uppercase tracking-tight" style={{ color: NAVY }}>{name}</h3>
+                <div className="mt-1 flex items-center justify-between">
+                  <span className="text-sm font-semibold uppercase tracking-wide text-[#64748b]">{tag}</span>
+                  <span className="text-sm font-semibold" style={{ color: SKY }}>&larr; Swipe</span>
+                </div>
+                <p className="mt-4 text-sm leading-relaxed text-[#475569]">{blurb}</p>
+                <p className="mt-3 flex items-start gap-2 text-xs leading-snug text-[#64748b]">
+                  <span className="mt-0.5" style={{ color: SKY }}><IconShield size={14} /></span>
+                  {limit}
+                </p>
+                <button
+                  onClick={() => onTry(name)}
+                  className="mt-5 w-full rounded-full border-2 border-[#e2e8f0] py-3 text-sm font-semibold text-[#0f172a] hover:border-[#0ea5e9] hover:text-[#0284c7] transition-colors"
+                >
+                  Try the {name.toLowerCase()} engine
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </div>
+
+      <div className="mt-8 flex items-center justify-center gap-4">
+        <button onClick={() => go(-1)} aria-label="Previous engine" className="w-10 h-10 rounded-full flex items-center justify-center bg-white shadow border border-[#e2e8f0] text-[#0b3b5c] hover:text-[#0284c7]">
+          <FaChevronLeft size={13} />
+        </button>
+        {engines.map((engine, i) => (
+          <button
+            key={engine.name}
+            onClick={() => setActive(i)}
+            aria-label={`Show the ${engine.name} engine`}
+            className="w-3 h-3 rounded-full transition-all"
+            style={{ background: i === active ? SKY : "#cbd5e1", transform: i === active ? "scale(1.3)" : "none" }}
+          />
+        ))}
+        <button onClick={() => go(1)} aria-label="Next engine" className="w-10 h-10 rounded-full flex items-center justify-center bg-white shadow border border-[#e2e8f0] text-[#0b3b5c] hover:text-[#0284c7]">
+          <FaChevronRight size={13} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The plans as a swipeable row of cards (native scroll-snap, so touch, trackpad
+ * and keyboard scrolling all work without a library), with arrows and one
+ * coloured dot per card. Every figure still comes from the catalogue.
+ */
+function PlanCarousel({ onChoose }) {
+  const track = useRef(null);
+  const [active, setActive] = useState(0);
+
+  const cardStep = () => {
+    const first = track.current?.firstElementChild;
+    return first ? first.getBoundingClientRect().width + 20 : 1;
+  };
+  const scrollToCard = (i) => track.current?.scrollTo({ left: i * cardStep(), behavior: "smooth" });
+
+  return (
+    <div className="relative">
+      <div
+        ref={track}
+        onScroll={() => setActive(Math.round((track.current?.scrollLeft || 0) / cardStep()))}
+        className="plan-track flex gap-5 overflow-x-auto snap-x snap-mandatory pb-6 px-[7%] sm:px-2"
+      >
+        {PLANS.map((plan, i) => {
+          const tone = PLAN_TONES[i % PLAN_TONES.length];
+          const featured = PLANS.length > 2 && i === 1;
+          const added = addedBy(plan.value);
+          return (
+            <div
+              key={plan.value}
+              className="snap-center shrink-0 w-[86%] sm:w-[46%] lg:w-[31.5%] rounded-[28px] border-2 p-7 flex flex-col text-center shadow-lg"
+              style={{ background: `linear-gradient(150deg, ${tone.from} 0%, ${tone.to} 100%)`, borderColor: tone.border }}
+            >
+              <div className="mx-auto w-16 h-16 rounded-full bg-white/90 shadow flex items-center justify-center" style={{ color: tone.border }}>
+                <IconGem size={30} />
+              </div>
+              <h3 className="mt-4 text-2xl font-black uppercase tracking-wide" style={{ color: NAVY }}>{plan.label || plan.value}</h3>
+              <p className="mt-1 text-xs font-bold uppercase tracking-[0.2em] text-[#64748b]">
+                {planKind(plan) === "corporate" ? "Team edition" : "Personal edition"}
+                {featured ? " · Most used" : ""}
+              </p>
+
+              <div className="mt-5 flex items-end justify-center gap-8">
+                <div>
+                  <div className="text-3xl font-black leading-none" style={{ color: NAVY }}>{capabilitiesOf(plan.value).length}</div>
+                  <div className="mt-1 text-xs text-[#475569]">Capabilities</div>
+                </div>
+                <div>
+                  <div className="text-2xl font-black leading-none" style={{ color: NAVY }}>{priceLabel(plan)}</div>
+                  <div className="mt-1 text-xs text-[#475569]">Price</div>
+                </div>
+              </div>
+
+              <div className="my-5 h-px bg-white/70" />
+              {plan.blurb && <p className="text-sm font-semibold uppercase leading-snug text-[#334155]">{plan.blurb}</p>}
+
+              <button
+                onClick={() => onChoose(plan.value)}
+                className="mt-5 rounded-full py-3 text-sm font-black uppercase tracking-wide text-white shadow-md hover:shadow-lg transition-shadow"
+                style={{ background: `linear-gradient(90deg, ${SKY} 0%, #38bdf8 100%)` }}
+              >
+                Get started
+              </button>
+
+              <ul className="mt-5 space-y-1.5 text-left text-xs text-[#334155]">
+                {i > 0 && <li className="italic text-[#475569]">Everything in {PLANS[i - 1].label || PLANS[i - 1].value}, plus:</li>}
+                {added.map((c) => (
+                  <li key={c.id} className="flex items-start gap-2">
+                    <span className="mt-0.5" style={{ color: NAVY }}><IconCheck size={13} /></span>
+                    <span className="leading-relaxed">{c.label}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+
+      {PLANS.length > 1 && (
+        <>
+          <button onClick={() => scrollToCard(Math.max(0, active - 1))} aria-label="Previous plan" className="absolute left-0 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/90 shadow flex items-center justify-center" style={{ color: SKY_DEEP }}>
+            <FaChevronLeft size={15} />
+          </button>
+          <button onClick={() => scrollToCard(Math.min(PLANS.length - 1, active + 1))} aria-label="Next plan" className="absolute right-0 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/90 shadow flex items-center justify-center" style={{ color: SKY_DEEP }}>
+            <FaChevronRight size={15} />
+          </button>
+          <div className="mt-2 flex items-center justify-center gap-3">
+            {PLANS.map((plan, i) => (
+              <button
+                key={plan.value}
+                onClick={() => scrollToCard(i)}
+                aria-label={`Show the ${plan.label || plan.value} plan`}
+                className="rounded-full transition-all"
+                style={{ width: 14, height: 14, background: i === active ? SKY : PLAN_TONES[i % PLAN_TONES.length].dot, boxShadow: i === active ? "0 0 0 4px #fff, 0 2px 8px rgba(14,165,233,.45)" : "none" }}
+              />
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function Welcome() {
   const navigate = useNavigate();
   const branding = useBranding();
-  const { theme } = useAppTheme();
 
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -367,146 +591,68 @@ function Welcome() {
     },
   ];
 
-  const PrevArrow = ({ onClick }) => (
-    <button
-      onClick={onClick}
-      aria-label="Previous"
-      className="absolute -left-6 top-1/2 -translate-y-1/2 z-20 bg-black/5 dark:bg-white/10 border border-black/15 dark:border-white/20 text-slate-900 dark:text-white w-10 h-10 rounded-full shadow-lg hover:bg-black/10 dark:hover:bg-white/20 transition flex items-center justify-center"
-    >
-      <FaChevronLeft size={14} />
-    </button>
-  );
+  // Icon colours for the About card's rows, alternating gold and sky like the
+  // design this page follows.
+  const aboutTones = ["#eab308", SKY, SKY, "#eab308"];
 
-  const NextArrow = ({ onClick }) => (
-    <button
-      onClick={onClick}
-      aria-label="Next"
-      className="absolute -right-6 top-1/2 -translate-y-1/2 z-20 bg-black/5 dark:bg-white/10 border border-black/15 dark:border-white/20 text-slate-900 dark:text-white w-10 h-10 rounded-full shadow-lg hover:bg-black/10 dark:hover:bg-white/20 transition flex items-center justify-center"
-    >
-      <FaChevronRight size={14} />
-    </button>
-  );
-
-  const engineSliderSettings = {
-    dots: false,
-    infinite: true,
-    speed: 500,
-    slidesToShow: 3,
-    slidesToScroll: 1,
-    autoplay: true,
-    autoplaySpeed: 4500,
-    prevArrow: <PrevArrow />,
-    nextArrow: <NextArrow />,
-    responsive: [
-      { breakpoint: 1024, settings: { slidesToShow: 2 } },
-      { breakpoint: 640, settings: { slidesToShow: 1 } },
-    ],
-  };
+  const scrollToSection = (name) =>
+    document.querySelector(`[data-section="${name}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   return (
     // pb-28 reserves room for the fixed mobile CTA bar at the bottom of the
-    // page (see "Floating CTA" below) -- without it, the bar sits on top of
-    // whatever section happens to be last in view rather than below it,
-    // permanently hiding a slice of real content behind a bar that never
-    // moves. md:pb-0 because that bar is md:hidden and desktop has nothing
-    // fixed to leave room for.
-    <div className={`hp min-h-screen bg-[#f8fafc] dark:bg-[#0b1120] pb-28 md:pb-0 ${theme === "dark" ? "dark" : ""}`}>
+    // page (see "Floating CTA" below); md:pb-0 because that bar is md:hidden.
+    <div className="hp min-h-screen bg-[#f5f8fb] pb-28 md:pb-0">
 
       {/* ── Full-page loader ─────────────────────────────────── */}
       <PageLoader />
 
       {/* ── Animations ───────────────────────────────────────── */}
       <style>{`
-        @keyframes ringSpinCW  { from { transform: rotate(0deg); }   to { transform: rotate(-360deg); } }
-        @keyframes ringSpinCW2 { from { transform: rotate(0deg); }   to { transform: rotate(360deg); } }
-        @keyframes heroFadeUp    { from { opacity: 0; transform: translateY(32px); } to { opacity: 1; transform: translateY(0); } }
-        @keyframes heroFadeRight { from { opacity: 0; transform: translateX(44px); } to { opacity: 1; transform: translateX(0); } }
+        @keyframes heroFadeUp { from { opacity: 0; transform: translateY(32px); } to { opacity: 1; transform: translateY(0); } }
         @keyframes floatUD  { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-12px); } }
-        @keyframes pulseDot { 0%, 100% { box-shadow: 0 0 0 0 rgba(5,150,105,0.5); } 60% { box-shadow: 0 0 0 7px rgba(5,150,105,0); } }
-        /* The recorded-step list types itself in, one row at a time. */
+        @keyframes pulseDot { 0%, 100% { box-shadow: 0 0 0 0 rgba(16,185,129,0.55); } 60% { box-shadow: 0 0 0 7px rgba(16,185,129,0); } }
         @keyframes stepIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+        @keyframes deckIn { from { opacity: 0; transform: translateX(40px) rotate(3deg); } to { opacity: 1; transform: none; } }
+        @keyframes cueBob { 50% { transform: translateY(6px); } }
         .ha1 { animation: heroFadeUp 0.65s ease both; }
         .ha2 { animation: heroFadeUp 0.65s 0.12s ease both; }
         .ha3 { animation: heroFadeUp 0.65s 0.24s ease both; }
-        .ha3b{ animation: heroFadeUp 0.65s 0.30s ease both; }
         .ha4 { animation: heroFadeUp 0.65s 0.36s ease both; }
         .ha5 { animation: heroFadeUp 0.65s 0.48s ease both; }
-        .hi  { animation: heroFadeRight 0.8s 0.22s ease both; }
         .fc1 { animation: floatUD 3.6s ease-in-out infinite; }
         .fc2 { animation: floatUD 3.6s 1.2s ease-in-out infinite; }
-        .fc3 { animation: floatUD 4.2s 0.7s ease-in-out infinite; }
         .pulse-badge { animation: pulseDot 2s ease-in-out infinite; }
+        .cue { animation: cueBob 1.8s ease-in-out infinite; }
         .st1 { animation: stepIn 0.5s 0.60s ease both; }
         .st2 { animation: stepIn 0.5s 0.78s ease both; }
         .st3 { animation: stepIn 0.5s 0.96s ease both; }
         .st4 { animation: stepIn 0.5s 1.14s ease both; }
         .st5 { animation: stepIn 0.5s 1.32s ease both; }
-        .sr   { opacity: 0; transform: translateY(38px);  transition: opacity 0.7s ease, transform 0.7s ease; }
-        .sr-l { opacity: 0; transform: translateX(-38px); transition: opacity 0.7s ease, transform 0.7s ease; }
-        .sr-r { opacity: 0; transform: translateX(38px);  transition: opacity 0.7s ease, transform 0.7s ease; }
-        .sr.sv, .sr-l.sv, .sr-r.sv { opacity: 1; transform: none; }
-        .d1 { transition-delay: 0.08s; }
-        .d2 { transition-delay: 0.16s; }
-        .d3 { transition-delay: 0.24s; }
-        .d4 { transition-delay: 0.32s; }
-        .d5 { transition-delay: 0.40s; }
-        .d6 { transition-delay: 0.48s; }
-        .section-pill {
-          display: inline-block;
-          padding: 6px 16px;
-          border-radius: 999px;
-          font-size: 0.7rem;
-          font-weight: 700;
-          letter-spacing: 0.12em;
-          text-transform: uppercase;
-          /* Light-page default. The dark-mode green (#6ee7b7 on a green wash)
-             fails contrast on white, so light gets its own darker green --
-             see the .dark override below. */
-          color: #15803d;
-          background: rgba(22,163,74,0.10);
-          border: 1px solid rgba(22,163,74,0.28);
-          margin-bottom: 12px;
-        }
-        .dark .section-pill {
-          color: #6ee7b7;
-          background: rgba(16,185,129,0.14);
-          border-color: rgba(16,185,129,0.32);
-        }
+        .sr   { opacity: 0; transform: translateY(38px); transition: opacity 0.7s ease, transform 0.7s ease; }
+        .sr.sv { opacity: 1; transform: none; }
+        .d1 { transition-delay: 0.08s; } .d2 { transition-delay: 0.16s; } .d3 { transition-delay: 0.24s; }
+        .d4 { transition-delay: 0.32s; } .d5 { transition-delay: 0.40s; } .d6 { transition-delay: 0.48s; }
         .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-        /* Where the keyboard is. :focus-visible rather than :focus, so a mouse
-           click never leaves a ring behind it. */
-        .hp button:focus-visible,
-        .hp a:focus-visible,
-        .hp summary:focus-visible {
-          outline: 2px solid #34d399;
-          outline-offset: 3px;
-          border-radius: 14px;
+        /* The plan carousel scrolls sideways; its scrollbar is replaced by the dots. */
+        .plan-track { scrollbar-width: none; }
+        .plan-track::-webkit-scrollbar { display: none; }
+        /* Where the keyboard is: :focus-visible, so a mouse click leaves no ring. */
+        .hp button:focus-visible, .hp a:focus-visible, .hp summary:focus-visible {
+          outline: 2px solid ${SKY}; outline-offset: 3px; border-radius: 14px;
         }
-        /* The questions. A <details> is the whole disclosure — open, close,
-           keyboard, and findable by the browser's own find-in-page once open —
-           so the only work here is hiding the UA marker and turning the chevron. */
         .hp .faq summary { list-style: none; cursor: pointer; }
         .hp .faq summary::-webkit-details-marker { display: none; }
         .hp .faq summary .chev { transition: transform 0.2s ease; }
         .hp .faq[open] summary .chev { transform: rotate(180deg); }
-        /* Respect a stated preference for less motion: the page is decorative
-           animation from top to bottom, and none of it carries meaning. */
         @media (prefers-reduced-motion: reduce) {
-          .ha1,.ha2,.ha3,.ha3b,.ha4,.ha5,.hi,.fc1,.fc2,.fc3,.pulse-badge,
-          .st1,.st2,.st3,.st4,.st5 { animation: none !important; }
-          .sr,.sr-l,.sr-r { opacity: 1 !important; transform: none !important; transition: none !important; }
+          .ha1,.ha2,.ha3,.ha4,.ha5,.fc1,.fc2,.pulse-badge,.cue,.st1,.st2,.st3,.st4,.st5 { animation: none !important; }
+          .sr { opacity: 1 !important; transform: none !important; transition: none !important; }
           .hp .faq summary .chev { transition: none !important; }
         }
       `}</style>
 
-      {/* ── Sticky Nav ───────────────────────────────────────── */}
-      <nav
-        className={`fixed top-0 inset-x-0 z-50 transition-all duration-300 ${
-          scrolled
-            ? "bg-[#f1f5f9] dark:bg-[#0b1120] shadow-md border-b border-black/10 dark:border-white/10"
-            : "bg-[#f1f5f9]/85 dark:bg-[#0b1120]/85 backdrop-blur-md border-b border-black/5 dark:border-white/5"
-        }`}
-      >
+      {/* ── Header ───────────────────────────────────────────── */}
+      <nav className={`fixed top-0 inset-x-0 z-50 bg-white transition-shadow duration-300 ${scrolled ? "shadow-md" : "border-b border-[#e2e8f0]"}`}>
         <div className="max-w-7xl mx-auto px-5 md:px-9 h-20 flex items-center justify-between">
           <button
             onClick={() => {
@@ -516,75 +662,63 @@ function Welcome() {
             className="flex items-center gap-3"
             aria-label={`${branding.name} home`}
           >
-            <TestExpressMark size={34} />
+            <TestExpressMark size={40} />
+            {/* The wordmark an administrator set in Super Admin's User Settings;
+                the drawer and footer read the same field. Two lines like the
+                design: the name in navy, the tagline letter-spaced in sky. */}
             <span className="text-left leading-none">
-              {/* The wordmark an administrator set in Super Admin's User
-                  Settings. The drawer and footer below read the same field, so
-                  a rename reaches every place this page names itself rather
-                  than leaving one header disagreeing with the other two. */}
-              {/* font-black italic tracking-[0.06em] in green is the lockup the
-                  runner and Super Admin already wear. Restated in Tailwind
-                  rather than shared, because those two are drawn from the
-                  runner's theme tokens and this page has none of them; #34d399
-                  is this page's own accent, already carrying the hero word on
-                  the same dark ground. */}
-              <span className="block font-black italic tracking-[0.06em] text-[#16a34a] dark:text-[#34d399] text-lg">{branding.name}</span>
-              <span className="block text-[10px] font-semibold uppercase tracking-[0.14em] text-[#64748b] mt-1">
+              <span className="block font-black text-xl tracking-wide" style={{ color: NAVY }}>{branding.name}</span>
+              <span className="block mt-1.5 text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.12em] sm:tracking-[0.32em] whitespace-nowrap" style={{ color: SKY }}>
                 {branding.tagline}
               </span>
             </span>
           </button>
 
-          {/* No "Open Recorder" here any more. The hero's own call to action
-              is the way in, and a header button that sent a first-time visitor
-              to the sign-in page was offering the product to the one person who
-              cannot use it yet. */}
           <div className="flex items-center gap-3">
-            {/* Hidden below md: three icons plus the hamburger button do not
-                fit beside the logo under ~360px wide, and used to push the
-                button itself off-screen -- the one thing on this row a phone
-                actually needs. The links themselves move into the drawer
-                below rather than disappearing. */}
-            <a
-              href="https://www.linkedin.com/in/test-express-b365b2438"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => trackHomePageCta("nav_linkedin")}
-              aria-label={`${branding.name} on LinkedIn`}
-              className="hidden md:inline-flex p-2 rounded-lg text-[#475569] dark:text-[#cbd5e1] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#16a34a] dark:hover:text-[#34d399] transition-colors"
+            {/* For returning users: /TestRunner sends anyone not signed in to
+                sign in first, so a first-time visitor is still steered to the
+                hero's "Contact us". */}
+            <button
+              onClick={() => {
+                trackHomePageCta("nav_studio");
+                navigate("/TestRunner");
+              }}
+              className="hidden md:inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full uppercase tracking-wide border-2 text-sm font-bold transition-colors hover:text-white"
+              style={{ borderColor: SKY, color: SKY_DEEP }}
+              onMouseEnter={(e) => { e.currentTarget.style.background = SKY; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
             >
-              <FaLinkedin size={20} />
-            </a>
-            {/* Sample URLs — swap for the real profiles once they exist. */}
-            <a
-              href="https://twitter.com/testexpress"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => trackHomePageCta("nav_twitter")}
-              aria-label={`${branding.name} on Twitter`}
-              className="hidden md:inline-flex p-2 rounded-lg text-[#475569] dark:text-[#cbd5e1] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#16a34a] dark:hover:text-[#34d399] transition-colors"
-            >
-              <FaXTwitter size={20} />
-            </a>
-            <a
-              href="https://www.instagram.com/wetestexpress/"
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => trackHomePageCta("nav_instagram")}
-              aria-label={`${branding.name} on Instagram`}
-              className="hidden md:inline-flex p-2 rounded-lg text-[#475569] dark:text-[#cbd5e1] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#16a34a] dark:hover:text-[#34d399] transition-colors"
-            >
-              <FaInstagram size={20} />
-            </a>
+              {branding.name} Studio
+              <VscArrowRight size={15} aria-hidden="true" />
+            </button>
+            {/* Hidden below md: they move into the drawer rather than disappearing. */}
+            {[
+              { href: "https://www.linkedin.com/in/test-express-b365b2438", label: "LinkedIn", track: "nav_linkedin", Glyph: FaLinkedin },
+              // Sample URL — swap for the real profile once it exists.
+              { href: "https://twitter.com/testexpress", label: "Twitter", track: "nav_twitter", Glyph: FaXTwitter },
+              { href: "https://www.instagram.com/wetestexpress/", label: "Instagram", track: "nav_instagram", Glyph: FaInstagram },
+            ].map(({ href, label, track, Glyph }) => (
+              <a
+                key={label}
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => trackHomePageCta(track)}
+                aria-label={`${branding.name} on ${label}`}
+                className="hidden md:inline-flex p-2 rounded-lg text-[#475569] hover:bg-[#e0f2fe] hover:text-[#0284c7] transition-colors"
+              >
+                <Glyph size={20} />
+              </a>
+            ))}
             <button
               onClick={() => {
                 trackHomePageCta("mobile_menu");
                 setMobileMenuOpen(true);
               }}
               aria-label="Open menu"
-              className="md:hidden p-2 rounded-lg text-[#475569] dark:text-[#cbd5e1] hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+              className="md:hidden p-2 rounded-lg text-[#475569] hover:bg-[#e0f2fe] transition-colors"
             >
-              <MdMenu size={24} />
+              <MdMenu size={28} />
             </button>
           </div>
         </div>
@@ -594,17 +728,13 @@ function Welcome() {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-[60] md:hidden">
           <div className="absolute inset-0 bg-black/50" onClick={() => setMobileMenuOpen(false)} />
-          <div className="absolute top-0 right-0 h-full w-72 bg-white dark:bg-[#111a2e] shadow-2xl flex flex-col">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-black/10 dark:border-white/10">
+          <div className="absolute top-0 right-0 h-full w-72 bg-white shadow-2xl flex flex-col">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#e2e8f0]">
               <div className="flex items-center gap-2">
                 <TestExpressMark size={28} />
-                <span className="font-black italic tracking-[0.06em] text-[#16a34a] dark:text-[#34d399]">{branding.name}</span>
+                <span className="font-black tracking-wide" style={{ color: NAVY }}>{branding.name}</span>
               </div>
-              <button
-                onClick={() => setMobileMenuOpen(false)}
-                aria-label="Close menu"
-                className="p-2 rounded-lg text-[#475569] dark:text-[#94a3b8] hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
-              >
+              <button onClick={() => setMobileMenuOpen(false)} aria-label="Close menu" className="p-2 rounded-lg text-[#475569] hover:bg-[#f1f5f9] transition-colors">
                 <MdClose size={22} />
               </button>
             </div>
@@ -617,20 +747,21 @@ function Welcome() {
                     setMobileMenuOpen(false);
                     navigate(item.path);
                   }}
-                  className="w-full text-left px-4 py-3 rounded-xl text-[#475569] dark:text-[#cbd5e1] hover:bg-[rgba(16,185,129,0.12)] hover:text-[#16a34a] dark:hover:text-[#6ee7b7] font-medium text-sm transition-colors"
+                  className="w-full text-left px-4 py-3 rounded-xl text-[#475569] hover:bg-[#e0f2fe] hover:text-[#0284c7] font-medium text-sm transition-colors"
                 >
                   {item.name}
                 </button>
               ))}
             </nav>
-            <div className="p-4 border-t border-black/10 dark:border-white/10 space-y-2">
+            <div className="p-4 border-t border-[#e2e8f0] space-y-2">
               <button
                 onClick={() => {
                   trackHomePageCta("drawer_create_account");
                   setMobileMenuOpen(false);
                   navigate("/NewRegistration");
                 }}
-                className="w-full py-3 rounded-xl border border-black/20 dark:border-white/25 text-slate-900 dark:text-white font-semibold text-sm hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                className="w-full py-3 rounded-full border-2 font-semibold text-sm transition-colors hover:bg-[#e0f2fe]"
+                style={{ borderColor: SKY, color: SKY_DEEP }}
               >
                 Create account
               </button>
@@ -640,44 +771,16 @@ function Welcome() {
                   setMobileMenuOpen(false);
                   navigate("/TestRunner");
                 }}
-                className="w-full py-3 rounded-xl text-white font-semibold text-sm hover:opacity-90 transition-opacity"
-                style={{ background: "#10b981" }}
+                className="w-full py-3 rounded-full uppercase tracking-wide text-white font-semibold text-sm hover:opacity-90 transition-opacity"
+                style={{ background: SKY }}
               >
-                Open Recorder
+                {branding.name} Studio
               </button>
-              {/* Where the social icons hidden from the nav row above land on
-                  a phone -- moved, not dropped. */}
+              {/* The social icons hidden from the header row land here on a phone. */}
               <div className="flex items-center justify-center gap-2 pt-2">
-                <a
-                  href="https://www.linkedin.com/in/test-express-b365b2438"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => trackHomePageCta("nav_linkedin")}
-                  aria-label={`${branding.name} on LinkedIn`}
-                  className="p-2 rounded-lg text-[#475569] dark:text-[#94a3b8] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#16a34a] dark:hover:text-[#34d399] transition-colors"
-                >
-                  <FaLinkedin size={20} />
-                </a>
-                <a
-                  href="https://twitter.com/testexpress"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => trackHomePageCta("nav_twitter")}
-                  aria-label={`${branding.name} on Twitter`}
-                  className="p-2 rounded-lg text-[#475569] dark:text-[#94a3b8] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#16a34a] dark:hover:text-[#34d399] transition-colors"
-                >
-                  <FaXTwitter size={20} />
-                </a>
-                <a
-                  href="https://www.instagram.com/wetestexpress/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => trackHomePageCta("nav_instagram")}
-                  aria-label={`${branding.name} on Instagram`}
-                  className="p-2 rounded-lg text-[#475569] dark:text-[#94a3b8] hover:bg-black/5 dark:hover:bg-white/10 hover:text-[#16a34a] dark:hover:text-[#34d399] transition-colors"
-                >
-                  <FaInstagram size={20} />
-                </a>
+                <a href="https://www.linkedin.com/in/test-express-b365b2438" target="_blank" rel="noopener noreferrer" onClick={() => trackHomePageCta("nav_linkedin")} aria-label={`${branding.name} on LinkedIn`} className="p-2 rounded-lg text-[#475569] hover:bg-[#e0f2fe] hover:text-[#0284c7] transition-colors"><FaLinkedin size={20} /></a>
+                <a href="https://twitter.com/testexpress" target="_blank" rel="noopener noreferrer" onClick={() => trackHomePageCta("nav_twitter")} aria-label={`${branding.name} on Twitter`} className="p-2 rounded-lg text-[#475569] hover:bg-[#e0f2fe] hover:text-[#0284c7] transition-colors"><FaXTwitter size={20} /></a>
+                <a href="https://www.instagram.com/wetestexpress/" target="_blank" rel="noopener noreferrer" onClick={() => trackHomePageCta("nav_instagram")} aria-label={`${branding.name} on Instagram`} className="p-2 rounded-lg text-[#475569] hover:bg-[#e0f2fe] hover:text-[#0284c7] transition-colors"><FaInstagram size={20} /></a>
               </div>
             </div>
           </div>
@@ -685,227 +788,208 @@ function Welcome() {
       )}
 
       {/* ── Hero ─────────────────────────────────────────────── */}
-      <section data-section="hero" className="relative bg-[#f8fafc] dark:bg-[#0b1120] overflow-hidden" style={{ paddingTop: "64px" }}>
-        <div className="absolute -top-40 -right-40 w-[520px] h-[520px] rounded-full pointer-events-none"
-          style={{ background: "radial-gradient(circle, rgba(16,185,129,0.20) 0%, transparent 68%)" }} />
-        <div className="absolute -bottom-24 -left-24 w-[380px] h-[380px] rounded-full pointer-events-none"
-          style={{ background: "radial-gradient(circle, rgba(59,130,246,0.16) 0%, transparent 68%)" }} />
-        <div className="absolute top-24 left-1/3 w-2 h-2 rounded-full bg-green-300 opacity-50 fc1" />
-        <div className="absolute bottom-24 right-1/4 w-3 h-3 rounded-full bg-green-200 opacity-60 fc2" />
+      {/* A soft sky gradient (no photo to license) with everything centred,
+          fading to white at the foot like the design. */}
+      <section
+        data-section="hero"
+        className="relative overflow-hidden text-center"
+        style={{ paddingTop: "80px", background: "linear-gradient(180deg, #bae6fd 0%, #e0f2fe 38%, #f0f9ff 70%, #f5f8fb 100%)" }}
+      >
+        <div className="absolute -top-32 -right-32 w-[460px] h-[460px] rounded-full pointer-events-none" style={{ background: "radial-gradient(circle, rgba(255,255,255,0.75) 0%, transparent 70%)" }} />
+        <div className="absolute top-40 -left-32 w-[380px] h-[380px] rounded-full pointer-events-none" style={{ background: "radial-gradient(circle, rgba(14,165,233,0.18) 0%, transparent 70%)" }} />
 
-        <div className="max-w-7xl mx-auto px-6 md:px-12 py-14 md:py-20">
-          <div className="flex flex-col lg:flex-row items-center gap-12 lg:gap-20">
-
-            {/* Left — Text */}
-            <div className="flex-1 text-center lg:text-left">
-              <div className="ha1 inline-flex items-center gap-2.5 bg-[rgba(16,185,129,0.12)] border border-[rgba(16,185,129,0.32)] text-[#15803d] dark:text-[#6ee7b7] text-xs font-bold px-4 py-2.5 rounded-full mb-6 shadow-sm">
-                <span className="pulse-badge w-2 h-2 bg-green-500 rounded-full inline-block" />
-                Test Smarter &middot; Deliver Faster
-              </div>
-
-              <h1 className="ha2 font-black text-slate-900 dark:text-white leading-[1.08] tracking-tight mb-5"
-                style={{ fontSize: "clamp(2.1rem, 5vw, 3.6rem)" }}>
-                <span className="whitespace-nowrap">Less Code.</span>
-                <br />
-                <span className="relative inline-block text-[#16a34a] dark:text-[#34d399]">
-                  Better Automation
-                  <svg className="absolute -bottom-1.5 left-0 w-full overflow-visible" viewBox="0 0 320 10"
-                    preserveAspectRatio="none" style={{ height: "7px" }}>
-                    <path d="M4,7 Q80,1 160,6 Q240,11 316,4"
-                      stroke={theme === "dark" ? "#a7f3d0" : "#059669"} strokeWidth="3" fill="none" strokeLinecap="round" />
-                  </svg>
-                </span>
-              </h1>
-
-              <p className="ha3 text-[#475569] dark:text-[#94a3b8] text-base md:text-lg leading-relaxed mb-8 max-w-xl mx-auto lg:mx-0">
-              Build, Run and Scale Automated tests with ease - empovering QA Teams to achieve more with {branding.name}
-              </p>
-
-              <div className="ha3b flex flex-wrap items-center justify-center lg:justify-start gap-x-5 gap-y-4 mb-8">
-                {HERO_HIGHLIGHTS.map(({ icon: HighlightIcon, title, detail }, i) => (
-                  <Fragment key={title}>
-                    {i > 0 && <span className="hidden lg:block w-px h-9 bg-black/10 dark:bg-white/10" aria-hidden="true" />}
-                    <div className="flex items-center gap-2.5">
-                      <span className="flex items-center justify-center w-9 h-9 rounded-full shrink-0 bg-[rgba(16,185,129,0.12)] border border-[rgba(16,185,129,0.28)] text-[#34d399]">
-                        <HighlightIcon size={17} />
-                      </span>
-                      <span className="text-left text-xs font-bold leading-tight text-[#0f172a] dark:text-[#e2e8f0]">
-                        {title}
-                        <br />
-                        <span className="font-semibold text-[#475569] dark:text-[#94a3b8]">{detail}</span>
-                      </span>
-                    </div>
-                  </Fragment>
-                ))}
-              </div>
-
-              <div className="ha4 flex flex-wrap items-center justify-center lg:justify-start gap-4 mb-10">
-                <button
-                  onClick={() => {
-                    trackHomePageCta("hero_register");
-                    navigate("/Contact");
-                  }}
-                  className="flex items-center gap-2 font-bold px-7 py-3.5 rounded-2xl text-sm border-2 border-[#34d399] text-[#0b1120] bg-[#34d399] hover:bg-[#10b981] hover:border-[#10b981] hover:shadow-md transition-all duration-200"
-                >
-                  Contact us Today 
-                  <VscArrowRight />
-                </button>
-              </div>
-
-              <div className="ha5 flex flex-wrap items-center justify-center lg:justify-start gap-4 text-sm">
-                <span className="inline-flex items-center gap-1.5 text-[#475569] dark:text-[#94a3b8]">
-                  <IconBrowser size={16} /> Chromium &middot; Firefox &middot; WebKit
-                </span>
-                <span className="w-px h-4 bg-black/15 dark:bg-white/20" />
-                <span className="inline-flex items-center gap-1.5 text-[#475569] dark:text-[#94a3b8]">
-                  <IconMobile size={16} /> Android
-                </span>
-                <span className="w-px h-4 bg-black/15 dark:bg-white/20" />
-                <span className="inline-flex items-center gap-1.5 text-[#16a34a] dark:text-[#34d399] font-semibold">
-                  <IconCode size={16} /> Exports Playwright
-                </span>
-              </div>
-            </div>
-
-            {/* Right — a mock of the recorder, drawn rather than screenshotted so
-                it cannot go stale against the product or cost a request. */}
-            <div className="hi flex-1 relative w-full max-w-[600px] mx-auto lg:mx-0">
-              <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-                style={{ width: "118%", aspectRatio: "1/1", zIndex: 0 }}>
-                <svg viewBox="0 0 72 72" className="w-full h-full" style={{ animation: "ringSpinCW 75s linear infinite" }}>
-                  <circle cx="36" cy="36" r="34" fill="none" stroke="#5b6fd6" strokeWidth="0.4"
-                    strokeLinecap="round" strokeDasharray="0.1 3.1" opacity="0.55" />
-                </svg>
-              </div>
-              <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-                style={{ width: "126%", aspectRatio: "1/1", zIndex: 0 }}>
-                <svg viewBox="0 0 72 72" className="w-full h-full" style={{ animation: "ringSpinCW2 55s linear infinite" }}>
-                  <circle cx="36" cy="36" r="34" fill="none" stroke="#6ee7b7" strokeWidth="0.3"
-                    strokeLinecap="round" strokeDasharray="196 24" opacity="0.75" />
-                </svg>
-              </div>
-
-              {/* The gutter is what the floating cards sit in. Without it they
-                  overlap the window itself and cover the two lines that carry
-                  the point — the URL under test and the run result. */}
-              <div className="relative py-16">
-              <div className="relative rounded-2xl overflow-hidden border border-white/20 bg-[#0f172a] shadow-2xl">
-                {/* Window chrome */}
-                <div className="flex items-center gap-2 px-4 py-3 border-b border-white/10" style={{ background: "#0b1220" }}>
-                  <span className="w-2.5 h-2.5 rounded-full" style={{ background: "#ef4444" }} />
-                  <span className="w-2.5 h-2.5 rounded-full" style={{ background: "#f59e0b" }} />
-                  <span className="w-2.5 h-2.5 rounded-full" style={{ background: "#22c55e" }} />
-                  <span className="mono ml-3 text-[11px] px-2 py-1 rounded-md text-[#7dd3fc] truncate"
-                    style={{ background: "rgba(255,255,255,0.06)" }}>
-                    https://your-app.example/checkout
-                  </span>
-                  <span className="ml-auto inline-flex items-center gap-1.5 text-[10px] font-bold text-red-400">
-                    <span className="w-2 h-2 rounded-full bg-red-500 pulse-badge inline-block" />
-                    REC
-                  </span>
-                </div>
-
-                {/* Recorded steps */}
-                <div className="p-4 space-y-2" style={{ background: "#0f172a" }}>
-                  {[
-                    { c: "#5ff0c4", k: "navigate", v: "/checkout",            cls: "st1" },
-                    { c: "#93c5fd", k: "click",    v: 'button "Continue"',    cls: "st2" },
-                    { c: "#6ee7b7", k: "fill",     v: '#email → {{email}}',   cls: "st3" },
-                    { c: "#93c5fd", k: "click",    v: 'button "Pay now"',     cls: "st4" },
-                    { c: "#5ff0c4", k: "assert",   v: '"Order confirmed"',    cls: "st5" },
-                  ].map((s, i) => (
-                    <div key={s.k + i}
-                      className={`${s.cls} flex items-center gap-3 rounded-lg px-3 py-2`}
-                      style={{ background: "rgba(255,255,255,0.04)" }}>
-                      <span className="mono text-[10px] w-5 text-right" style={{ color: "#475569" }}>{i + 1}</span>
-                      <span className="mono text-[11px] font-bold w-16" style={{ color: s.c }}>{s.k}</span>
-                      <span className="mono text-[11px] truncate" style={{ color: "#cbd5e1" }}>{s.v}</span>
-                    </div>
-                  ))}
-                  <div className="flex items-center justify-between pt-2 mt-1 border-t border-white/5">
-                    <span className="mono text-[10px]" style={{ color: "#64748b" }}>5 steps</span>
-                    <span className="mono text-[10px] font-bold" style={{ color: "#5ff0c4" }}>passed in 4.2s</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Floating cards — anchored in the gutter above and below the
-                  window, not across it. */}
-              <div className="fc1 absolute top-0 left-2 bg-white dark:bg-[#16203a] rounded-2xl px-4 py-3 shadow-lg border border-black/10 dark:border-white/10 flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center text-[#34d399]" style={{ background: "rgba(16,185,129,0.14)" }}>
-                  <IconBrowser size={20} />
-                </div>
-                <div>
-                  <div className="text-xl font-black text-slate-900 dark:text-white leading-none"><CountUp value="3" /></div>
-                  <div className="text-xs text-[#64748b] mt-0.5">Browser engines</div>
-                </div>
-              </div>
-
-              <div className="fc2 absolute bottom-0 right-2 bg-white dark:bg-[#16203a] rounded-2xl px-4 py-3 shadow-lg border border-black/10 dark:border-white/10 flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl flex items-center justify-center text-amber-600" style={{ background: "rgba(245,158,11,0.16)" }}>
-                  <IconHeal size={20} />
-                </div>
-                <div>
-                  <div className="text-sm font-black text-slate-900 dark:text-white leading-none">Self-healing</div>
-                  <div className="text-xs text-[#64748b] mt-0.5">Locators repair themselves</div>
-                </div>
-              </div>
-
-              <div className="fc3 hidden lg:flex absolute top-1/2 -right-10 -translate-y-1/2 bg-white dark:bg-[#16203a] rounded-2xl px-4 py-3 shadow-lg border border-black/10 dark:border-white/10 items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl flex items-center justify-center text-[#34d399]" style={{ background: "rgba(16,185,129,0.14)" }}>
-                  <IconCode size={18} />
-                </div>
-                <div>
-                  <div className="text-sm font-black text-slate-900 dark:text-white leading-none">Playwright</div>
-                  <div className="text-xs text-[#64748b] mt-0.5">Export as code</div>
-                </div>
-              </div>
-              </div>
-            </div>
-
+        <div className="relative max-w-4xl mx-auto px-6 pt-16 md:pt-24">
+          <div className="ha1 inline-flex items-center gap-2.5 bg-white/70 border border-white text-xs font-bold px-4 py-2.5 rounded-full mb-7 shadow-sm" style={{ color: SKY_DEEP }}>
+            <span className="pulse-badge w-2 h-2 rounded-full inline-block" style={{ background: "#10b981" }} />
+            Test Smarter &middot; Deliver Faster
           </div>
+
+          <h1
+            className="ha2 font-black leading-[1.05] tracking-tight"
+            style={{ color: NAVY, fontSize: "clamp(2.4rem, 6.4vw, 4.4rem)", textShadow: "0 8px 24px rgba(11,59,92,0.15)" }}
+          >
+            Less Code.
+            <br />
+            <span style={{ color: SKY }}>Better Automation</span>
+          </h1>
+
+          <p className="ha3 mt-6 text-[#334155] text-lg md:text-xl leading-relaxed max-w-2xl mx-auto">
+            Build, run and scale automated tests with ease, empowering QA teams to achieve more with {branding.name}.
+          </p>
+
+          {/* The four claims, as a compact row under the lead. */}
+          <div className="ha3 mt-7 flex flex-wrap items-center justify-center gap-x-6 gap-y-3">
+            {HERO_HIGHLIGHTS.map(({ icon: HighlightIcon, title, detail }) => (
+              <span key={title} className="inline-flex items-center gap-2 text-left">
+                <span className="flex items-center justify-center w-9 h-9 rounded-full bg-white shadow-sm" style={{ color: SKY_DEEP }}>
+                  <HighlightIcon size={17} />
+                </span>
+                <span className="text-xs font-bold leading-tight" style={{ color: NAVY }}>
+                  {title}
+                  <br />
+                  <span className="font-semibold text-[#64748b]">{detail}</span>
+                </span>
+              </span>
+            ))}
+          </div>
+
+          {/* A frosted card like the design's "upcoming stay": here a sample
+              run, the same one the recorder preview below shows. */}
+          <div className="ha4 mt-10 mx-auto max-w-xl rounded-[26px] border border-white/80 bg-white/45 backdrop-blur-md shadow-lg px-6 py-5">
+            <span className="pulse-badge inline-block w-3 h-3 rounded-full" style={{ background: "#10b981" }} />
+            <p className="mt-2 text-[15px] text-[#334155]">
+              Sample run: <strong style={{ color: NAVY }}>checkout.spec</strong> &middot; 5 steps passed in 4.2s
+            </p>
+            <button
+              onClick={() => {
+                trackHomePageCta("hero_status_open");
+                navigate("/TestRunner");
+              }}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-2 text-sm font-black shadow-sm hover:shadow transition-shadow"
+              style={{ color: NAVY }}
+            >
+              View in {branding.name} Studio <VscArrowRight />
+            </button>
+          </div>
+
+          <div className="ha5 mt-9 flex flex-col sm:flex-row items-center justify-center gap-4">
+            <button
+              onClick={() => {
+                trackHomePageCta("hero_register");
+                navigate("/Contact");
+              }}
+              className="w-full sm:w-auto min-w-[220px] inline-flex items-center justify-center gap-2 px-8 py-4 rounded-2xl text-lg font-bold text-white shadow-lg hover:shadow-xl transition-all"
+              style={{ background: SKY }}
+            >
+              Contact us Today <VscArrowRight />
+            </button>
+            <button
+              onClick={() => {
+                trackHomePageCta("hero_register_free");
+                navigate("/NewRegistration");
+              }}
+              className="w-full sm:w-auto min-w-[220px] px-8 py-4 rounded-2xl text-lg font-bold border-[3px] bg-white/80 hover:bg-white transition-colors"
+              style={{ borderColor: SKY, color: SKY }}
+            >
+              Register for free
+            </button>
+          </div>
+
+          {/* A mock of the recorder, drawn rather than screenshotted so it
+              cannot go stale against the product or cost a request. */}
+          <div className="relative mx-auto mt-14 max-w-[600px] py-12 text-left">
+            <div className="relative rounded-2xl overflow-hidden border border-white bg-[#0f172a] shadow-2xl">
+              <div className="flex items-center gap-2 px-4 py-3 border-b border-white/10" style={{ background: "#0b1220" }}>
+                <span className="w-2.5 h-2.5 rounded-full" style={{ background: "#ef4444" }} />
+                <span className="w-2.5 h-2.5 rounded-full" style={{ background: "#f59e0b" }} />
+                <span className="w-2.5 h-2.5 rounded-full" style={{ background: "#22c55e" }} />
+                <span className="mono ml-3 text-[11px] px-2 py-1 rounded-md text-[#7dd3fc] truncate" style={{ background: "rgba(255,255,255,0.06)" }}>
+                  https://your-app.example/checkout
+                </span>
+                <span className="ml-auto inline-flex items-center gap-1.5 text-[10px] font-bold text-red-400">
+                  <span className="w-2 h-2 rounded-full bg-red-500 inline-block" />
+                  REC
+                </span>
+              </div>
+              <div className="p-4 space-y-2" style={{ background: "#0f172a" }}>
+                {[
+                  { c: "#7dd3fc", k: "navigate", v: "/checkout",          cls: "st1" },
+                  { c: "#93c5fd", k: "click",    v: 'button "Continue"',  cls: "st2" },
+                  { c: "#bae6fd", k: "fill",     v: "#email → {{email}}", cls: "st3" },
+                  { c: "#93c5fd", k: "click",    v: 'button "Pay now"',   cls: "st4" },
+                  { c: "#7dd3fc", k: "assert",   v: '"Order confirmed"',  cls: "st5" },
+                ].map((s, i) => (
+                  <div key={s.k + i} className={`${s.cls} flex items-center gap-3 rounded-lg px-3 py-2`} style={{ background: "rgba(255,255,255,0.04)" }}>
+                    <span className="mono text-[10px] w-5 text-right" style={{ color: "#475569" }}>{i + 1}</span>
+                    <span className="mono text-[11px] font-bold w-16" style={{ color: s.c }}>{s.k}</span>
+                    <span className="mono text-[11px] truncate" style={{ color: "#cbd5e1" }}>{s.v}</span>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between pt-2 mt-1 border-t border-white/5">
+                  <span className="mono text-[10px]" style={{ color: "#64748b" }}>5 steps</span>
+                  <span className="mono text-[10px] font-bold" style={{ color: "#34d399" }}>passed in 4.2s</span>
+                </div>
+              </div>
+            </div>
+            <div className="fc1 absolute top-0 left-2 bg-white rounded-2xl px-4 py-3 shadow-lg border border-[#e2e8f0] flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "#e0f2fe", color: SKY_DEEP }}>
+                <IconBrowser size={20} />
+              </div>
+              <div>
+                <div className="text-xl font-black leading-none" style={{ color: NAVY }}><CountUp value="3" /></div>
+                <div className="text-xs text-[#64748b] mt-0.5">Browser engines</div>
+              </div>
+            </div>
+            <div className="fc2 absolute bottom-0 right-2 bg-white rounded-2xl px-4 py-3 shadow-lg border border-[#e2e8f0] flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center text-amber-600" style={{ background: "rgba(245,158,11,0.16)" }}>
+                <IconHeal size={20} />
+              </div>
+              <div>
+                <div className="text-sm font-black leading-none" style={{ color: NAVY }}>Self-healing</div>
+                <div className="text-xs text-[#64748b] mt-0.5">Locators repair themselves</div>
+              </div>
+            </div>
+          </div>
+
+          <button onClick={() => scrollToSection("facts")} className="cue inline-flex flex-col items-center gap-1 pb-10 text-sm text-[#64748b]">
+            Scroll to explore
+            <Icon size={20}><path d="M6 9l6 6 6-6" /></Icon>
+          </button>
         </div>
-        <div className="h-px w-full bg-gradient-to-r from-transparent via-black/10 dark:via-[rgba(255,255,255,0.15)] to-transparent" />
       </section>
 
-      {/* ── Fact Strip ───────────────────────────────────────── */}
-      <section data-section="facts" className="bg-[#f8fafc] dark:bg-[#0b1120] py-16 px-4">
-        <div className="max-w-7xl mx-auto">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            {facts.map(({ Icon: I, number, label, sub, color, bg }, i) => (
-              <div
-                key={label}
-                className={`sr d${i + 1} group flex flex-col items-center text-center p-6 rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#16203a] shadow-sm hover:shadow-lg hover:-translate-y-1.5 transition-all duration-300 cursor-default`}
-              >
-                <div className="w-14 h-14 rounded-2xl flex items-center justify-center mb-3 group-hover:scale-110 transition-transform duration-300"
-                  style={{ background: bg, color }}>
-                  <I size={26} />
+      {/* ── About ────────────────────────────────────────────── */}
+      {/* One raised white card: the name, a tagline, the four capability facts
+          as icon rows (claims a reader can check in the pickers, not invented
+          metrics), and what the product is in a paragraph. */}
+      <section data-section="facts" className="px-4 pt-6 pb-20">
+        <div className="sr max-w-3xl mx-auto rounded-[32px] bg-white shadow-[0_20px_60px_rgba(15,23,42,0.08)] px-7 py-12 md:px-14">
+          <h2 className="text-center font-black tracking-tight leading-tight" style={{ color: NAVY, fontSize: "clamp(2rem, 5vw, 3rem)", textShadow: "0 6px 18px rgba(11,59,92,0.16)" }}>
+            About {branding.name}
+          </h2>
+          <p className="mt-3 text-center text-lg italic font-semibold" style={{ color: SKY }}>Test automation without the code</p>
+
+          <ul className="mt-10 space-y-8 max-w-xl mx-auto">
+            {facts.map(({ Icon: FactIcon, number, label, sub }, i) => (
+              <li key={label} className="flex items-start gap-5">
+                <span className="mt-1 shrink-0" style={{ color: aboutTones[i % aboutTones.length] }}><FactIcon size={28} /></span>
+                <div>
+                  <h3 className="text-xl md:text-2xl font-bold" style={{ color: NAVY }}>
+                    {number && <><CountUp value={number} /> </>}{label}
+                  </h3>
+                  <p className="mt-1 text-[15px] leading-relaxed text-[#475569]">{sub}</p>
                 </div>
-                {number && (
-                  <div className="text-3xl font-black mb-1" style={{ color }}><CountUp value={number} /></div>
-                )}
-                <div className="text-sm font-bold text-[#0f172a] dark:text-[#f1f5f9]">{label}</div>
-                <div className="text-xs text-[#64748b] mt-1">{sub}</div>
-              </div>
+              </li>
             ))}
+          </ul>
+
+          <p className="mt-10 max-w-xl mx-auto text-[16px] leading-relaxed text-[#334155]" style={{ textAlign: "justify" }}>
+            {branding.name} records a test while you use your app, replays it in a real browser or on a real
+            Android device, and exports it as a Playwright spec whenever you want the code. Our focus is on
+            tests that a whole QA team can build, read and keep running.
+          </p>
+
+          <div className="mt-9 text-center">
+            <button
+              onClick={() => {
+                trackHomePageCta("about_learn_more");
+                scrollToSection("features");
+              }}
+              className="px-12 py-4 rounded-full text-lg font-bold text-white shadow-lg hover:shadow-xl transition-shadow"
+              style={{ background: SKY }}
+            >
+              Learn More
+            </button>
           </div>
         </div>
       </section>
 
       {/* ── Features ─────────────────────────────────────────── */}
-      <section data-section="features" className="py-20 px-4 border-t border-black/10 dark:border-white/10" style={{ background: theme === "dark" ? "#0f172a" : "#f1f5f9" }}>
-        <div className="max-w-7xl mx-auto">
-          <div className="sr text-center mb-14">
-            <span className="section-pill">What It Does</span>
-            <h2 className="text-3xl md:text-4xl font-black text-slate-900 dark:text-white tracking-tight mb-3">
-              Everything in the Recorder
-            </h2>
-            <p className="text-[#475569] dark:text-[#94a3b8] max-w-lg mx-auto text-sm leading-relaxed">
-              Not a roadmap. Every tile below is a control that exists in the recorder today —
-              open one and you land on it.
-            </p>
-          </div>
-
+      <section data-section="features" className="py-20 px-4 bg-white">
+        <div className="max-w-6xl mx-auto">
+          <SectionHeading title="Everything in the Recorder" tagline="What it does">
+            Not a roadmap. Every tile below is a control that exists in the recorder today — open one and you land on it.
+          </SectionHeading>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-5">
             {features.map(({ Icon: I, label, note }, index) => (
               <button
@@ -914,15 +998,12 @@ function Welcome() {
                   trackHomePageCta("feature_tile", { label });
                   navigate("/TestRunner");
                 }}
-                className={`sr d${(index % 6) + 1} group text-left p-5 rounded-2xl bg-white dark:bg-[#16203a] border border-black/10 dark:border-white/10 shadow-sm hover:border-[rgba(22,163,74,0.5)] dark:hover:border-[rgba(52,211,153,0.6)] hover:-translate-y-1.5 hover:shadow-xl transition-all duration-300 focus:outline-none focus:ring-2 focus:ring-green-400`}
+                className={`sr d${(index % 6) + 1} group text-left p-5 rounded-[22px] bg-[#f5f8fb] border border-[#e2e8f0] hover:bg-white hover:border-[#7dd3fc] hover:-translate-y-1.5 hover:shadow-xl transition-all duration-300`}
               >
-                <div className="w-11 h-11 rounded-xl flex items-center justify-center mb-3 text-[#34d399] group-hover:scale-110 transition-transform duration-300"
-                  style={{ background: "rgba(16,185,129,0.14)" }}>
+                <div className="w-11 h-11 rounded-xl flex items-center justify-center mb-3 bg-white shadow-sm group-hover:scale-110 transition-transform duration-300" style={{ color: SKY_DEEP }}>
                   <I size={22} />
                 </div>
-                <p className="text-sm font-bold text-[#0f172a] dark:text-[#f1f5f9] group-hover:text-[#16a34a] dark:group-hover:text-[#6ee7b7] transition-colors leading-tight">
-                  {label}
-                </p>
+                <p className="text-sm font-bold leading-tight group-hover:text-[#0284c7] transition-colors" style={{ color: NAVY }}>{label}</p>
                 <p className="mt-1 text-xs text-[#64748b] leading-relaxed">{note}</p>
               </button>
             ))}
@@ -931,20 +1012,15 @@ function Welcome() {
       </section>
 
       {/* ── Export banner ────────────────────────────────────── */}
-      <div data-section="export" className="sr px-6 md:px-12 py-10 bg-[#f8fafc] dark:bg-[#0b1120]">
-        <div className="max-w-7xl mx-auto rounded-3xl overflow-hidden shadow-2xl border border-black/10 dark:border-white/10"
-          style={{ background: theme === "dark"
-            ? "linear-gradient(135deg, #0f172a 0%, #1e293b 55%, #064e3b 100%)"
-            : "linear-gradient(135deg, #ffffff 0%, #f1f5f9 55%, #ecfdf5 100%)" }}>
+      <div data-section="export" className="sr px-4 md:px-12 py-14 bg-[#f5f8fb]">
+        <div className="max-w-6xl mx-auto rounded-[32px] overflow-hidden shadow-2xl" style={{ background: `linear-gradient(135deg, ${NAVY} 0%, #0c4a6e 60%, ${SKY_DEEP} 100%)` }}>
           <div className="grid md:grid-cols-2 gap-8 p-8 md:p-12 items-center">
             <div>
-              <p className="text-xs md:text-sm font-semibold uppercase tracking-widest text-green-700 dark:text-green-400 mb-3">
-                No lock-in
-              </p>
-              <h2 className="text-2xl md:text-3xl font-black text-slate-900 dark:text-white leading-tight mb-4">
+              <p className="text-xs md:text-sm font-bold uppercase tracking-[0.25em] text-[#7dd3fc] mb-3">No lock-in</p>
+              <h2 className="text-3xl md:text-4xl font-black text-white leading-tight mb-4">
                 Your recording is<br />just Playwright
               </h2>
-              <p className="text-slate-600 dark:text-white/60 text-sm leading-relaxed mb-6 max-w-sm">
+              <p className="text-white/75 text-[15px] leading-relaxed mb-7 max-w-sm">
                 Every web recording exports as a Playwright spec you can read, review and commit.
                 If you ever stop using {branding.name}, the tests keep running.
               </p>
@@ -953,18 +1029,15 @@ function Welcome() {
                   trackHomePageCta("export_try");
                   navigate("/TestRunner");
                 }}
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl text-sm font-bold text-slate-900 dark:text-white border border-black/15 dark:border-white/25 hover:bg-black/10 dark:hover:bg-white/20 transition-all duration-200"
-                style={{ background: theme === "dark" ? "rgba(255,255,255,0.10)" : "rgba(0,0,0,0.05)", backdropFilter: "blur(8px)" }}
+                className="inline-flex items-center gap-2 px-7 py-3.5 rounded-full text-sm font-bold bg-white hover:bg-[#e0f2fe] transition-colors"
+                style={{ color: NAVY }}
               >
                 <IconCode size={16} />
                 Try the export
               </button>
             </div>
-
-            <div className="rounded-2xl overflow-hidden border border-white/10" style={{ background: "rgba(2,6,23,0.6)" }}>
-              <div className="px-4 py-2.5 border-b border-white/10 mono text-[11px] text-[#94a3b8]">
-                checkout.spec.ts
-              </div>
+            <div className="rounded-2xl overflow-hidden border border-white/15" style={{ background: "rgba(2,6,23,0.55)" }}>
+              <div className="px-4 py-2.5 border-b border-white/10 mono text-[11px] text-[#94a3b8]">checkout.spec.ts</div>
               <pre className="mono text-[11px] leading-relaxed p-4 overflow-x-auto" style={{ color: "#cbd5e1" }}>
 {`test('checkout', async ({ page }) => {
   await page.goto(BASE_URL + '/checkout');
@@ -983,69 +1056,33 @@ function Welcome() {
       </div>
 
       {/* ── Engines ──────────────────────────────────────────── */}
-      <section data-section="engines" className="py-20 px-4 border-t border-black/10 dark:border-white/10" style={{ background: theme === "dark" ? "#0f172a" : "#f1f5f9" }}>
-        <div className="max-w-7xl mx-auto">
-          <div className="sr text-center mb-14">
-            <span className="section-pill">Three Engines</span>
-            <h2 className="text-3xl md:text-4xl font-black text-slate-900 dark:text-white tracking-tight mb-3">
-              Same Steps, Your Choice of Engine
-            </h2>
-            <p className="text-[#475569] dark:text-[#94a3b8] max-w-lg mx-auto text-sm leading-relaxed">
-              One recording runs on all three. Each has a trade-off, so here they are —
-              picking the wrong one costs an afternoon.
-            </p>
-          </div>
-
-          <div className="relative px-8">
-            <Slider {...engineSliderSettings}>
-              {engines.map(({ name, tag, Icon: I, blurb, limit }) => (
-                <div key={name} className="px-3">
-                  <div className="group h-full rounded-2xl bg-white dark:bg-[#16203a] shadow-sm border border-black/10 dark:border-white/10 hover:shadow-xl hover:-translate-y-1 transition-all duration-300 overflow-hidden">
-                    <div className="p-6">
-                      <div className="flex items-center gap-3 mb-4">
-                        <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-[#34d399]"
-                          style={{ background: "rgba(16,185,129,0.14)" }}>
-                          <I size={24} />
-                        </div>
-                        <div>
-                          <h3 className="font-black text-slate-900 dark:text-white leading-tight">{name}</h3>
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#16a34a] dark:text-[#34d399]">{tag}</span>
-                        </div>
-                      </div>
-                      <p className="text-sm text-[#475569] dark:text-[#94a3b8] leading-relaxed min-h-[5.5rem]">{blurb}</p>
-                    </div>
-                    <div className="px-6 py-3 flex items-start gap-2 border-t border-black/10 dark:border-white/10" style={{ background: "rgba(16,185,129,0.14)" }}>
-                      <span className="text-[#64748b] mt-0.5"><IconShield size={14} /></span>
-                      <span className="text-xs text-[#475569] dark:text-[#94a3b8] leading-snug">{limit}</span>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </Slider>
-          </div>
+      <section data-section="engines" className="py-20 px-4 bg-[#f5f8fb]">
+        <div className="max-w-6xl mx-auto">
+          <SectionHeading title="Same Steps, Your Choice of Engine" tagline="Three engines">
+            One recording runs on all three. Each has a trade-off, so here they are — picking the wrong one costs an afternoon.
+          </SectionHeading>
+          <EngineDeck
+            engines={engines}
+            onTry={(name) => {
+              trackHomePageCta("engine_try", { label: name });
+              navigate("/TestRunner");
+            }}
+          />
         </div>
       </section>
 
       {/* ── Workflow ─────────────────────────────────────────── */}
-      <section data-section="workflow" className="py-20 px-4 bg-[#f8fafc] dark:bg-[#0b1120] border-t border-black/10 dark:border-white/10">
-        <div className="max-w-7xl mx-auto">
-          <div className="sr text-center mb-14">
-            <span className="section-pill">How It Works</span>
-            <h2 className="text-3xl md:text-4xl font-black text-slate-900 dark:text-white tracking-tight mb-3">
-              From Click to Report
-            </h2>
-            <p className="text-[#475569] dark:text-[#94a3b8] text-sm">Four steps, and none of them is writing code.</p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <section data-section="workflow" className="py-20 px-4 bg-white">
+        <div className="max-w-6xl mx-auto">
+          <SectionHeading title="From Click to Report" tagline="How it works">
+            Four steps, and none of them is writing code.
+          </SectionHeading>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {workflow.map(({ n, title, body }, index) => (
-              <div
-                key={n}
-                className={`sr d${(index % 4) + 1} relative bg-white dark:bg-[#16203a] rounded-2xl p-6 shadow-sm border border-black/10 dark:border-white/10 hover:shadow-md hover:-translate-y-1 transition-all duration-300 flex flex-col`}
-              >
-                <span className="mono text-4xl font-black leading-none mb-3" style={{ color: theme === "dark" ? "rgba(110,231,183,0.38)" : "rgba(22,163,74,0.28)" }}>{n}</span>
-                <h3 className="font-black text-slate-900 dark:text-white mb-2">{title}</h3>
-                <p className="text-[#475569] dark:text-[#94a3b8] text-xs leading-relaxed">{body}</p>
+              <div key={n} className={`sr d${(index % 4) + 1} rounded-[24px] bg-[#f5f8fb] p-7 border border-[#e2e8f0] hover:shadow-lg hover:-translate-y-1 transition-all duration-300`}>
+                <span className="text-5xl font-black leading-none" style={{ color: "#bae6fd" }}>{n}</span>
+                <h3 className="mt-3 text-xl font-black" style={{ color: NAVY }}>{title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-[#475569]">{body}</p>
               </div>
             ))}
           </div>
@@ -1053,46 +1090,20 @@ function Welcome() {
       </section>
 
       {/* ── Built on ─────────────────────────────────────────── */}
-      <section data-section="built_on" className="py-20 px-4" style={{ background: theme === "dark"
-        ? "linear-gradient(135deg, #0b1120 0%, #101a33 50%, #16112e 100%)"
-        : "linear-gradient(135deg, #f8fafc 0%, #eef2ff 50%, #faf5ff 100%)" }}>
-        <div className="max-w-7xl mx-auto">
-          <div className="sr text-center mb-14">
-            <span className="section-pill">Built On</span>
-            <h2 className="text-3xl md:text-4xl font-black text-slate-900 dark:text-white tracking-tight mb-3">
-              Standards, Not a Black Box
-            </h2>
-            <p className="text-[#475569] dark:text-[#94a3b8] text-sm max-w-lg mx-auto">
-              {branding.name} drives tools your team already trusts, and hands the work back in their formats.
-            </p>
-          </div>
-
+      <section data-section="built_on" className="py-20 px-4 bg-[#f5f8fb]">
+        <div className="max-w-6xl mx-auto">
+          <SectionHeading title="Standards, Not a Black Box" tagline="Built on">
+            {branding.name} drives tools your team already trusts, and hands the work back in their formats.
+          </SectionHeading>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
             {builtOn.map(({ name, role, version, isNew }, i) => (
-              <div
-                key={name}
-                className={`sr d${(i % 6) + 1} rounded-2xl px-6 py-5 transition-all duration-300`}
-                style={{
-                  background: theme === "dark" ? "rgba(255,255,255,0.05)" : "#ffffff",
-                  boxShadow: theme === "dark" ? "0 2px 12px rgba(0,0,0,0.38)" : "0 2px 12px rgba(15,23,42,0.08)",
-                  border: "1.5px solid rgba(129,140,248,0.24)",
-                }}
-              >
+              <div key={name} className={`sr d${(i % 6) + 1} rounded-[22px] bg-white px-6 py-5 shadow-[0_6px_24px_rgba(15,23,42,0.06)] border border-[#e0f2fe]`}>
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <div className="font-black text-[#0f172a] dark:text-[#f1f5f9]">{name}</div>
-                  {version && (
-                    <span className="mono text-[10px] font-bold text-[#16a34a] dark:text-[#34d399]">{version}</span>
-                  )}
-                  {isNew && (
-                    <span
-                      className="text-[9px] font-black uppercase tracking-[0.08em] text-[#04231a] px-1.5 py-0.5 rounded-full"
-                      style={{ background: "#34d399" }}
-                    >
-                      New
-                    </span>
-                  )}
+                  <div className="font-black" style={{ color: NAVY }}>{name}</div>
+                  {version && <span className="mono text-[10px] font-bold" style={{ color: SKY_DEEP }}>{version}</span>}
+                  {isNew && <span className="text-[9px] font-black uppercase tracking-[0.08em] text-white px-1.5 py-0.5 rounded-full" style={{ background: SKY }}>New</span>}
                 </div>
-                <div className="text-xs text-[#475569] dark:text-[#94a3b8] mt-1 leading-relaxed">{role}</div>
+                <div className="text-xs text-[#475569] mt-1 leading-relaxed">{role}</div>
               </div>
             ))}
           </div>
@@ -1100,161 +1111,69 @@ function Welcome() {
       </section>
 
       {/* ── Plans ────────────────────────────────────────────── */}
-      {/* After the capabilities and before the questions, which is the order
-          the page is read in: what it does, what it costs, what you are still
-          wondering. Every figure comes from the catalogue in the database —
-          nothing here is typed into the page, so it cannot drift from what the
-          registration form and Super Admin say. */}
-      <section data-section="plans" className="py-20 px-4 bg-[#f1f5f9] dark:bg-[#0f172a] border-t border-black/10 dark:border-white/10">
+      {/* Every figure comes from the catalogue in the database — nothing here
+          is typed into the page, so it cannot drift from what the registration
+          form and Super Admin say. */}
+      <section data-section="plans" className="py-20 px-4 bg-white">
         <div className="max-w-6xl mx-auto">
-          <div className="sr text-center mb-14">
-            <span className="section-pill">Plans</span>
-            <h2 className="text-3xl md:text-4xl font-black text-slate-900 dark:text-white tracking-tight mb-3">
-              Start Free, Add Engines Later
-            </h2>
-            <p className="text-[#475569] dark:text-[#94a3b8] max-w-lg mx-auto text-sm leading-relaxed">
-              Every tier records, replays and exports. What the paid ones add is where the test
-              runs — a real browser, a real device — and the automation around a suite.
-            </p>
+          <SectionHeading title="Plans" tagline="Start free, add engines later">
+            Every tier records, replays and exports. What the paid ones add is where the test runs — a real
+            browser, a real device — and the automation around a suite.
+          </SectionHeading>
+          <PlanCarousel
+            onChoose={(value) => {
+              trackHomePageCta("plan_choose", { label: value });
+              navigate("/NewRegistration?plan=" + encodeURIComponent(value));
+            }}
+          />
+          <div className="mt-12 text-center">
+            <button
+              onClick={() => {
+                trackHomePageCta("plans_more_details");
+                navigate("/NewRegistration");
+              }}
+              className="inline-flex items-center gap-3 px-10 py-4 rounded-full text-lg font-bold text-white shadow-lg hover:shadow-xl transition-shadow"
+              style={{ background: `linear-gradient(90deg, ${SKY} 0%, ${NAVY} 100%)` }}
+            >
+              Compare plans
+              <span className="inline-flex w-7 h-7 rounded-full border-2 border-white items-center justify-center text-sm font-black">i</span>
+            </button>
           </div>
-
-          {/* Columns follow the catalogue: three tiers get three columns, four
-              get two-by-two on a tablet and four across on a wide screen. A
-              fixed three would strand the fourth card alone on its own row. */}
-          <div
-            className={
-              "grid gap-5 sm:grid-cols-2 " +
-              (PLANS.length > 3 ? "lg:grid-cols-4" : "md:grid-cols-3")
-            }
-          >
-            {PLANS.map((plan, i) => {
-              // The second tier — the first paid one — is what most people
-              // want, and saying so is the difference between a row of prices
-              // and a recommendation. By position rather than by name, so a
-              // renamed or reordered catalogue keeps marking the right card,
-              // and by index 1 rather than "the middle" so it stays put as
-              // tiers are added above it.
-              const featured = PLANS.length > 2 && i === 1;
-              return (
-                <div
-                  key={plan.value}
-                  className={`sr d${i + 1} flex flex-col rounded-2xl border p-6 transition-all duration-300 hover:-translate-y-1 ${
-                    featured
-                      ? "border-[rgba(22,163,74,0.55)] dark:border-[rgba(52,211,153,0.55)] bg-white dark:bg-[#16203a] shadow-xl"
-                      : "border-black/10 dark:border-white/10 bg-white/70 dark:bg-[#16203a]/70 shadow-sm hover:border-black/20 dark:hover:border-white/25"
-                  }`}
-                >
-                  <div className="flex items-baseline gap-2">
-                    <h3 className="text-lg font-black text-slate-900 dark:text-white">{plan.label || plan.value}</h3>
-                    {featured && (
-                      <span className="rounded-full bg-[rgba(16,185,129,0.16)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#15803d] dark:text-[#6ee7b7]">
-                        Most used
-                      </span>
-                    )}
-                    {/* Who the tier is for. Said on the card because it is the
-                        first thing that rules a plan in or out for a reader:
-                        somebody buying for themselves can stop reading here. */}
-                    {planKind(plan) === "corporate" && (
-                      <span className="rounded-full bg-[rgba(129,140,248,0.18)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#4338ca] dark:text-[#a5b4fc]">
-                        For teams
-                      </span>
-                    )}
-                  </div>
-
-                  {/* The price as the catalogue has it. An unpriced tier reads
-                      "Price on request" rather than showing a figure nobody
-                      set — the one thing a pricing section must never do. */}
-                  <div className="mt-3 text-2xl font-black text-[#16a34a] dark:text-[#34d399]">
-                    {priceLabel(plan)}
-                  </div>
-
-                  {plan.blurb && (
-                    <p className="mt-2 text-xs leading-relaxed text-[#475569] dark:text-[#94a3b8]">{plan.blurb}</p>
-                  )}
-
-                  <ul className="mt-5 flex-1 space-y-2">
-                    {i > 0 && (
-                      <li className="text-xs italic text-[#64748b]">
-                        Everything in {PLANS[i - 1].label || PLANS[i - 1].value}, plus:
-                      </li>
-                    )}
-                    {addedBy(plan.value).map((c) => (
-                      <li key={c.id} className="flex items-start gap-2 text-xs text-[#475569] dark:text-[#cbd5e1]">
-                        <span aria-hidden="true" className="mt-0.5 text-[#16a34a] dark:text-[#34d399]">
-                          <IconCheck size={13} />
-                        </span>
-                        <span className="leading-relaxed">{c.label}</span>
-                      </li>
-                    ))}
-                  </ul>
-
-                  <div className="mt-5 flex items-center justify-between gap-3">
-                    <span className="text-[10px] uppercase tracking-wider text-[#64748b] dark:text-[#475569]">
-                      {capabilitiesOf(plan.value).length} capabilities
-                    </span>
-                    <button
-                      onClick={() => {
-                        trackHomePageCta("plan_choose", { label: plan.value });
-                        navigate("/NewRegistration?plan=" + encodeURIComponent(plan.value));
-                      }}
-                      className={`rounded-xl px-4 py-2 text-xs font-bold transition-colors duration-200 ${
-                        featured
-                          ? "bg-[#34d399] text-[#04231a] hover:bg-[#6ee7b7]"
-                          : "border border-black/20 dark:border-white/25 text-[#0f172a] dark:text-[#e2e8f0] hover:border-[#16a34a] dark:hover:border-[#34d399] hover:text-[#16a34a] dark:hover:text-white"
-                      }`}
-                    >
-                      Get started
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* What a plan is and is not, stated where somebody is deciding.
-              Both halves are true and both are easy to assume otherwise: the
-              plan really does gate the engines, and nothing here takes money. */}
-          <p className="sr mt-8 text-center text-[11px] leading-relaxed text-[#64748b]">
-            A plan decides which capabilities the recorder offers your account — a tier without
-            the real-browser engine shows it disabled rather than hiding it. Signing up does not
-            take a payment: there is no checkout here, and an account starts on whichever plan
-            you pick.
+          {/* What a plan is and is not, stated where somebody is deciding. */}
+          <p className="sr mt-8 text-center text-[11px] leading-relaxed text-[#64748b] max-w-2xl mx-auto">
+            A plan decides which capabilities the recorder offers your account — a tier without the real-browser
+            engine shows it disabled rather than hiding it. Signing up does not take a payment: there is no
+            checkout here, and an account starts on whichever plan you pick.
           </p>
         </div>
       </section>
 
       {/* ── Questions ────────────────────────────────────────── */}
-      {/* Last of the content sections, because these are the questions asked
-          after the pitch has landed rather than before it. Two columns on a
-          wide screen so six answers do not become a page of scrolling, one on a
-          phone where a two-column answer would be four words per line. */}
-      <section data-section="faq" className="py-20 px-4 bg-[#f8fafc] dark:bg-[#0b1120] border-t border-black/10 dark:border-white/10">
+      {/* The design's dark navy band. It holds the questions rather than
+          testimonials: there are no customer quotes to show, and inventing
+          some is the one thing this page must not do. */}
+      <section data-section="faq" className="py-20 px-4" style={{ background: NAVY }}>
         <div className="max-w-5xl mx-auto">
           <div className="sr text-center mb-12">
-            <span className="section-pill">Questions</span>
-            <h2 className="text-3xl md:text-4xl font-black text-slate-900 dark:text-white tracking-tight mb-3">
-              Before You Record Anything
-            </h2>
-            <p className="text-[#475569] dark:text-[#94a3b8] text-sm max-w-lg mx-auto leading-relaxed">
-              Including the parts that are limits rather than features — they are cheaper to
-              read here than to discover on your third test.
+            <h2 className="font-black text-white tracking-tight" style={{ fontSize: "clamp(1.9rem, 4.5vw, 2.8rem)" }}>Before You Record Anything</h2>
+            <p className="mt-3 text-white/70 text-[15px] max-w-lg mx-auto leading-relaxed">
+              Including the parts that are limits rather than features — they are cheaper to read here than to discover on your third test.
             </p>
           </div>
-
           <div className="grid md:grid-cols-2 gap-4">
             {faqs.map(({ q, a }, i) => (
               <details
                 key={q}
-                className={`faq sr d${(i % 6) + 1} group rounded-2xl bg-white dark:bg-[#16203a] border border-black/10 dark:border-white/10 shadow-sm hover:border-[rgba(22,163,74,0.45)] dark:hover:border-[rgba(52,211,153,0.45)] transition-colors duration-300`}
+                className={`faq sr d${(i % 6) + 1} rounded-[24px] bg-white/10 border border-white/10 hover:bg-white/[0.14] transition-colors duration-300`}
                 onToggle={(e) => e.currentTarget.open && trackHomePageCta("faq_open", { label: q })}
               >
-                <summary className="flex items-start gap-3 p-5">
-                  <span className="flex-1 text-sm font-bold text-[#0f172a] dark:text-[#f1f5f9] leading-snug">{q}</span>
-                  <span className="chev text-[#16a34a] dark:text-[#34d399] mt-0.5 flex-shrink-0" aria-hidden="true">
-                    <Icon size={16}><path d="M6 9l6 6 6-6" /></Icon>
+                <summary className="flex items-start gap-3 p-6">
+                  <span className="flex-1 text-[15px] font-bold text-white leading-snug">{q}</span>
+                  <span className="chev text-[#7dd3fc] mt-0.5 flex-shrink-0" aria-hidden="true">
+                    <Icon size={18}><path d="M6 9l6 6 6-6" /></Icon>
                   </span>
                 </summary>
-                <p className="px-5 pb-5 -mt-1 text-[13px] text-[#475569] dark:text-[#94a3b8] leading-relaxed">{a}</p>
+                <p className="px-6 pb-6 -mt-1 text-sm text-white/75 leading-relaxed italic">{a}</p>
               </details>
             ))}
           </div>
@@ -1262,32 +1181,26 @@ function Welcome() {
       </section>
 
       {/* ── Closing call to action ───────────────────────────── */}
-      {/* The page ends on the same two doors the header offers, because a
-          visitor who has read this far has nowhere else to go: the header
-          scrolled away five sections ago, and the mobile bar is not on desktop. */}
-      <section data-section="cta" className="px-6 md:px-12 py-16" style={{ background: theme === "dark" ? "#0f172a" : "#f1f5f9" }}>
-        <div
-          className="sr max-w-5xl mx-auto rounded-3xl border border-black/10 dark:border-white/10 shadow-2xl px-8 py-12 md:px-14 md:py-14 text-center"
-          style={{ background: theme === "dark"
-            ? "linear-gradient(135deg, #0f172a 0%, #16203a 55%, #064e3b 100%)"
-            : "linear-gradient(135deg, #ffffff 0%, #f8fafc 55%, #ecfdf5 100%)" }}
-        >
-          <h2 className="text-2xl md:text-4xl font-black text-slate-900 dark:text-white tracking-tight leading-tight mb-4">
+      {/* The page ends on the same two doors the header offers: by here the
+          header has scrolled away and the mobile bar is not on desktop. */}
+      <section data-section="cta" className="px-4 md:px-12 py-16 bg-[#f5f8fb]">
+        <div className="sr max-w-5xl mx-auto rounded-[32px] bg-white shadow-[0_20px_60px_rgba(15,23,42,0.08)] px-8 py-12 md:px-14 md:py-14 text-center">
+          <h2 className="font-black tracking-tight leading-tight" style={{ color: NAVY, fontSize: "clamp(1.7rem, 4vw, 2.5rem)" }}>
             Your first test is a recording,
             <br className="hidden sm:block" /> not a file to write
           </h2>
-          <p className="text-[#475569] dark:text-[#94a3b8] text-sm md:text-base leading-relaxed max-w-xl mx-auto mb-8">
-            Open a page, use it once, and press save. Everything else on this page — the real
-            browsers, the Android device, the Playwright export — is something you reach for
-            afterwards, from the same recording.
+          <p className="mt-4 text-[#475569] text-[15px] leading-relaxed max-w-xl mx-auto">
+            Open a page, use it once, and press save. Everything else on this page — the real browsers, the Android
+            device, the Playwright export — is something you reach for afterwards, from the same recording.
           </p>
-          <div className="flex flex-wrap items-center justify-center gap-4">
+          <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
             <button
               onClick={() => {
                 trackHomePageCta("cta_register");
                 navigate("/NewRegistration");
               }}
-              className="px-8 py-3.5 rounded-2xl text-sm font-bold text-[#04231a] bg-[#34d399] hover:bg-[#6ee7b7] transition-colors duration-200 shadow-lg"
+              className="w-full sm:w-auto px-10 py-4 rounded-full text-base font-bold text-white shadow-lg hover:shadow-xl transition-shadow"
+              style={{ background: SKY }}
             >
               Register for free
             </button>
@@ -1296,7 +1209,8 @@ function Welcome() {
                 trackHomePageCta("cta_sign_in");
                 navigate("/my-app");
               }}
-              className="px-8 py-3.5 rounded-2xl text-sm font-bold text-[#0f172a] dark:text-[#e2e8f0] border-2 border-black/15 dark:border-white/20 bg-black/[0.03] dark:bg-white/5 hover:border-[#16a34a] dark:hover:border-[#34d399] hover:text-[#0f172a] dark:hover:text-white transition-all duration-200"
+              className="w-full sm:w-auto px-10 py-4 rounded-full text-base font-bold border-2 bg-white hover:bg-[#e0f2fe] transition-colors"
+              style={{ borderColor: SKY, color: SKY_DEEP }}
             >
               Sign in
             </button>
@@ -1305,81 +1219,45 @@ function Welcome() {
       </section>
 
       {/* ── Footer ───────────────────────────────────────────── */}
-      <footer
-        data-section="footer"
-        className="text-[#475569] dark:text-[rgba(203,213,225,0.8)] pb-24 md:pb-0"
-        style={{ background: theme === "dark"
-          ? "linear-gradient(135deg, #1c1917 0%, #292524 55%, #064e3b 100%)"
-          : "linear-gradient(135deg, #f8fafc 0%, #f1f5f9 55%, #ecfdf5 100%)" }}
-      >
+      <footer data-section="footer" className="bg-white border-t border-[#e2e8f0] text-[#475569] pb-24 md:pb-0">
         <div className="max-w-7xl mx-auto px-8 py-14 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-10">
           <div>
             <div className="flex items-center gap-3 mb-4">
               <TestExpressMark size={32} />
-              <span className="font-black italic tracking-[0.06em] text-[#16a34a] dark:text-[#34d399]">{branding.name}</span>
+              <span className="font-black tracking-wide" style={{ color: NAVY }}>{branding.name}</span>
             </div>
-            <p className="text-sm leading-relaxed text-[#475569] dark:text-[rgba(203,213,225,0.7)]">
+            <p className="text-sm leading-relaxed">
               Record a test by using your app. Replay it in a real browser or on a real device.
               Export it as Playwright whenever you want the code.
             </p>
           </div>
-
-          <div>
-            <h3 className="text-slate-800 dark:text-white/90 text-xs font-semibold uppercase tracking-[0.15em] mb-5">Product</h3>
-            {/* Plain text, like the two columns beside it: this column lists
-                what the product does, it is not a second navigation. The header
-                and the calls to action are what take you into the app. */}
-            <ul className="space-y-3 text-sm text-[#475569] dark:text-[rgba(203,213,225,0.7)]">
-              <li>Open the recorder</li>
-              <li>Sign in</li>
-              <li>Create account</li>
-              <li>Your profile</li>
-            </ul>
-          </div>
-
-          <div>
-            <h3 className="text-slate-800 dark:text-white/90 text-xs font-semibold uppercase tracking-[0.15em] mb-5">Engines</h3>
-            <ul className="space-y-3 text-sm text-[#475569] dark:text-[rgba(203,213,225,0.7)]">
-              <li>Playwright</li>
-              <li>Chromium &middot; Firefox &middot; WebKit</li>
-              <li>Appium</li>
-              <li>Extent Reports</li>
-            </ul>
-          </div>
-
-          <div>
-            <h3 className="text-slate-800 dark:text-white/90 text-xs font-semibold uppercase tracking-[0.15em] mb-5">Capabilities</h3>
-            <ul className="space-y-3 text-sm text-[#475569] dark:text-[rgba(203,213,225,0.7)]">
-              <li>Self-healing locators</li>
-              <li>Named data sets</li>
-              <li>Scheduled runs</li>
-              <li>Playwright export</li>
-            </ul>
-          </div>
+          {[
+            // Plain text: these columns list what the product does; the header
+            // and the calls to action are what take you into the app.
+            { title: "Product", items: ["Open the recorder", "Sign in", "Create account", "Your profile"] },
+            { title: "Engines", items: ["Playwright", "Chromium · Firefox · WebKit", "Appium", "Extent Reports"] },
+            { title: "Capabilities", items: ["Self-healing locators", "Named data sets", "Scheduled runs", "Playwright export"] },
+          ].map(({ title, items }) => (
+            <div key={title}>
+              <h3 className="text-xs font-bold uppercase tracking-[0.18em] mb-5" style={{ color: NAVY }}>{title}</h3>
+              <ul className="space-y-3 text-sm">{items.map((item) => <li key={item}>{item}</li>)}</ul>
+            </div>
+          ))}
         </div>
-
-        <div className="border-t border-black/10 dark:border-white/10 max-w-7xl mx-auto px-8 py-5 text-xs text-[#475569] dark:text-[#94a3b8] flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>
-            © {new Date().getFullYear()} {branding.name}. All rights reserved.
-          </span>
+        <div className="border-t border-[#e2e8f0] max-w-7xl mx-auto px-8 py-5 text-xs flex flex-col sm:flex-row items-center justify-between gap-2">
+          <span>© {new Date().getFullYear()} {branding.name}. All rights reserved.</span>
           <span>
             Email:{" "}
-            <a href="mailto:wetestexpress@gmail.com" className="hover:text-[#16a34a] dark:hover:text-[#34d399] transition-colors">
-              wetestexpress@gmail.com
-            </a>
+            <a href="mailto:wetestexpress@gmail.com" className="hover:text-[#0284c7] transition-colors">wetestexpress@gmail.com</a>
           </span>
         </div>
       </footer>
 
       {/* ── Floating CTA (mobile) ────────────────────────────── */}
       <div
-        className={`md:hidden fixed bottom-0 inset-x-0 z-40 transition-all duration-300 ${
+        className={`md:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-[#e2e8f0] transition-all duration-300 ${
           showFloatingCTA ? "translate-y-0 opacity-100" : "translate-y-full opacity-0"
         }`}
-        style={{
-          background: theme === "dark" ? "#0f172a" : "#f1f5f9",
-          borderTop: theme === "dark" ? "1px solid rgba(255,255,255,0.08)" : "1px solid rgba(0,0,0,0.08)",
-        }}
       >
         <div className="flex items-center gap-3 px-4 py-3">
           <button
@@ -1387,7 +1265,8 @@ function Welcome() {
               trackHomePageCta("floating_sign_in");
               navigate("/my-app");
             }}
-            className="flex-1 py-3 rounded-xl border border-black/15 dark:border-white/25 text-[#475569] dark:text-[#cbd5e1] font-semibold text-sm hover:border-green-700 dark:hover:border-green-500 hover:text-green-700 dark:hover:text-green-400 transition-colors"
+            className="flex-1 py-3 rounded-full border-2 font-semibold text-sm"
+            style={{ borderColor: SKY, color: SKY_DEEP }}
           >
             Sign in
           </button>
@@ -1396,8 +1275,8 @@ function Welcome() {
               trackHomePageCta("floating_open_recorder");
               navigate("/TestRunner");
             }}
-            className="flex-[2] py-3 rounded-xl text-white font-bold text-sm hover:opacity-90 transition-opacity"
-            style={{ background: "#10b981" }}
+            className="flex-[2] py-3 rounded-full text-white font-bold text-sm hover:opacity-90 transition-opacity"
+            style={{ background: SKY }}
           >
             Open the Recorder →
           </button>
@@ -1415,7 +1294,7 @@ function Welcome() {
         className={`fixed bottom-20 right-4 md:bottom-6 md:right-6 z-40 w-10 h-10 rounded-full flex items-center justify-center shadow-lg transition-all duration-300 ${
           showFloatingCTA ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4 pointer-events-none"
         }`}
-        style={{ background: "#10b981" }}
+        style={{ background: SKY }}
       >
         <FaChevronUp size={14} className="text-white" />
       </button>
