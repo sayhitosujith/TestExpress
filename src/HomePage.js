@@ -387,6 +387,16 @@ function PlanCarousel({ onChoose }) {
   );
 }
 
+/**
+ * Opens the Studio in a new tab so the marketing page stays open behind it.
+ * noopener keeps the Studio tab from holding a window.opener handle back to
+ * this page. Sign-in lives in localStorage, so the new tab is already signed in.
+ */
+function openStudio(track, detail) {
+  trackHomePageCta(track, detail);
+  window.open("/TestRunner", "_blank", "noopener");
+}
+
 function Welcome() {
   const navigate = useNavigate();
   const branding = useBranding();
@@ -679,10 +689,7 @@ function Welcome() {
                 sign in first, so a first-time visitor is still steered to the
                 hero's "Contact us". */}
             <button
-              onClick={() => {
-                trackHomePageCta("nav_studio");
-                navigate("/TestRunner");
-              }}
+              onClick={() => openStudio("nav_studio")}
               className="hidden md:inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full uppercase tracking-wide border-2 text-sm font-bold transition-colors hover:text-white"
               style={{ borderColor: SKY, color: SKY_DEEP }}
               onMouseEnter={(e) => { e.currentTarget.style.background = SKY; }}
@@ -767,9 +774,8 @@ function Welcome() {
               </button>
               <button
                 onClick={() => {
-                  trackHomePageCta("drawer_open_recorder");
                   setMobileMenuOpen(false);
-                  navigate("/TestRunner");
+                  openStudio("drawer_open_recorder");
                 }}
                 className="w-full py-3 rounded-full uppercase tracking-wide text-white font-semibold text-sm hover:opacity-90 transition-opacity"
                 style={{ background: SKY }}
@@ -841,10 +847,7 @@ function Welcome() {
               Sample run: <strong style={{ color: NAVY }}>checkout.spec</strong> &middot; 5 steps passed in 4.2s
             </p>
             <button
-              onClick={() => {
-                trackHomePageCta("hero_status_open");
-                navigate("/TestRunner");
-              }}
+              onClick={() => openStudio("hero_status_open")}
               className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white px-5 py-2 text-sm font-black shadow-sm hover:shadow transition-shadow"
               style={{ color: NAVY }}
             >
@@ -994,10 +997,7 @@ function Welcome() {
             {features.map(({ Icon: I, label, note }, index) => (
               <button
                 key={label}
-                onClick={() => {
-                  trackHomePageCta("feature_tile", { label });
-                  navigate("/TestRunner");
-                }}
+                onClick={() => openStudio("feature_tile", { label })}
                 className={`sr d${(index % 6) + 1} group text-left p-5 rounded-[22px] bg-[#f5f8fb] border border-[#e2e8f0] hover:bg-white hover:border-[#7dd3fc] hover:-translate-y-1.5 hover:shadow-xl transition-all duration-300`}
               >
                 <div className="w-11 h-11 rounded-xl flex items-center justify-center mb-3 bg-white shadow-sm group-hover:scale-110 transition-transform duration-300" style={{ color: SKY_DEEP }}>
@@ -1025,10 +1025,7 @@ function Welcome() {
                 If you ever stop using {branding.name}, the tests keep running.
               </p>
               <button
-                onClick={() => {
-                  trackHomePageCta("export_try");
-                  navigate("/TestRunner");
-                }}
+                onClick={() => openStudio("export_try")}
                 className="inline-flex items-center gap-2 px-7 py-3.5 rounded-full text-sm font-bold bg-white hover:bg-[#e0f2fe] transition-colors"
                 style={{ color: NAVY }}
               >
@@ -1063,10 +1060,7 @@ function Welcome() {
           </SectionHeading>
           <EngineDeck
             engines={engines}
-            onTry={(name) => {
-              trackHomePageCta("engine_try", { label: name });
-              navigate("/TestRunner");
-            }}
+            onTry={(name) => openStudio("engine_try", { label: name })}
           />
         </div>
       </section>
@@ -1271,10 +1265,7 @@ function Welcome() {
             Sign in
           </button>
           <button
-            onClick={() => {
-              trackHomePageCta("floating_open_recorder");
-              navigate("/TestRunner");
-            }}
+            onClick={() => openStudio("floating_open_recorder")}
             className="flex-[2] py-3 rounded-full text-white font-bold text-sm hover:opacity-90 transition-opacity"
             style={{ background: SKY }}
           >
