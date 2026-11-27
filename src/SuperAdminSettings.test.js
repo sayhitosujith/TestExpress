@@ -69,8 +69,11 @@ const rowOrder = () =>
     .filter(Boolean)
     .map((m) => m[0]);
 
-/** The panel opens from the left rail, which is where Settings lives. */
-const openPanel = () => fireEvent.click(screen.getByRole("button", { name: /^Settings$/i }));
+/** The panel opens from the account menu at the top right, which is where Settings lives. */
+const openPanel = () => {
+  fireEvent.click(screen.getByRole("button", { name: /^Account:/i }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Settings$/i }));
+};
 
 const panel = () => screen.getByRole("dialog", { name: /user settings/i });
 const choose = (name) =>

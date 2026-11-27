@@ -356,9 +356,12 @@ function PlanPill({ payment, empty = "—" }) {
  * palette rather than imported: TestRunner's is drawn from that screen's theme
  * tokens, which do not exist here, and a menu that renders in the wrong colours
  * is worse than one written twice. What is shared is the behaviour: who you
- * are signed in as, and a way to your own profile. Settings and Sign out used
- * to live here too and now sit in the left rail, in the open -- two copies of
- * one action is a question about which of them does what.
+ * are signed in as, a way to your own profile, and Settings. Settings sits
+ * here rather than in the left rail: it is preferences and branding, set once
+ * and rarely revisited, so it belongs with the account rather than among the
+ * tools reached for every visit. Sign out stays in the rail. One copy of each
+ * either way -- two copies of one action is a question about which of them
+ * does what.
  *
  * The account is looked up in the table's own list rather than taken from the
  * session, because the session is a snapshot from sign-in and the table is what
@@ -370,8 +373,9 @@ function PlanPill({ payment, empty = "—" }) {
  * @param {object|null} user the session, for the name and email while loading.
  * @param {string|null} profileBlocked why Profile is unavailable, or null.
  * @param {() => void} onProfile opens the administrator's own account.
+ * @param {() => void} onSettings opens the Settings dialog.
  */
-function AccountMenu({ account, user, profileBlocked, onProfile }) {
+function AccountMenu({ account, user, profileBlocked, onProfile, onSettings }) {
   const [open, setOpen] = useState(false);
   const boxRef = useRef(null);
 
@@ -452,6 +456,18 @@ function AccountMenu({ account, user, profileBlocked, onProfile }) {
             className="mt-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <UserCircleIcon className="h-4 w-4" /> Profile
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            title="Preferences and branding for this page"
+            onClick={() => {
+              setOpen(false);
+              onSettings();
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+          >
+            <Cog6ToothIcon className="h-4 w-4" /> Settings
           </button>
         </div>
       )}
@@ -639,27 +655,25 @@ function BrandLockup() {
 }
 
 /**
- * The rail's second card: settings and sign out.
+ * The rail's second card: the admin tools and sign out.
  *
  * Its own component rather than more markup inside AccountFilters, which
  * answers one question -- which accounts the table shows -- and would stop
  * being about that. It also keeps the actions out of a <nav> labelled "filter
  * accounts": signing out is not a view of the table.
  *
- * Both already live in the account menu at the top right, and stay there. That
- * menu costs a click to open and hides what is inside it until then, which is
- * fine for the rarely-used Profile and wrong for the two an administrator
- * reaches for on the way out.
+ * Settings is not here: it lives in the account menu at the top right, with
+ * Profile -- see AccountMenu.
  *
  * The analytics entry sits here for the same reason and not in the account
  * menu: it is a view of the product rather than of the account you are signed
  * in as, and the menu at the top right is about the latter.
  *
- * @param {{onSettings: () => void, onAnalytics: () => void,
- *   onSignOut: () => void}} props
+ * @param {{onSubscriptions: () => void, onPayments: () => void,
+ *   onAnalytics: () => void, onContactMessages: () => void,
+ *   onImpersonationLog: () => void, onSignOut: () => void}} props
  */
 function RailActions({
-  onSettings,
   onSubscriptions,
   onPayments,
   onAnalytics,
@@ -678,17 +692,9 @@ function RailActions({
       // band of empty card between the last entry and the sign-out.
       className="flex flex-col rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-2 shadow-sm"
     >
-      <button
-        type="button"
-        onClick={onSettings}
-        title="Preferences for this page"
-        className={row + "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"}
-      >
-        <Cog6ToothIcon className="h-4 w-4 flex-shrink-0" /> Settings
-      </button>
-      {/* Above analytics, below settings: this is a view of the accounts the
-          page administers, so it belongs beside them rather than out with the
-          view of the public site. */}
+      {/* First, above analytics: this is a view of the accounts the page
+          administers, so it belongs beside them rather than out with the view
+          of the public site. */}
       <button
         type="button"
         onClick={onSubscriptions}
@@ -732,7 +738,7 @@ function RailActions({
         title="Every time a Super Admin logged in as another account"
         className={row + "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"}
       >
-        <ClockIcon className="h-4 w-4 flex-shrink-0" /> Log in as history
+        <ClockIcon className="h-4 w-4 flex-shrink-0" /> Login History
       </button>
       {/* Last, not under Settings: leaving the session is the one action here
           that ends what you are doing, and it should not sit a mis-click away
@@ -2475,7 +2481,6 @@ function AccountsAdmin() {
           <BrandLockup />
           <AccountFilters value={filter} counts={filterCounts} onChange={setFilter} />
           <RailActions
-            onSettings={() => setSettingsOpen(true)}
             onSubscriptions={() => setSubsOpen(true)}
             onPayments={() => setPaymentsOpen(true)}
             onAnalytics={() => setAnalyticsOpen(true)}
@@ -2584,6 +2589,7 @@ function AccountsAdmin() {
             user={user}
             profileBlocked={profileBlocked}
             onProfile={openProfile}
+            onSettings={() => setSettingsOpen(true)}
           />
         </header>
 
@@ -2988,7 +2994,7 @@ function AccountsAdmin() {
           <p>
             You will see the app exactly as <b>{fullName(confirm.account) || confirm.account.email}</b>{" "}
             does, for up to an hour. Anything you change is saved to their account. This visit is
-            recorded under your name in Log in as history. Use <b>Return to Super Admin</b> on the
+            recorded under your name in Login History. Use <b>Return to Super Admin</b> on the
             banner to come back.
           </p>
         </Dialog>

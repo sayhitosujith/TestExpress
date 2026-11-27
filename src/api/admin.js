@@ -175,6 +175,6 @@ export async function listImpersonations() {
     const { data } = await axios.get(`${API_BASE}/api/admin/impersonations`);
     return data.impersonations;
   } catch (err) {
-    throw new Error(apiMessage(err, "Could not load the log in as history"));
+    throw new Error(apiMessage(err, "Could not load the login history"));
   }
 }
