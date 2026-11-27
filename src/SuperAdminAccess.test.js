@@ -29,6 +29,18 @@ jest.mock("./api/admin", () => ({
   deleteAccount: jest.fn(),
 }));
 
+// The dashboard fetches payments, messages and traffic on mount. Stubbed here:
+// these tests are about the gate, the table and the settings, and real network
+// calls from jsdom would only add noise. Its own figures are covered by
+// dashboardStats.test.js.
+jest.mock("./SuperAdminDashboard", () => {
+  const React = require("react");
+  return {
+    __esModule: true,
+    default: () => React.createElement("div", { role: "region", "aria-label": "Dashboard" }),
+  };
+});
+
 /** Signs someone in the way App.js does — the same keys, before render. */
 const signIn = (role) => {
   localStorage.setItem("isLoggedIn", "true");
@@ -51,13 +63,14 @@ const openPage = () =>
 /** Which of the two things the page can be is on screen. */
 const shown = () => {
   if (screen.queryByRole("button", { name: /^sign in$|signing in/i })) return "the sign-in form";
-  if (screen.queryByRole("table")) return "the account table";
+  // The page opens on its dashboard; either view means the gate let them in.
+  if (screen.queryByRole("table") || screen.queryByRole("region", { name: "Dashboard" })) return "the admin page";
   return "neither";
 };
 
 /** Waits for the gate to open, then lets the table finish loading. */
 const expectTable = async () => {
-  await waitFor(() => expect(shown()).toBe("the account table"));
+  await waitFor(() => expect(shown()).toBe("the admin page"));
   // AccountsAdmin fetches on mount; without this its setState lands after the
   // test has finished and React reports an update outside act().
   await act(async () => {});
@@ -78,7 +91,7 @@ beforeEach(() => {
 });
 
 describe("what the page shows", () => {
-  test("an established Super Admin sees the account table", async () => {
+  test("an established Super Admin sees the admin page", async () => {
     signIn("Super Admin");
     openPage();
     await expectTable();

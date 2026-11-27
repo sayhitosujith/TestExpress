@@ -20,6 +20,7 @@ import {
   MagnifyingGlassIcon,
   MoonIcon,
   PencilIcon,
+  Squares2X2Icon,
   SunIcon,
   TrashIcon,
   UserCircleIcon,
@@ -90,6 +91,9 @@ import {
 import { sessionFrom } from "./sessionFrom";
 import { DEFAULT_THEME_COLOR, THEME_COLORS, isCustomColor, themeColor } from "./themeColors";
 import ImpersonationLogModal from "./ImpersonationLogModal";
+// The page's landing view -- see the component.
+import SuperAdminDashboard from "./SuperAdminDashboard";
+import { fullName } from "./accountName";
 
 // Account administration.
 //
@@ -239,8 +243,6 @@ const persistSettings = (settings) => {
 // literal s and no @", so every address containing the letter s was rejected as
 // malformed, which is most of them.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-const fullName = (a) => [a.firstName, a.lastName].filter(Boolean).join(" ").trim();
 
 /**
  * Milliseconds left, as m:ss.
@@ -581,14 +583,23 @@ function SettingRow({ name, hint, children }) {
  * view cannot be sent to another administrator -- and not worth a router change
  * until somebody asks for it.
  *
+ * Dashboard sits at the head of the same card: it is the other view of the
+ * main pane, and while it shows, no filter is the current one -- choosing a
+ * filter is what switches back to the table.
+ *
  * @param {string} value the active filter's value.
  * @param {Record<string, number>} counts how many accounts each filter matches.
  * @param {(value: string) => void} onChange
+ * @param {boolean} dashboard whether the dashboard is the view showing.
+ * @param {() => void} onDashboard shows the dashboard.
  */
-function AccountFilters({ value, counts, onChange }) {
+function AccountFilters({ value, counts, onChange, dashboard, onDashboard }) {
   const heading = "px-2 pb-1 pt-2 text-[11px] font-bold uppercase tracking-widest text-gray-400 dark:text-gray-500";
+  const row = "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition ";
+  const current = "bg-green-50 dark:bg-green-900/30 font-semibold text-green-800 dark:text-green-300";
+  const idle = "font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700";
   const item = (f) => {
-    const on = f.value === value;
+    const on = !dashboard && f.value === value;
     const count = counts[f.value] || 0;
     return (
       <button
@@ -598,12 +609,7 @@ function AccountFilters({ value, counts, onChange }) {
         // views of one table, so exactly one is the current one.
         aria-current={on ? "true" : undefined}
         onClick={() => onChange(f.value)}
-        className={
-          "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition " +
-          (on
-            ? "bg-green-50 dark:bg-green-900/30 font-semibold text-green-800 dark:text-green-300"
-            : "font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700")
-        }
+        className={row + "justify-between " + (on ? current : idle)}
       >
         <span className="truncate">{f.label}</span>
         <span
@@ -625,6 +631,14 @@ function AccountFilters({ value, counts, onChange }) {
     // exists on a wide screen is a feature half the sessions cannot reach.
     <nav aria-label="Filter accounts">
       <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-2 shadow-sm">
+        <button
+          type="button"
+          aria-current={dashboard ? "true" : undefined}
+          onClick={onDashboard}
+          className={row + (dashboard ? current : idle)}
+        >
+          <Squares2X2Icon className="h-4 w-4 flex-shrink-0" /> Dashboard
+        </button>
         <p className={heading}>Accounts</p>
         {ACCOUNT_FILTERS.map(item)}
         <p className={heading}>By role</p>
@@ -1971,6 +1985,24 @@ function AccountsAdmin() {
   const branding = useBranding();
   const [page, setPage] = useState(1); // 1-based, and clamped where it is read
   const [filter, setFilter] = useState("all"); // the left rail; see FILTERS
+  // What the main pane shows. The dashboard first: it answers what needs doing
+  // today, and the table is one click away -- every figure on it opens the
+  // accounts it counts. Not persisted, for the reason filters are not.
+  const [view, setView] = useState("dashboard");
+
+  /** Opens the table on one of the rail's filters. */
+  const showAccounts = (value) => {
+    setFilter(value);
+    setQuery("");
+    setView("accounts");
+  };
+
+  /** Opens the table on every account, searched for `text`. */
+  const findAccount = (text) => {
+    setFilter("all");
+    setQuery(text || "");
+    setView("accounts");
+  };
   // Kept apart from `settings`: the other two preferences are about this table,
   // while the theme is about the whole app and is stored where every screen
   // reads it. `themeChoice` is what the panel shows selected -- possibly
@@ -2510,7 +2542,13 @@ function AccountsAdmin() {
           {/* Bare rather than in a card of its own: it names the page, and a
               card would make it look like a third thing you can act on. */}
           <BrandLockup />
-          <AccountFilters value={filter} counts={filterCounts} onChange={setFilter} />
+          <AccountFilters
+            value={filter}
+            counts={filterCounts}
+            onChange={showAccounts}
+            dashboard={view === "dashboard"}
+            onDashboard={() => setView("dashboard")}
+          />
           <RailActions
             onSubscriptions={() => setSubsOpen(true)}
             onPayments={() => setPaymentsOpen(true)}
@@ -2709,6 +2747,23 @@ function AccountsAdmin() {
           </div>
         )}
 
+        {view === "dashboard" ? (
+          <SuperAdminDashboard
+            accounts={accounts}
+            loading={loading}
+            refreshKey={lastLoadedAt}
+            busyKey={busyKey}
+            onShowAccounts={showAccounts}
+            onFindAccount={findAccount}
+            onReadmit={(a) => setConfirm({ kind: "readmit", account: a })}
+            onPayments={() => setPaymentsOpen(true)}
+            onSubscriptions={() => setSubsOpen(true)}
+            onContactMessages={() => setContactMessagesOpen(true)}
+            onLoginHistory={() => setImpersonationLogOpen(true)}
+            onAnalytics={() => setAnalyticsOpen(true)}
+          />
+        ) : (
+        <>
         <div className="relative mb-4">
           <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400 dark:text-gray-500" />
           <input
@@ -2988,6 +3043,8 @@ function AccountsAdmin() {
           onPage={setPage}
           onPageSize={(pageSize) => changeSettings({ pageSize })}
         />
+        </>
+        )}
         </div>
         </div>
       </div>

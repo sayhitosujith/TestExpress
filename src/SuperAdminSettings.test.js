@@ -28,6 +28,18 @@ jest.mock("./api/admin", () => ({
   deleteAccount: jest.fn(),
 }));
 
+// The dashboard fetches payments, messages and traffic on mount. Stubbed here:
+// these tests are about the gate, the table and the settings, and real network
+// calls from jsdom would only add noise. Its own figures are covered by
+// dashboardStats.test.js.
+jest.mock("./SuperAdminDashboard", () => {
+  const React = require("react");
+  return {
+    __esModule: true,
+    default: () => React.createElement("div", { role: "region", "aria-label": "Dashboard" }),
+  };
+});
+
 /**
  * One account of each kind that matters here: the alphabetically last of the
  * three is the one that cannot sign in, so the two sort orders disagree.
@@ -55,6 +67,10 @@ const openTable = async () => {
       </AuthProvider>
     </MemoryRouter>,
   );
+  // The page opens on the dashboard; All accounts in the rail is the way to
+  // the table these tests are about.
+  const rail = await screen.findByRole("navigation", { name: /filter accounts/i });
+  fireEvent.click(within(rail).getByRole("button", { name: /^All accounts/i }));
   await waitFor(() => expect(screen.getByRole("table")).toBeInTheDocument());
   await act(async () => {});
   return view;
@@ -546,9 +562,23 @@ describe("the left rail", () => {
     expect(missing("^Receptionist")).toBeNull();
   });
 
-  test("All accounts is where it starts, and is marked as current", async () => {
-    await openTable();
+  test("the page opens on the Dashboard, and All accounts opens the full table", async () => {
+    render(
+      <MemoryRouter initialEntries={["/SuperAdmin"]}>
+        <AuthProvider>
+          <SuperAdmin />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("region", { name: "Dashboard" })).toBeInTheDocument();
+    expect(entry("^Dashboard")).toHaveAttribute("aria-current", "true");
+    expect(entry("All accounts")).not.toHaveAttribute("aria-current");
+    expect(screen.queryByRole("table")).toBeNull();
+
+    fireEvent.click(entry("All accounts"));
+    await waitFor(() => expect(screen.getByRole("table")).toBeInTheDocument());
     expect(entry("All accounts")).toHaveAttribute("aria-current", "true");
+    expect(entry("^Dashboard")).not.toHaveAttribute("aria-current");
     expect(names()).toHaveLength(5);
   });
 
