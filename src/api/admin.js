@@ -148,6 +148,23 @@ export async function restoreAccount(key) {
 }
 
 /**
+ * Readmits an account whose paid plan has lapsed: starts a fresh billing cycle
+ * on the same plan and switches sign-in back on. The server refuses an account
+ * that has not lapsed.
+ *
+ * @param {string} key the account's registration key.
+ * @returns {Promise<object>} the account as the table shows it.
+ */
+export async function readmitAccount(key) {
+  try {
+    const { data } = await axios.post(`${ACCOUNTS}/${encodeURIComponent(key)}/readmit`);
+    return data.account;
+  } catch (err) {
+    throw new Error(apiMessage(err, "Could not readmit the account"));
+  }
+}
+
+/**
  * Starts a one-hour "log in as" session for another account.
  *
  * The server decides who may be logged in as (active Users only) and records

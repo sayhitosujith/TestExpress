@@ -85,6 +85,7 @@ import {
   deleteAccount,
   restoreAccount,
   impersonate,
+  readmitAccount,
 } from "./api/admin";
 import { sessionFrom } from "./sessionFrom";
 import { DEFAULT_THEME_COLOR, THEME_COLORS, isCustomColor, themeColor } from "./themeColors";
@@ -1414,6 +1415,8 @@ function PlanCycleExpiry({ expiresAt, lapsed }) {
 }
 
 /**
+ * `onReadmit` is offered beside a lapsed plan cycle.
+ *
  * The "Expires" column: an access key and a plan cycle are two independent
  * countdowns, but in practice almost never both set on one row — an account
  * still on its emailed key has not yet paid for a plan the checkout flow
@@ -1421,12 +1424,29 @@ function PlanCycleExpiry({ expiresAt, lapsed }) {
  * both apply, since it is the more urgent of the two: it blocks sign-in
  * outright rather than behind a renewal link.
  */
-function ExpiresCell({ account }) {
+function ExpiresCell({ account, busy, onReadmit }) {
   if (account.accessKeyExpiresAt) {
     return <AccessKeyExpiry expiresAt={account.accessKeyExpiresAt} />;
   }
   if (account.planCycleExpiresAt) {
-    return <PlanCycleExpiry expiresAt={account.planCycleExpiresAt} lapsed={account.planCycleLapsed} />;
+    return (
+      <span className="inline-flex flex-wrap items-center gap-2">
+        <PlanCycleExpiry expiresAt={account.planCycleExpiresAt} lapsed={account.planCycleLapsed} />
+        {/* Beside the word that explains it, rather than among the row's
+            actions: it only exists while the plan reads "Lapsed". */}
+        {account.planCycleLapsed && (
+          <button
+            type="button"
+            onClick={() => onReadmit(account)}
+            disabled={busy}
+            title="Start a new billing cycle on the same plan and let this account sign in again"
+            className="rounded-md border border-green-600 px-2 py-0.5 text-xs font-semibold text-green-700 hover:bg-green-50 dark:border-green-500 dark:text-green-400 dark:hover:bg-green-900/30 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Readmit
+          </button>
+        )}
+      </span>
+    );
   }
   return <span className="text-gray-400 dark:text-gray-500">—</span>;
 }
@@ -1521,6 +1541,7 @@ function AccountRow({
   onReset,
   onDelete,
   onImpersonate,
+  onReadmit,
 }) {
   // Mirrors the server's rule (routes/admin.js) so the button is only live when
   // the request would succeed; the server still decides.
@@ -1635,7 +1656,7 @@ function AccountRow({
         </select>
       </td>
       <td data-label={COL.expires} className="px-4 py-3">
-        <ExpiresCell account={account} />
+        <ExpiresCell account={account} busy={busy} onReadmit={onReadmit} />
       </td>
       <td data-label={COL.signIn} className="px-4 py-3">
         <SignInSwitch account={account} isSelf={isSelf} busy={busy} onToggle={onToggleSignIn} />
@@ -2359,6 +2380,16 @@ function AccountsAdmin() {
       "Logging in as " + (fullName(confirm.account) || confirm.account.email) + "…",
     );
 
+  const handleReadmitConfirm = () =>
+    run(
+      confirm.account.key,
+      async () => {
+        replace(await readmitAccount(confirm.account.key));
+        setConfirm(null);
+      },
+      (fullName(confirm.account) || confirm.account.email) + " is readmitted and can sign in again.",
+    );
+
   const handleResetConfirm = () =>
     run(
       confirm.account.key,
@@ -2890,6 +2921,7 @@ function AccountsAdmin() {
                     }}
                     onDelete={(a) => setConfirm({ kind: "delete", account: a })}
                     onImpersonate={(a) => setConfirm({ kind: "impersonate", account: a })}
+                    onReadmit={(a) => setConfirm({ kind: "readmit", account: a })}
                   />,
                   // The seats, as a row of their own spanning the table. Not a
                   // nested table: these are accounts in the same list, and the
@@ -2996,6 +3028,25 @@ function AccountsAdmin() {
             does, for up to an hour. Anything you change is saved to their account. This visit is
             recorded under your name in Login History. Use <b>Return to Super Admin</b> on the
             banner to come back.
+          </p>
+        </Dialog>
+      )}
+
+      {/* Confirmed, not one click: it grants a full paid cycle without a
+          payment, which is the point of it -- but not something to do by
+          brushing a button. */}
+      {confirm && confirm.kind === "readmit" && (
+        <Dialog
+          title={"Readmit " + (fullName(confirm.account) || confirm.account.email) + "?"}
+          confirmLabel="Readmit"
+          busy={busyKey === confirm.account.key}
+          onConfirm={handleReadmitConfirm}
+          onCancel={() => setConfirm(null)}
+        >
+          <p>
+            Starts a new 30-day billing cycle on their current plan,{" "}
+            <b>{confirm.account.payment || "their plan"}</b>, from today, and switches sign-in back on.
+            No payment is taken. Use this once they have paid you another way.
           </p>
         </Dialog>
       )}

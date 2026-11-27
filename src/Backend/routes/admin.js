@@ -340,6 +340,49 @@ router.post('/accounts/:key/password', requireConfig, async (req, res) => {
 });
 
 /**
+ * Readmits an account whose paid billing cycle has lapsed.
+ *
+ * Renewal is manual by design (see planCycles.js): a lapsed account is told to
+ * contact an administrator, and this is what the administrator does. It
+ * records a same-plan row in plan_changes, which is all a "renewal" can be --
+ * a cycle is anchored on the latest row, so the new one starts a fresh cycle
+ * from now -- and switches sign-in back on, because /login sets
+ * signInDisabled on the first attempt after a lapse and leaves it set.
+ *
+ * Refused for an account that has not lapsed: renewing a current cycle would
+ * silently throw away the days left on it.
+ */
+router.post('/accounts/:key/readmit', requireConfig, async (req, res) => {
+  try {
+    const stored = await findByKey(req.params.key);
+    if (!stored) {
+      res.status(404).json({ error: 'No account with that key' });
+      return;
+    }
+    const [change] = await planChanges.history({ limit: 1, accountKey: req.params.key });
+    const { plans } = await catalogue();
+    const cycle = planCycleOf(change, plans);
+    if (!cycle || !cycle.lapsed) {
+      res.status(400).json({ error: "This account's plan has not lapsed, so there is nothing to readmit." });
+      return;
+    }
+    await planChanges.record({
+      accountKey: req.params.key,
+      accountEmail: stored.email || '',
+      fromPlan: change.toPlan,
+      toPlan: change.toPlan,
+      // requireRole establishes req.account, not req.user -- see ../requireRole.
+      changedBy: (req.account && req.account.email) || '',
+    });
+    await store.upsert({ ...stored, signInDisabled: false });
+    const saved = await findByKey(req.params.key);
+    res.json({ account: adminView(saved, await planCycleFor(saved)) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
  * Deletes an account from the database, keeping it recoverable for a few minutes.
  *
  * Still not a soft delete, and for the reason this route always gave: there is

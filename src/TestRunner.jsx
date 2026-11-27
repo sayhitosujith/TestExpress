@@ -3822,6 +3822,9 @@ function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, s
 
   return (
     <div
+      // Classes only when headed: the phone rules restyle a visible modal,
+      // and a headless run's offscreen frame must keep its fixed 1280x800.
+      className={headlessChrome ? undefined : "tr-recbackdrop"}
       style={
         headlessChrome
           ? REC.headlessBackdrop
@@ -3832,6 +3835,7 @@ function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, s
       onClick={headlessChrome ? undefined : onClose}
     >
       <div
+        className={headlessChrome ? undefined : "tr-recmodal"}
         style={
           headlessChrome
             ? REC.headlessPanel
@@ -3841,7 +3845,7 @@ function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, s
         }
         onClick={(e) => e.stopPropagation()}
       >
-        <div style={REC.head}>
+        <div className="tr-rechead" style={REC.head}>
           <span style={{ ...REC.recDot, animation: recording ? "recpulse 1.4s ease-in-out infinite" : "none", background: recording ? "#ef4444" : "var(--tr-muted)" }} />
           {/* Where this test will be filed. Shown because the recorder is the
               one place the choice becomes permanent, and a test saved into the
@@ -4087,11 +4091,14 @@ function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, s
           </div>
         )}
 
-        <div style={REC.body}>
+        <div className="tr-recbody" style={REC.body}>
           {/* Headless: the frame stays mounted and full-size, just parked
               offscreen. Everything inside keeps a real bounding box, so the
               actionability and stability checks behave exactly as when headed. */}
-          <div style={headlessChrome ? REC.frameWrapHidden : REC.frameWrap}>
+          <div
+            className={headlessChrome ? undefined : "tr-recframe"}
+            style={headlessChrome ? REC.frameWrapHidden : REC.frameWrap}
+          >
             <div style={REC.hintBar}>
               {remoteErr ? (
                 <span style={{ color: "var(--tr-rec)", fontWeight: 700, whiteSpace: "pre-wrap" }}>
@@ -4249,7 +4256,7 @@ function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, s
             )}
           </div>
 
-          <div style={REC.side}>
+          <div className="tr-recside" style={REC.side}>
             <div style={REC.sideHead}>
               {/* Steps or the code they generate. A toggle rather than a second
                   panel: both answer "what does this test do", and showing them
@@ -13223,6 +13230,20 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
     // The step-time bar is a relative glance; the number beside it carries
     // the same information, and on a phone the label needs those 70px more.
     ".tr-durtrack{display:none!important}" +
+    // The recorder / playback modal. Side by side, its 330px steps panel left
+    // the page frame a sliver beside it, and the frame is where the run is
+    // actually happening. On a phone the modal fills the screen, the header
+    // wraps instead of running off it, and the frame sits on top with the
+    // steps under it, capped so the frame keeps most of the height.
+    ".tr-recbackdrop{padding:0!important}" +
+    ".tr-recmodal{width:100vw!important;max-width:100vw!important;" +
+    "height:100vh!important;height:100dvh!important;border-radius:0!important;border:none!important}" +
+    ".tr-rechead{flex-wrap:wrap!important;gap:8px!important;padding:10px 12px!important}" +
+    ".tr-rechead input{flex:1 1 100%!important;min-width:0!important}" +
+    ".tr-recbody{flex-direction:column!important}" +
+    ".tr-recframe{flex:1 1 auto!important;min-height:0!important}" +
+    ".tr-recside{width:auto!important;max-height:38%;flex-shrink:0;" +
+    "border-left:none!important;border-top:1px solid var(--tr-border)}" +
     "}" +
     // The account button. Transparent until pointed at, then plainly a
     // control; and held in the pressed state for as long as its menu is open.
