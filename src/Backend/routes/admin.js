@@ -24,7 +24,16 @@
 const express = require('express');
 const { store, registrationKey } = require('../registrationsDb');
 const { isHashed } = require('../passwords');
-const { publicUser, findByKey, requireConfig, PRIVILEGED_ROLES } = require('../accounts');
+const {
+  publicUser,
+  findByKey,
+  requireConfig,
+  normalisedEmail,
+  roleMatches,
+  PRIVILEGED_ROLES,
+} = require('../accounts');
+const { issue } = require('../sessions');
+const impersonations = require('../impersonationsDb');
 const { isAccessKeyExpired } = require('../accessKeys');
 const { authenticate, requireRole } = require('../requireRole');
 // The recycle bin behind Delete/Undo. Its own module because it is a store, not
@@ -405,6 +414,64 @@ router.post('/accounts/:key/restore', requireConfig, async (req, res) => {
     // on the way in, and the screen should show what the database now holds.
     const saved = await findByKey(key);
     res.json({ account: adminView(saved || record, await planCycleFor(saved || record)) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * Opens a one-hour session as another account ("log in as").
+ *
+ * Only an active User: never another Super Admin (that would let one admin act
+ * as another), and never an account that cannot sign in itself -- the same
+ * `canSignIn` the table shows, so the button and the server agree. No chaining
+ * either: the token speaks for a User, and a User cannot reach this router.
+ *
+ * The audit row is written before the token exists and a failure to write it
+ * refuses the request; see impersonationsDb.record.
+ */
+router.post('/accounts/:key/impersonate', requireConfig, async (req, res) => {
+  try {
+    const target = await findByKey(req.params.key);
+    if (!target) {
+      res.status(404).json({ error: 'No account with that key' });
+      return;
+    }
+    const targetKey = registrationKey(target);
+    const actorKey = registrationKey(req.account);
+    if (targetKey === actorKey) {
+      res.status(400).json({ error: 'You are already signed in as this account.' });
+      return;
+    }
+    if (!roleMatches(['User'], target.role)) {
+      res.status(403).json({ error: 'Only User accounts can be logged in as.' });
+      return;
+    }
+    if (!adminView(target, await planCycleFor(target)).canSignIn) {
+      res.status(403).json({ error: 'This account cannot sign in, so it cannot be logged in as.' });
+      return;
+    }
+
+    await impersonations.record({
+      actorKey,
+      actorEmail: normalisedEmail(req.account.email),
+      targetKey,
+      targetEmail: normalisedEmail(target.email),
+    });
+    const { token, expiresAt } = issue(
+      { key: targetKey, email: normalisedEmail(target.email) },
+      { actor: { key: actorKey, email: normalisedEmail(req.account.email) } },
+    );
+    res.json({ user: publicUser(target), token, expiresAt });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/** The "log in as" audit log, newest first. */
+router.get('/impersonations', requireConfig, async (req, res) => {
+  try {
+    res.json({ impersonations: await impersonations.history({ limit: req.query.limit }) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

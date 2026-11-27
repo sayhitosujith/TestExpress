@@ -146,3 +146,35 @@ export async function restoreAccount(key) {
     throw new Error(apiMessage(err, "Could not restore the account"));
   }
 }
+
+/**
+ * Starts a one-hour "log in as" session for another account.
+ *
+ * The server decides who may be logged in as (active Users only) and records
+ * the visit before answering; this only carries the request.
+ *
+ * @param {string} key the account's registration key.
+ * @returns {Promise<{user: object, token: string, expiresAt: string}>}
+ */
+export async function impersonate(key) {
+  try {
+    const { data } = await axios.post(`${ACCOUNTS}/${encodeURIComponent(key)}/impersonate`);
+    return data;
+  } catch (err) {
+    throw new Error(apiMessage(err, "Could not log in as this account"));
+  }
+}
+
+/**
+ * The "log in as" audit log, newest first.
+ *
+ * @returns {Promise<object[]>} rows of {at, actorEmail, targetEmail}.
+ */
+export async function listImpersonations() {
+  try {
+    const { data } = await axios.get(`${API_BASE}/api/admin/impersonations`);
+    return data.impersonations;
+  } catch (err) {
+    throw new Error(apiMessage(err, "Could not load the log in as history"));
+  }
+}

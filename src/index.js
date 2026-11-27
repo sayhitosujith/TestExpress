@@ -29,6 +29,8 @@ import AuthRoute from './AuthRoute';
 // choice from asking on the spot -- not because anything still calls it.
 // Sends the session token on every request and reacts to it being refused.
 import { installAuthInterceptors } from './api/authToken';
+import { restoreStash } from './impersonation';
+import ImpersonationBanner from './ImpersonationBanner';
 import SuperAdmin from './SuperAdmin';
 import TestRunner from './TestRunner';
 import Healer from './Healer';
@@ -64,6 +66,14 @@ axios.defaults.headers.common['bypass-tunnel-reminder'] = 'true';
 // page whose every action fails. Not a react-router navigate: this runs outside
 // the router, and assign() gets the reload that clears any state read at mount.
 installAuthInterceptors(axios, () => {
+  // A refused token during a "log in as" is the impersonation ending (its hour
+  // is up, or the admin lost the role) -- go back to the admin's own session
+  // rather than signing them out. If THAT token is stale too, the next 401
+  // finds nothing set aside and falls through to the sign-out below.
+  if (restoreStash()) {
+    window.location.assign('/SuperAdmin');
+    return;
+  }
   try {
     localStorage.removeItem('user');
     localStorage.removeItem('loggedInUser');
@@ -133,7 +143,7 @@ const router = createBrowserRouter([
   },
   {
     path: "/TestRunner",
-    element: <TestRunner />,
+    element: wrap("/TestRunner", <TestRunner />),
   },
   {
     // Anything left over from a removed page or a stale bookmark goes back to
@@ -168,6 +178,7 @@ const renderApp = () =>
       <SettingsProvider>
         <AuthProvider>
           <TreatmentsProvider>
+            <ImpersonationBanner />
             <RouterProvider router={router} />
           </TreatmentsProvider>
         </AuthProvider>

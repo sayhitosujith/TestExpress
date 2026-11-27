@@ -23,7 +23,15 @@ const { PRIVILEGED_ROLES } = require('../accounts');
 const router = express.Router();
 
 /** Storage keys, one per field: a name edit must not rewrite the logo's base64. */
-const KEYS = { logo: 'app_logo', name: 'app_name', tagline: 'app_tagline' };
+const KEYS = { logo: 'app_logo', name: 'app_name', tagline: 'app_tagline', color: 'app_theme_color' };
+
+// The landing page's colour themes: a preset id or a custom "#rrggbb". Mirrors
+// THEME_COLOR_IDS and isCustomColor in src/themeColors.js (an ES module this
+// CommonJS file cannot import); keep the two in step. Validated because the
+// value picks a palette -- anything else would be stored and then silently
+// ignored by every browser.
+const THEME_COLOR_IDS = ['sky', 'emerald', 'indigo', 'violet', 'rose', 'orange'];
+const CUSTOM_COLOR_RE = /^#[0-9a-f]{6}$/;
 
 // These mirror the constants in src/appBranding.js, which cannot be imported
 // here: that file is an ES module in the browser bundle and this is CommonJS in
@@ -76,6 +84,7 @@ async function readBranding() {
     logo: stored[KEYS.logo] ?? null,
     name: stored[KEYS.name] ?? null,
     tagline: stored[KEYS.tagline] ?? null,
+    color: stored[KEYS.color] ?? null,
   };
 }
 
@@ -135,9 +144,20 @@ router.put(
     }
     if ('name' in body) patch[KEYS.name] = clean(body.name, NAME_MAX);
     if ('tagline' in body) patch[KEYS.tagline] = clean(body.tagline, TAGLINE_MAX);
+    if ('color' in body) {
+      // Empty means "back to the default theme", the same as a blank name.
+      const color = clean(body.color, 20).toLowerCase();
+      if (color && !THEME_COLOR_IDS.includes(color) && !CUSTOM_COLOR_RE.test(color)) {
+        res.status(400).json({
+          error: `Unknown theme colour. Use a #rrggbb colour or one of: ${THEME_COLOR_IDS.join(', ')}.`,
+        });
+        return;
+      }
+      patch[KEYS.color] = color || null;
+    }
 
     if (!Object.keys(patch).length) {
-      res.status(400).json({ error: 'Nothing to change: send logo, name or tagline.' });
+      res.status(400).json({ error: 'Nothing to change: send logo, name, tagline or color.' });
       return;
     }
 

@@ -11,7 +11,34 @@
 // the token expired, so demoting a Super Admin would not actually demote them
 // until tomorrow.
 const { verify, tokenFrom } = require('./sessions');
-const { findByKey, findByEmail, roleMatches } = require('./accounts');
+const { findByKey, findByEmail, roleMatches, isPrivilegedRole } = require('./accounts');
+
+/**
+ * The account a verified session token speaks for, and the Super Admin behind
+ * it when it is an impersonation.
+ *
+ * The actor is re-read and re-checked on every request for the same reason the
+ * account is: an impersonation must stop the moment the admin who opened it is
+ * deleted, disabled or demoted, not an hour later when the token expires.
+ *
+ * @param {{k: string, act?: {k: string}}} payload from sessions.verify.
+ * @returns {Promise<{account: object, actor: object|null}|{status: number, error: string}>}
+ */
+async function resolveSession(payload) {
+  const account = await findByKey(payload.k);
+  if (!account) return { status: 401, error: 'That account no longer exists.' };
+  if (account.signInDisabled) return { status: 403, error: 'This account has been disabled.' };
+  if (!payload.act) return { account, actor: null };
+
+  const actor = await findByKey(payload.act.k);
+  // 401 rather than 403: the session itself is over, and the browser's answer
+  // to 401 -- drop the token, go back to the admin's own session -- is the
+  // right one.
+  if (!actor || actor.signInDisabled || !isPrivilegedRole(actor.role)) {
+    return { status: 401, error: 'This "log in as" session has ended.' };
+  }
+  return { account, actor };
+}
 // API tokens, the other way an account can identify itself — see apiTokensDb.
 // Required lazily inside authenticate rather than here: this module is loaded by
 // almost every route, and an API token store that needs a database should not be
@@ -70,20 +97,35 @@ async function authenticate(req, res, next) {
     return;
   }
   try {
-    const account = await findByKey(payload.k);
-    if (!account) {
-      res.status(401).json({ error: 'That account no longer exists.' });
+    const session = await resolveSession(payload);
+    if (session.error) {
+      res.status(session.status).json({ error: session.error });
       return;
     }
-    if (account.signInDisabled) {
-      res.status(403).json({ error: 'This account has been disabled.' });
-      return;
-    }
-    req.account = account;
+    req.account = session.account;
+    // Set only for an impersonation, so `if (req.impersonatedBy)` is the whole
+    // test a route needs.
+    if (session.actor) req.impersonatedBy = session.actor;
     next();
   } catch (err) {
     next(err);
   }
+}
+
+/**
+ * Refuses a request made while a Super Admin is logged in as someone else.
+ *
+ * For the few actions that would outlive the visit or speak for the user in a
+ * way they never chose -- minting an API token is the case that matters: it
+ * would keep working long after the one-hour impersonation ended. Mount after
+ * `authenticate` (directly or via requirePlan).
+ */
+function refuseWhileImpersonating(req, res, next) {
+  if (req.impersonatedBy) {
+    res.status(403).json({ error: 'Not available while logged in as another user.' });
+    return;
+  }
+  next();
 }
 
 /**
@@ -123,8 +165,11 @@ async function identify(req, res, next) {
   const payload = verify(tokenFrom(req) || '');
   if (!payload) return next();
   try {
-    const account = await findByKey(payload.k);
-    if (account && !account.signInDisabled) req.account = account;
+    const session = await resolveSession(payload);
+    if (!session.error) {
+      req.account = session.account;
+      if (session.actor) req.impersonatedBy = session.actor;
+    }
   } catch (err) {
     // An unreadable database is the next handler's problem to report; this one
     // is only decorating the request.
@@ -132,4 +177,4 @@ async function identify(req, res, next) {
   next();
 }
 
-module.exports = { authenticate, requireRole, identify };
+module.exports = { authenticate, requireRole, identify, refuseWhileImpersonating };

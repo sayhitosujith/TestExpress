@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowPathIcon,
+  ArrowRightEndOnRectangleIcon,
   ArrowRightStartOnRectangleIcon,
   ArrowUturnLeftIcon,
   BanknotesIcon,
@@ -26,9 +27,8 @@ import {
 import { useAuth } from "./context/AuthContext";
 // The role list this table renders, shared with the registration form, and the
 // one role comparison the whole app uses, for the gate at the bottom of this
-// file. DEFAULT_LANDING is deliberately not imported: nothing here navigates to
-// a landing page — the only navigate on this screen is the sign-out to /my-app.
-import { ALL_ROLES, PRIVILEGED_ROLES, roleAllowed } from "./routeAccess";
+// file, plus landingFor for where a "log in as" session should open.
+import { ALL_ROLES, PRIVILEGED_ROLES, landingFor, roleAllowed } from "./routeAccess";
 // This page asks for credentials itself rather than being redirected away from
 // -- see the note on the default export.
 import AdminSignIn from "./AdminSignIn";
@@ -83,7 +83,11 @@ import {
   resetPassword,
   deleteAccount,
   restoreAccount,
+  impersonate,
 } from "./api/admin";
+import { sessionFrom } from "./sessionFrom";
+import { DEFAULT_THEME_COLOR, THEME_COLORS, isCustomColor, themeColor } from "./themeColors";
+import ImpersonationLogModal from "./ImpersonationLogModal";
 
 // Account administration.
 //
@@ -659,6 +663,7 @@ function RailActions({
   onPayments,
   onAnalytics,
   onContactMessages,
+  onImpersonationLog,
   onSignOut,
 }) {
   const row =
@@ -720,6 +725,14 @@ function RailActions({
       >
         <EnvelopeIcon className="h-4 w-4 flex-shrink-0" /> Contact messages
       </button>
+      <button
+        type="button"
+        onClick={onImpersonationLog}
+        title="Every time a Super Admin logged in as another account"
+        className={row + "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"}
+      >
+        <ClockIcon className="h-4 w-4 flex-shrink-0" /> Log in as history
+      </button>
       {/* Last, not under Settings: leaving the session is the one action here
           that ends what you are doing, and it should not sit a mis-click away
           from the four that do not. The rule above it is what separates them
@@ -762,7 +775,7 @@ function RailActions({
  * @param {string|null} accountBlocked why the account actions are unavailable.
  * @param {{sort: string, refreshMs: number}} settings the stored preferences.
  * @param {(next: object) => void} onChange persists and applies a change.
- * @param {{logo: string|null, name: string, tagline: string}} branding what the
+ * @param {{logo: string|null, name: string, tagline: string, color: string}} branding what the
  *   app is currently wearing.
  * @param {(patch: object) => string|null} onBranding stores a change; answers
  *   with why this browser rejected it, or null. Whether it then reached the
@@ -863,7 +876,16 @@ function UserSettingsModal({
   // True when anything has been changed from the built-in branding, which is
   // the only case where Reset has something to do.
   const custom =
-    !!branding.logo || branding.name !== DEFAULT_NAME || branding.tagline !== DEFAULT_TAGLINE;
+    !!branding.logo ||
+    branding.name !== DEFAULT_NAME ||
+    branding.tagline !== DEFAULT_TAGLINE ||
+    branding.color !== DEFAULT_THEME_COLOR;
+
+  const customColor = isCustomColor(branding.color);
+  const activePalette = themeColor(branding.color).palette;
+  // The picker opens on the current theme's button colour, so a custom colour
+  // starts from what the page already looks like rather than from black.
+  const pickerValue = customColor ? branding.color : activePalette[500];
 
   const shown = account || user || {};
   // Sized rather than full-width so it sits beside its label the way the
@@ -1067,6 +1089,84 @@ function UserSettingsModal({
                 aria-label="Sub text"
                 className={field}
               />
+            </SettingRow>
+            <SettingRow
+              name="Theme colour"
+              hint="The landing page's colour scheme. One click applies it for every visitor."
+            >
+              <div role="radiogroup" aria-label="Theme colour" className="flex flex-wrap gap-2">
+                {THEME_COLORS.map((theme) => {
+                  const active = branding.color === theme.id;
+                  return (
+                    <button
+                      key={theme.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      title={theme.label}
+                      onClick={() => setBrandingError(onBranding({ color: theme.id }))}
+                      className={
+                        "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition " +
+                        (active
+                          ? "border-gray-900 dark:border-gray-100 text-gray-900 dark:text-gray-100"
+                          : "border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700")
+                      }
+                    >
+                      {/* Bright and deep shade side by side, so a swatch shows
+                          both halves of what the page will use. */}
+                      <span
+                        aria-hidden="true"
+                        className="h-4 w-4 rounded-full ring-1 ring-black/10"
+                        style={{
+                          background: `linear-gradient(135deg, ${theme.palette[500]} 50%, ${theme.palette.navy} 50%)`,
+                        }}
+                      />
+                      {theme.label}
+                    </button>
+                  );
+                })}
+                {/* A label wrapping a hidden native colour input, so the chip
+                    opens the browser's own picker. It saves on every change:
+                    saveBranding coalesces and debounces what it sends, so
+                    dragging across the picker is one request, not hundreds. */}
+                <label
+                  title="Pick any colour"
+                  className={
+                    "relative flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition focus-within:ring-2 focus-within:ring-green-500 " +
+                    (customColor
+                      ? "border-gray-900 dark:border-gray-100 text-gray-900 dark:text-gray-100"
+                      : "border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700")
+                  }
+                >
+                  <input
+                    type="color"
+                    role="radio"
+                    aria-checked={customColor}
+                    aria-label="Custom theme colour"
+                    value={pickerValue}
+                    onChange={(e) => setBrandingError(onBranding({ color: e.target.value }))}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="h-4 w-4 rounded-full ring-1 ring-black/10"
+                    style={{
+                      background: customColor
+                        ? `linear-gradient(135deg, ${activePalette[500]} 50%, ${activePalette.navy} 50%)`
+                        : "conic-gradient(#ef4444, #f59e0b, #22c55e, #0ea5e9, #8b5cf6, #ef4444)",
+                    }}
+                  />
+                  {customColor ? branding.color : "Custom…"}
+                </label>
+              </div>
+              {/* Said out loud, because otherwise the page shows a different
+                  colour from the one just picked and it looks like a bug. */}
+              {customColor && activePalette[500] !== branding.color && (
+                <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  Buttons use {activePalette[500]}, a darker shade of your colour, so their white text
+                  stays readable.
+                </p>
+              )}
             </SettingRow>
             <div className="flex items-center gap-3">
               <button
@@ -1378,7 +1478,19 @@ function AccountRow({
   onToggleSignIn,
   onReset,
   onDelete,
+  onImpersonate,
 }) {
+  // Mirrors the server's rule (routes/admin.js) so the button is only live when
+  // the request would succeed; the server still decides.
+  const isUser = roleAllowed(["User"], account.role);
+  const canImpersonate = !isSelf && isUser && account.canSignIn;
+  const impersonateTitle = isSelf
+    ? "This is your own account"
+    : !isUser
+      ? "Only User accounts can be logged in as"
+      : !account.canSignIn
+        ? "This account cannot sign in, so it cannot be logged in as"
+        : "Log in as this user to see the app as they do";
   return (
     <tr
       className={
@@ -1476,6 +1588,15 @@ function AccountRow({
       </td>
       <td className="px-4 py-3">
         <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => onImpersonate(account)}
+            disabled={!canImpersonate || busy}
+            title={impersonateTitle}
+            className="inline-flex items-center gap-1 rounded-md border border-amber-300 dark:border-amber-700 px-2.5 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/30 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ArrowRightEndOnRectangleIcon className="h-3.5 w-3.5" /> Log in as
+          </button>
           <button
             type="button"
             onClick={() => onEdit(account)}
@@ -1712,7 +1833,7 @@ function AccountsAdmin() {
   // the user back without touching the token, so a name or photo changed here
   // is the name and photo the rest of the app shows, rather than the snapshot
   // taken at sign-in.
-  const { user, login, logout } = useAuth();
+  const { user, login, logout, impersonate: startImpersonation } = useAuth();
   const navigate = useNavigate();
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1769,6 +1890,7 @@ function AccountsAdmin() {
   // Same reasoning as analyticsOpen above: the panel loads its own data on
   // open, so this is the whole of its state here.
   const [contactMessagesOpen, setContactMessagesOpen] = useState(false);
+  const [impersonationLogOpen, setImpersonationLogOpen] = useState(false);
   // Read rather than held: the store outlives this page, and the header re-renders
   // from it the moment the settings panel writes to it.
   const branding = useBranding();
@@ -2169,6 +2291,20 @@ function AccountsAdmin() {
     );
   };
 
+  // A full page load rather than navigate(): every page reads the session in its
+  // useState initialisers, so only a reload shows the app as the user sees it.
+  const handleImpersonateConfirm = () =>
+    run(
+      confirm.account.key,
+      async () => {
+        const { user: target, token } = await impersonate(confirm.account.key);
+        const session = sessionFrom(target);
+        startImpersonation(session, token);
+        window.location.assign(landingFor(session.role));
+      },
+      "Logging in as " + (fullName(confirm.account) || confirm.account.email) + "…",
+    );
+
   const handleResetConfirm = () =>
     run(
       confirm.account.key,
@@ -2283,6 +2419,7 @@ function AccountsAdmin() {
             onPayments={() => setPaymentsOpen(true)}
             onAnalytics={() => setAnalyticsOpen(true)}
             onContactMessages={() => setContactMessagesOpen(true)}
+            onImpersonationLog={() => setImpersonationLogOpen(true)}
             onSignOut={handleSignOut}
           />
         </div>
@@ -2659,6 +2796,7 @@ function AccountsAdmin() {
                       setConfirm({ kind: "password", account: a });
                     }}
                     onDelete={(a) => setConfirm({ kind: "delete", account: a })}
+                    onImpersonate={(a) => setConfirm({ kind: "impersonate", account: a })}
                   />,
                   // The seats, as a row of their own spanning the table. Not a
                   // nested table: these are accounts in the same list, and the
@@ -2746,6 +2884,27 @@ function AccountsAdmin() {
 
       {contactMessagesOpen && (
         <ContactMessagesModal onClose={() => setContactMessagesOpen(false)} />
+      )}
+
+      {impersonationLogOpen && (
+        <ImpersonationLogModal onClose={() => setImpersonationLogOpen(false)} />
+      )}
+
+      {confirm && confirm.kind === "impersonate" && (
+        <Dialog
+          title={"Log in as " + (fullName(confirm.account) || confirm.account.email) + "?"}
+          confirmLabel="Log in as"
+          busy={busyKey === confirm.account.key}
+          onConfirm={handleImpersonateConfirm}
+          onCancel={() => setConfirm(null)}
+        >
+          <p>
+            You will see the app exactly as <b>{fullName(confirm.account) || confirm.account.email}</b>{" "}
+            does, for up to an hour. Anything you change is saved to their account. This visit is
+            recorded under your name in Log in as history. Use <b>Return to Super Admin</b> on the
+            banner to come back.
+          </p>
+        </Dialog>
       )}
 
       {subsOpen && (

@@ -46,6 +46,10 @@ export async function putBranding(patch) {
     const { data } = await axios.put(BRANDING, patch);
     return data;
   } catch (err) {
-    throw new Error(apiMessage(err, "Could not save the app branding"));
+    // The status rides along so the caller can tell a refusal (4xx: retrying
+    // will not help) from a failure worth retrying (5xx, or no answer at all).
+    const error = new Error(apiMessage(err, "Could not save the app branding"));
+    error.status = err.response ? err.response.status : null;
+    throw error;
   }
 }

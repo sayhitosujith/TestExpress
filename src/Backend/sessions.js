@@ -29,6 +29,14 @@ const crypto = require('crypto');
  */
 const TTL_SECONDS = 12 * 60 * 60;
 
+/**
+ * How long a Super Admin's "log in as" session lasts.
+ *
+ * Short on purpose: an impersonation is a support visit, not a working day, and
+ * a forgotten tab acting as somebody else should stop doing so within the hour.
+ */
+const IMPERSONATION_TTL_SECONDS = 60 * 60;
+
 const CONFIGURED_SECRET = String(process.env.AUTH_SECRET || '').trim();
 
 /**
@@ -56,17 +64,23 @@ const signaturePart = (encodedPayload) =>
  * @param {{key: string, email: string}} account which account the token speaks
  *   for. `key` is the registration key, which is the identity the database
  *   indexes on; the email rides along only so a log line can name someone.
+ * @param {{actor?: {key: string, email: string}}} [options] `actor` makes this an
+ *   impersonation token: the session speaks for `account`, but `actor` is the
+ *   Super Admin actually at the keyboard. Carried in the signature so it cannot
+ *   be stripped, and re-checked per request (requireRole.js) so demoting or
+ *   disabling the actor ends every session they opened as someone else.
  * @returns {{token: string, expiresAt: string}} the token and when it dies, the
  *   latter so the browser can stop using it without having to decode anything.
  */
-function issue(account) {
+function issue(account, { actor } = {}) {
   const issuedAt = Math.floor(Date.now() / 1000);
   const payload = {
     k: account.key,
     e: account.email,
     iat: issuedAt,
-    exp: issuedAt + TTL_SECONDS,
+    exp: issuedAt + (actor ? IMPERSONATION_TTL_SECONDS : TTL_SECONDS),
   };
+  if (actor) payload.act = { k: actor.key, e: actor.email };
   const encoded = b64(JSON.stringify(payload));
   return {
     token: `${encoded}.${signaturePart(encoded)}`,
@@ -107,6 +121,11 @@ function verify(token) {
   if (!payload || typeof payload !== 'object') return null;
   if (typeof payload.k !== 'string' || !payload.k) return null;
   if (typeof payload.exp !== 'number' || payload.exp * 1000 <= Date.now()) return null;
+  // A malformed actor is refused rather than ignored: ignoring it would turn an
+  // impersonation token into an ordinary session for the impersonated account.
+  if ('act' in payload && (!payload.act || typeof payload.act.k !== 'string' || !payload.act.k)) {
+    return null;
+  }
   return payload;
 }
 
@@ -124,4 +143,11 @@ function tokenFrom(req) {
   return match ? match[1].trim() : null;
 }
 
-module.exports = { issue, verify, tokenFrom, TTL_SECONDS, ephemeralSecret };
+module.exports = {
+  issue,
+  verify,
+  tokenFrom,
+  TTL_SECONDS,
+  IMPERSONATION_TTL_SECONDS,
+  ephemeralSecret,
+};

@@ -5,6 +5,7 @@ import TestExpressMark from "./TestExpressMark";
 // kept in this browser. Defaults are the ones this screen always showed.
 import { useBranding } from "./appBranding";
 import { useAuth } from "./context/AuthContext";
+import useSwitchBack from "./useSwitchBack";
 // Asked rather than hardcoded: the same table the router guards /SuperAdmin
 // with decides whether this menu offers it, so the entry can never appear for
 // a role RoleRoute would turn away at the door.
@@ -5971,7 +5972,7 @@ export default function TestRunner() {
   return (
     <div style={S.page} data-tr-theme={theme}>
       {/* Top bar */}
-      <header style={S.topbar}>
+      <header className="tr-topbar" style={S.topbar}>
         <button
           onClick={() => navigate("/HomePage")}
           style={{
@@ -5996,7 +5997,7 @@ export default function TestRunner() {
             <div style={S.subtitle}>{branding.tagline}</div>
           </div>
         </button>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div className="tr-actions" style={{ display: "flex", alignItems: "center", gap: 8 }}>
           {/* Restoring this needs its suite back with it, which is why the
               derivation lives in here rather than above as an unused const. A
               new test recorded from the top bar lands beside the one you are
@@ -6118,7 +6119,7 @@ export default function TestRunner() {
           {/* <button style={{ ...S.btn, ...S.btnGhost }} onClick={() => navigate("/HomePage")}>
             ↗ Open app
           </button> */}
-          <span style={S.topbarDivider} />
+          <span className="tr-topbar-divider" style={S.topbarDivider} />
           <UserMenu
             refusal={refusal}
             themeChoice={themeChoice}
@@ -6150,7 +6151,7 @@ export default function TestRunner() {
         </div>
       )}
 
-      <div style={S.body}>
+      <div className="tr-body" style={S.body}>
         {/* Sidebar: the Project › Suite › Test case tree. Collapsible, so a
             wide report can have the window. Hidden rather than unmounted:
             re-opening should put you back where you were in a long tree, and
@@ -6163,6 +6164,7 @@ export default function TestRunner() {
           />
         )}
         <aside
+          className="tr-sidebar"
           style={{ ...S.sidebar, display: railOpen ? "block" : "none" }}
           // Leaving the rail entirely drops the insertion marker. Rows keep
           // re-asserting it on dragover, so this only fires when there is
@@ -6458,7 +6460,7 @@ export default function TestRunner() {
         </aside>
 
         {/* Center: the selected test's steps */}
-        <main style={S.main}>
+        <main className="tr-main" style={S.main}>
           {!recorded.length ? (
             <StorageDiagnostics onRecover={recoverTests} />
           ) : !current ? (
@@ -8358,7 +8360,7 @@ function TreePager({ page, pages, from, to, total, onPage }) {
  */
 function RailStub({ projects, tests, onExpand }) {
   return (
-    <div style={S.railStub}>
+    <div className="tr-railstub" style={S.railStub}>
       <button
         onClick={onExpand}
         style={{ ...S.pagerBtn, cursor: "pointer" }}
@@ -8367,7 +8369,7 @@ function RailStub({ projects, tests, onExpand }) {
       >
         <CaretIcon dir="right" />
       </button>
-      <span style={S.railStubLabel}>
+      <span className="tr-railstub-label" style={S.railStubLabel}>
         PROJECTS {projects} · {tests}
       </span>
     </div>
@@ -8715,7 +8717,7 @@ The repaired locator has been saved to this test, with the old one kept behind i
                   )}
                   {r.durationMs != null && (
                     <>
-                      <span style={S.durTrack}>
+                      <span className="tr-durtrack" style={S.durTrack}>
                         <span
                           style={{
                             ...S.durBar,
@@ -10765,6 +10767,8 @@ function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal,
   // runner over a decoration.
   const auth = useAuth() || {};
   const user = auth.user || null;
+  // Set only while a Super Admin is logged in as this user.
+  const { impersonator, switchBack } = useSwitchBack();
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const boxRef = useRef(null);
@@ -10788,7 +10792,7 @@ function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal,
   const name = displayName(user);
 
   return (
-    <div ref={boxRef} style={{ position: "relative", marginLeft: 4 }}>
+    <div ref={boxRef} className="tr-account" style={{ position: "relative", marginLeft: 4 }}>
       {/* A bare circle reads as a picture of someone, not as something to
           press. The caret is the convention that says otherwise — it is what
           every account menu uses — and the button now carries a hover and an
@@ -10816,7 +10820,7 @@ function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal,
             row — the name and address are what catch that before a test is
             recorded under the wrong owner. Both truncate rather than wrap, so a
             long address cannot reflow the bar. */}
-        <span style={S.avatarWho}>
+        <span className="tr-avatarwho" style={S.avatarWho}>
           <span style={S.avatarName}>{name || "Not signed in"}</span>
           {user?.email && <span style={S.avatarEmail}>{user.email}</span>}
           {/* Under the address, because they qualify it: two accounts on one
@@ -10911,6 +10915,21 @@ function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal,
                   }}
                 >
                   <LockIcon size={13} /> Super Admin
+                </button>
+              )}
+              {/* Above Sign out, because during a "log in as" it is the exit
+                  the admin wants: Sign out would end their own session too. */}
+              {switchBack && (
+                <button
+                  role="menuitem"
+                  style={{ ...S.menuItem, fontWeight: 700 }}
+                  title={"Return to " + (impersonator.name || impersonator.email)}
+                  onClick={() => {
+                    setOpen(false);
+                    switchBack();
+                  }}
+                >
+                  <LockIcon size={13} /> Switch back to Super Admin
                 </button>
               )}
               {/* Signs out in place: the dedicated /Logout page no longer exists,
@@ -12210,7 +12229,9 @@ const S = {
     fontFamily: "inherit",
   },
   // Any button whose label is an icon followed by a word.
-  btnIcon: { display: "inline-flex", alignItems: "center", gap: 7, lineHeight: 1 },
+  // nowrap: a two-word label ("Download Spec") otherwise breaks onto two lines
+  // as soon as the top bar runs short of room, doubling the button's height.
+  btnIcon: { display: "inline-flex", alignItems: "center", gap: 7, lineHeight: 1, whiteSpace: "nowrap" },
   btnRun: { background: "#22c55e", color: "#052e16" },
   // The corporate indigo, the same hue the plan badges use in Super Admin and
   // on the landing page — so "this is the organisation's" reads as one colour
@@ -12641,7 +12662,10 @@ const S = {
     textTransform: "lowercase",
     flexShrink: 0,
   },
-  stepName: { fontSize: 13.5, fontFamily: mono },
+  // minWidth 0 + anywhere: a typed value is often one unbroken token (an email,
+  // a URL), and without both it refuses to shrink and shoves the timing column
+  // off the right edge instead of wrapping.
+  stepName: { fontSize: 13.5, fontFamily: mono, minWidth: 0, overflowWrap: "anywhere" },
   reportBar: {
     display: "flex",
     alignItems: "center",
@@ -13099,6 +13123,36 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
     ".tr-file::file-selector-button:hover{background:var(--tr-hover-2)}" +
     ".tr-file:disabled{opacity:0.5}" +
     ".tr-file:disabled::file-selector-button{cursor:not-allowed}" +
+    // Phone layout. Side by side, the 340px rail leaves the steps pane a sliver
+    // on a phone, and the top bar's actions run off the screen. Below 760px
+    // the two panes stack — rail capped in height so the steps stay
+    // reachable below it — and the actions wrap into compact rows. Wrapping,
+    // not a sideways-scrolling strip: a strip hides most of the actions with
+    // nothing to say they are there. !important because every one of these
+    // properties is set inline, which beats any selector in a stylesheet.
+    "@media (max-width:760px){" +
+    ".tr-topbar{padding:10px 12px!important;gap:10px!important}" +
+    ".tr-actions{width:100%;flex-wrap:wrap;gap:6px!important}" +
+    ".tr-actions>button{padding:7px 10px!important;font-size:12px!important}" +
+    ".tr-topbar-divider{display:none!important}" +
+    // The account button shrinks to its avatar: name, address and badges are
+    // still in its tooltip and menu, and spelled out they took a whole row.
+    // Pushed to the row's end because its menu opens leftwards from its right
+    // edge — anywhere else, the 244px menu would hang off the screen.
+    ".tr-account{margin-left:auto!important}" +
+    ".tr-avatarwho{display:none!important}" +
+    ".tr-body{flex-direction:column!important}" +
+    ".tr-sidebar{width:auto!important;max-height:45vh;border-right:none!important;" +
+    "border-bottom:1px solid var(--tr-border)}" +
+    ".tr-railstub{width:auto!important;flex-direction:row!important;" +
+    "padding:8px 12px!important;border-right:none!important;" +
+    "border-bottom:1px solid var(--tr-border)}" +
+    ".tr-railstub-label{writing-mode:horizontal-tb!important}" +
+    ".tr-main{padding:14px 14px!important;overflow-y:visible!important}" +
+    // The step-time bar is a relative glance; the number beside it carries
+    // the same information, and on a phone the label needs those 70px more.
+    ".tr-durtrack{display:none!important}" +
+    "}" +
     // The account button. Transparent until pointed at, then plainly a
     // control; and held in the pressed state for as long as its menu is open.
     ".tr-avatarbtn{transition:background .14s ease,border-color .14s ease}" +

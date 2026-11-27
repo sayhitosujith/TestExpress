@@ -16,7 +16,7 @@ const { listActions } = require('../actionsDb');
 // tests here, which is what makes a shared library possible at all — without it
 // a recording exists only in the browser that made it.
 const { tests: testStore } = require('../testRunnerOnlineDb');
-const { authenticate } = require('../requireRole');
+const { authenticate, refuseWhileImpersonating } = require('../requireRole');
 const { requirePlan } = require('../requirePlan');
 const { findByEmail } = require('../accounts');
 
@@ -181,7 +181,9 @@ router.get('/tokens', requirePlan('apitokens'), async (req, res) => {
 //
 // The only response that ever carries the token itself. Said plainly in the
 // body, because a client that does not show it to the user has lost it.
-router.post('/tokens', requirePlan('apitokens'), async (req, res) => {
+// Refused while impersonating: a token minted then would keep working long
+// after the one-hour "log in as" session ended.
+router.post('/tokens', requirePlan('apitokens'), refuseWhileImpersonating, async (req, res) => {
   try {
     const { record, token } = await tokens.issue({
       ownerEmail: emailOf(req),

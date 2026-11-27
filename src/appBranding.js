@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { getBranding, putBranding } from "./api/settings";
 import { getToken } from "./api/authToken";
+import { DEFAULT_THEME_COLOR, isThemeColor } from "./themeColors";
 
 /**
  * What the app calls itself: its mark, its name and the line under the name.
@@ -26,7 +27,7 @@ import { getToken } from "./api/authToken";
  */
 
 /** Cache keys, one per field: a name edit must not rewrite the logo's base64. */
-const KEYS = { logo: "appLogo", name: "appName", tagline: "appTagline" };
+const KEYS = { logo: "appLogo", name: "appName", tagline: "appTagline", color: "appThemeColor" };
 
 /** The largest logo accepted, before base64 expands it by about a third. */
 export const LOGO_MAX_BYTES = 512 * 1024;
@@ -63,10 +64,26 @@ let syncSnapshot = { saving: false, error: null };
 const listeners = new Set();
 const syncListeners = new Set();
 
+/**
+ * Values the browser refused to store, held for the life of this tab.
+ *
+ * localStorage is one ~5MB quota for the whole origin, and Studio recordings
+ * live in it too -- once they fill it, even a seven-character colour cannot be
+ * written. Without this the snapshot, which is read back from storage, would
+ * keep showing the old value, so an edit that did reach the server would look
+ * as if it had not happened.
+ */
+const unstored = {};
+
+/** A cached value: this tab's unstored copy first, then storage. May throw. */
+function getCached(key) {
+  return key in unstored ? unstored[key] : localStorage.getItem(key);
+}
+
 /** One cached string, or the default. Never throws: storage can be disabled. */
 function readText(key, fallback, max) {
   try {
-    const stored = (localStorage.getItem(key) || "").trim();
+    const stored = (getCached(key) || "").trim();
     // Length is enforced on the way out as well as on the way in: this is
     // hand-editable storage, and an overlong name breaks a header rather than
     // just looking wrong.
@@ -79,7 +96,7 @@ function readText(key, fallback, max) {
 /** The cached logo as a data URL, or null. */
 function readLogo() {
   try {
-    const stored = localStorage.getItem(KEYS.logo);
+    const stored = getCached(KEYS.logo);
     // Anything that is not an image data URL is dropped rather than rendered:
     // this is hand-editable storage feeding an img src.
     return stored && stored.startsWith("data:image/") ? stored : null;
@@ -88,18 +105,30 @@ function readLogo() {
   }
 }
 
+/** The cached theme colour (preset id or "#rrggbb"), or the default for anything else. */
+function readColor() {
+  const stored = readText(KEYS.color, DEFAULT_THEME_COLOR, 20);
+  return isThemeColor(stored) ? stored : DEFAULT_THEME_COLOR;
+}
+
 function read() {
   return {
     logo: readLogo(),
     name: readText(KEYS.name, DEFAULT_NAME, NAME_MAX),
     tagline: readText(KEYS.tagline, DEFAULT_TAGLINE, TAGLINE_MAX),
+    color: readColor(),
   };
 }
 
-/** Writes one cache key, or clears it. Throws if storage refuses. */
+/**
+ * Writes one cache key, or clears it. Throws if storage refuses, but the value
+ * is held in `unstored` first, so this tab shows it either way.
+ */
 function writeKey(key, value) {
+  unstored[key] = value || null;
   if (value) localStorage.setItem(key, value);
   else localStorage.removeItem(key);
+  delete unstored[key];
 }
 
 /** Applies a whole branding to the cache, silently. Used when adopting the server's copy. */
@@ -108,6 +137,7 @@ function cache(branding) {
     writeKey(KEYS.logo, branding.logo);
     writeKey(KEYS.name, branding.name);
     writeKey(KEYS.tagline, branding.tagline);
+    writeKey(KEYS.color, branding.color);
   } catch (err) {
     // A full or blocked store costs this browser its fast first paint and
     // nothing else -- the server still has the value.
@@ -121,7 +151,8 @@ function refresh() {
   const same =
     next.logo === snapshot.logo &&
     next.name === snapshot.name &&
-    next.tagline === snapshot.tagline;
+    next.tagline === snapshot.tagline &&
+    next.color === snapshot.color;
   if (same) return;
   snapshot = next;
   listeners.forEach((fn) => fn());
@@ -137,9 +168,42 @@ function setSync(next) {
 // Pushing to the server
 // ---------------------------------------------------------------------------
 
+/**
+ * Where an edit that has not reached the server yet is kept, so a reload retries
+ * it instead of losing it. Without this, a save that failed on a flaky
+ * connection was silently undone by the next page load: hydrate() adopted the
+ * server's older copy over the change the administrator had just made.
+ */
+const UNSYNCED_KEY = "appBrandingUnsynced";
+
+/** Waits between retries of a failed save; the last one repeats. */
+const RETRY_DELAYS_MS = [2000, 5000, 15000, 30000];
+let retryCount = 0;
+
 /** Fields edited since the last push, merged. Null when nothing is waiting. */
 let pending = null;
 let pushTimer = null;
+
+/** The edit still waiting to reach the server, from storage, or null. */
+function readUnsynced() {
+  try {
+    const raw = localStorage.getItem(UNSYNCED_KEY);
+    const patch = raw ? JSON.parse(raw) : null;
+    return patch && typeof patch === "object" && Object.keys(patch).length ? patch : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Records (or, given null, clears) the edit still waiting to reach the server. */
+function writeUnsynced(patch) {
+  try {
+    if (patch && Object.keys(patch).length) localStorage.setItem(UNSYNCED_KEY, JSON.stringify(patch));
+    else localStorage.removeItem(UNSYNCED_KEY);
+  } catch {
+    // Without storage the retry still happens in this tab; only a reload loses it.
+  }
+}
 
 /**
  * Sends everything that has accumulated in `pending`.
@@ -158,26 +222,55 @@ async function flush() {
   setSync({ saving: true, error: null });
   try {
     const stored = await putBranding(patch);
+    retryCount = 0;
+    // Only what is still waiting stays recorded: a newer edit made while this
+    // request was in flight must survive this one succeeding.
+    writeUnsynced(pending);
     if (!pending && stored) {
       cache({
         logo: stored.logo || null,
         name: stored.name || "",
         tagline: stored.tagline || "",
+        color: stored.color || "",
       });
       refresh();
     }
     setSync({ saving: false, error: null });
   } catch (err) {
+    // Put back underneath anything typed since, so the retry sends both, and
+    // kept in storage so a reload retries it too.
+    pending = { ...patch, ...(pending || {}) };
+    writeUnsynced(pending);
+    const status = err && err.status;
+    // 4xx is the server refusing this edit (not signed in, not allowed, invalid)
+    // -- sending it again will get the same answer. Anything else is worth a retry.
+    const retriable = !(status >= 400 && status < 500);
+    if (retriable) {
+      const delay = RETRY_DELAYS_MS[Math.min(retryCount, RETRY_DELAYS_MS.length - 1)];
+      retryCount += 1;
+      if (pushTimer) clearTimeout(pushTimer);
+      pushTimer = setTimeout(flush, delay);
+    } else {
+      pending = null;
+      writeUnsynced(null);
+    }
     // Reported rather than swallowed. The edit is in this browser either way,
-    // so silence would leave an administrator believing they had renamed the
-    // app for everybody when they had renamed it only for themselves.
-    setSync({ saving: false, error: err.message });
+    // so silence would leave an administrator believing they had changed the
+    // branding for everybody when they had changed it only for themselves.
+    setSync({
+      saving: false,
+      error: retriable
+        ? `Not saved for everyone yet (${err.message}). Retrying automatically…`
+        : err.message,
+    });
   }
 }
 
 /** Queues a patch for the server, coalescing it with anything already waiting. */
 function push(patch) {
   pending = { ...(pending || {}), ...patch };
+  writeUnsynced(pending);
+  retryCount = 0;
   if (pushTimer) clearTimeout(pushTimer);
   pushTimer = setTimeout(flush, PUSH_DELAY_MS);
 }
@@ -203,6 +296,12 @@ async function hydrate() {
   if (hydrated) return;
   hydrated = true;
 
+  // An edit from an earlier visit that never reached the server outranks the
+  // server's copy of those fields: it is newer. Re-sent when this browser can
+  // still make the write; otherwise it was never going to be accepted, so the
+  // server's copy wins and the leftover is dropped.
+  const unsynced = readUnsynced();
+
   let stored;
   try {
     stored = await getBranding();
@@ -210,15 +309,28 @@ async function hydrate() {
     // A configured database that is failing. Worth a line in the console; not
     // worth an error on a screen, because the cache has already rendered.
     console.warn("[appBranding] could not read the shared branding:", err.message);
+    if (unsynced && getToken()) push(unsynced);
     return;
   }
-  if (!stored) return; // nothing shared to have: keep this browser's copy
+  if (!stored) {
+    // Nothing shared to have: keep this browser's copy, still trying to share it.
+    if (unsynced && getToken()) push(unsynced);
+    return;
+  }
 
-  if (stored.logo || stored.name || stored.tagline) {
+  if (unsynced && getToken()) {
+    stored = { ...stored, ...unsynced };
+    push(unsynced);
+  } else if (unsynced) {
+    writeUnsynced(null);
+  }
+
+  if (stored.logo || stored.name || stored.tagline || stored.color) {
     cache({
       logo: stored.logo || null,
       name: stored.name || "",
       tagline: stored.tagline || "",
+      color: stored.color || "",
     });
     refresh();
     return;
@@ -229,6 +341,7 @@ async function hydrate() {
   if (local.logo) custom.logo = local.logo;
   if (local.name !== DEFAULT_NAME) custom.name = local.name;
   if (local.tagline !== DEFAULT_TAGLINE) custom.tagline = local.tagline;
+  if (local.color !== DEFAULT_THEME_COLOR) custom.color = local.color;
   if (Object.keys(custom).length && getToken()) push(custom);
 }
 
@@ -245,12 +358,13 @@ async function hydrate() {
  *
  * Returns as soon as the cache is written, so the header updates under the
  * cursor. The server write is queued and settles a moment later; whether it
- * arrived is reported through `useBrandingSync`, not through this return value,
- * which answers only "could this browser hold it" -- quota being the realistic
- * failure, a few hundred KB of base64 on top of whatever else is stored here.
+ * arrived is reported through `useBrandingSync`. A browser that refuses to cache
+ * it is not a failure either: see the catch below.
  *
- * @param {{logo?: string|null, name?: string, tagline?: string}} patch
- * @returns {string|null} why it could not be cached, or null on success.
+ * @param {{logo?: string|null, name?: string, tagline?: string, color?: string}} patch
+ *   `color` is a preset id from ./themeColors or a custom "#rrggbb"; anything else is ignored.
+ * @returns {null} always; kept so the callers that route it into their error
+ *   slot need no change.
  */
 export function saveBranding(patch) {
   const clean = {};
@@ -258,6 +372,12 @@ export function saveBranding(patch) {
   if ("name" in patch) clean.name = String(patch.name || "").trim().slice(0, NAME_MAX);
   if ("tagline" in patch) {
     clean.tagline = String(patch.tagline || "").trim().slice(0, TAGLINE_MAX);
+  }
+  if ("color" in patch) {
+    // Unknown values are dropped here rather than sent for the server to refuse.
+    // Lower-cased so "#0EA5E9" and "#0ea5e9" are one stored value, not two.
+    const color = String(patch.color || "").toLowerCase();
+    if (!color || isThemeColor(color)) clean.color = color;
   }
   if (!Object.keys(clean).length) return null;
 
@@ -270,20 +390,24 @@ export function saveBranding(patch) {
     if ("logo" in clean) writeKey(KEYS.logo, clean.logo);
     if ("name" in clean) writeKey(KEYS.name, clean.name);
     if ("tagline" in clean) writeKey(KEYS.tagline, clean.tagline);
+    if ("color" in clean) writeKey(KEYS.color, clean.color);
   } catch (err) {
+    // Not an error worth showing. The change is already queued for the server
+    // and held in memory for this tab; all a refused write costs is that the
+    // next page load shows the built-in branding for a moment before the
+    // server's copy arrives. Whether the server took it is reported by
+    // useBrandingSync. (This used to blame the logo's size, but the realistic
+    // cause is Studio recordings filling the shared quota, which no smaller
+    // image fixes.)
     console.warn("[appBranding] not cached:", err);
-    refresh();
-    // Only the logo is ever big enough for a browser to refuse it, so the
-    // advice is about the file rather than about the field.
-    return "This browser would not store that. Try a smaller image.";
   }
   refresh();
   return null;
 }
 
-/** Restores the built-in mark, name and tagline, for everyone. */
+/** Restores the built-in mark, name, tagline and theme colour, for everyone. */
 export function resetBranding() {
-  return saveBranding({ logo: null, name: "", tagline: "" });
+  return saveBranding({ logo: null, name: "", tagline: "", color: "" });
 }
 
 /**
@@ -321,7 +445,7 @@ const getSyncSnapshot = () => syncSnapshot;
 /**
  * The branding every header should render.
  *
- * @returns {{logo: string|null, name: string, tagline: string}}
+ * @returns {{logo: string|null, name: string, tagline: string, color: string}}
  */
 export function useBranding() {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

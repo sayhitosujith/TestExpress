@@ -3,6 +3,7 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 // module because the axios interceptors that send it need it too, and they run
 // before any component mounts.
 import { clearToken, setToken } from '../api/authToken';
+import { clearStash, readStash, restoreStash, stashCurrentSession } from '../impersonation';
 
 const AuthContext = createContext();
 
@@ -97,10 +98,44 @@ export function AuthProvider({ children }) {
     persistSession(userObj);
   };
 
+  // The Super Admin behind the current session, when they are logged in as
+  // someone else; null otherwise. Drives the banner.
+  const [impersonator, setImpersonator] = useState(() => (readStash() || {}).user || null);
+
+  /**
+   * Becomes another account, keeping the admin's own session to return to.
+   *
+   * @param {object} userObj the impersonated account's session.
+   * @param {string} token the one-hour impersonation token from the server.
+   */
+  const impersonate = (userObj, token) => {
+    stashCurrentSession();
+    setImpersonator((readStash() || {}).user || null);
+    login(userObj, token);
+  };
+
+  /**
+   * Ends an impersonation and puts the admin's own session back.
+   *
+   * @returns {boolean} false when there was nothing to return to, in which case
+   *   the caller should treat it as a sign-out.
+   */
+  const stopImpersonating = () => {
+    const restored = restoreStash();
+    setImpersonator(null);
+    if (!restored) return false;
+    setUser(withPhoto(restored));
+    return true;
+  };
+
   const logout = () => {
     // The token first. Whatever else fails, the credential must not outlive the
     // sign-out -- it is the part that can still do things.
     clearToken();
+    // Signing out during an impersonation signs the admin out too: leaving
+    // their token set aside in storage would outlive the sign-out.
+    clearStash();
+    setImpersonator(null);
     setUser(null);
     localStorage.removeItem('user');
     localStorage.removeItem('loggedInUser');
@@ -136,13 +171,18 @@ export function AuthProvider({ children }) {
     const handleStorage = () => {
       const raw = localStorage.getItem('user');
       setUser(raw ? withPhoto(JSON.parse(raw)) : null);
+      // Another tab starting or ending an impersonation changes this one too,
+      // since they share the session; the banner has to follow.
+      setImpersonator((readStash() || {}).user || null);
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, updateUser }}>
+    <AuthContext.Provider
+      value={{ user, login, logout, updateUser, impersonator, impersonate, stopImpersonating }}
+    >
       {children}
     </AuthContext.Provider>
   );
