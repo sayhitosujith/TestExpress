@@ -158,7 +158,7 @@ class Healer extends React.Component {
                   margin: "0 auto 20px",
                   borderRadius: "50%",
                   border: "3px solid rgba(124,58,237,0.25)",
-                  borderTopColor: "#10b981",
+                  borderTopColor: "var(--theme-500)",
                   animation: "healerSpin 0.8s linear infinite",
                 }}
               />
@@ -241,7 +241,7 @@ class Healer extends React.Component {
                     cursor: "pointer",
                     color: "#fff",
                     background:
-                      "linear-gradient(135deg, #7C3AED 0%, #C026D3 50%, #10b981 100%)",
+                      "linear-gradient(135deg, #7C3AED 0%, #C026D3 50%, var(--theme-500) 100%)",
                   }}
                 >
                   Try again

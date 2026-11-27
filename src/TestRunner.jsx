@@ -2038,7 +2038,7 @@ function RemotePane({
           display: "block",
           cursor: onPick ? "cell" : interactive ? "crosshair" : "default",
           opacity: ready ? 1 : 0.25,
-          outline: interactive && focused ? "2px solid #5ff0c4" : "2px solid transparent",
+          outline: interactive && focused ? "2px solid var(--tr-accent)" : "2px solid transparent",
           outlineOffset: -2,
         }}
       />
@@ -4363,9 +4363,9 @@ function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, s
                         style={{
                           ...REC.recStep,
                           background: editing
-                            ? "rgba(56,189,248,0.1)"
+                            ? "color-mix(in srgb, var(--tr-info) 10%, transparent)"
                             : stt === "running"
-                              ? "rgba(56,189,248,0.08)"
+                              ? "color-mix(in srgb, var(--tr-info) 8%, transparent)"
                               : "transparent",
                         }}
                       >
@@ -4757,12 +4757,12 @@ function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, s
 // ---- action → color used for the step's action tag ----------------------
 const ACTION_COLORS = {
   goto: "#a78bfa",
-  fill: "#38bdf8",
-  select: "#38bdf8",
+  fill: "var(--tr-info)",
+  select: "var(--tr-info)",
   click: "#f472b6",
   check: "#f472b6",
   upload: "#fbbf24",
-  expect: "#22c55e",
+  expect: "var(--tr-pass)",
   wait: "#fbbf24",
   timeout: "#a78bfa",
   scroll: "#22d3ee",
@@ -5360,10 +5360,10 @@ export default function TestRunner() {
   // inset shadow rather than a border: it cannot shift the row it marks.
   const dropStyle = (id) => {
     if (!dropAt || dropAt.id !== id) return null;
-    if (dropAt.pos === "into") return { boxShadow: "inset 0 0 0 2px #5ff0c4", borderRadius: 9 };
+    if (dropAt.pos === "into") return { boxShadow: "inset 0 0 0 2px var(--tr-accent)", borderRadius: 9 };
     return dropAt.pos === "before"
-      ? { boxShadow: "inset 0 2px 0 0 #5ff0c4" }
-      : { boxShadow: "inset 0 -2px 0 0 #5ff0c4" };
+      ? { boxShadow: "inset 0 2px 0 0 var(--tr-accent)" }
+      : { boxShadow: "inset 0 -2px 0 0 var(--tr-accent)" };
   };
 
   const dragStyle = (id) => (drag && drag.id === id ? S.dragging : null);
@@ -6385,7 +6385,7 @@ export default function TestRunner() {
                                 which is what still distinguishes it — this is
                                 the only one that opens a recorder. */}
                             <button
-                              style={{ ...S.addBtn, background: "#0ac8f2", color: "#fff", borderColor: "#0ac8f2" }}
+                              style={{ ...S.addBtn, background: "var(--theme-500)", color: "#fff", borderColor: "var(--theme-500)" }}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setNewTest({ suiteId: suite.id });
@@ -8493,7 +8493,7 @@ function Sparkline({ runs, count = 5, height = 16 }) {
             // A floor, not a true zero: a run that took no measurable time
             // still happened, and an invisible bar reads as a gap in history.
             height: `${Math.max(20, ((r.durationMs || 0) / slowest) * 100)}%`,
-            background: r.status === "failed" ? "#ef4444" : "#22c55e",
+            background: r.status === "failed" ? "#ef4444" : "var(--theme-500)",
           }}
         />
       ))}
@@ -8531,7 +8531,7 @@ function RunHistoryStrip({ history, shownIdx, onPick }) {
               style={{
                 ...S.histBarInner,
                 height: `${Math.max(22, ((r.durationMs || 0) / slowest) * 100)}%`,
-                background: r.status === "failed" ? "#ef4444" : "#22c55e",
+                background: r.status === "failed" ? "#ef4444" : "var(--theme-500)",
               }}
             />
           </button>
@@ -8631,10 +8631,10 @@ function Report({ test, report }) {
 
   return (
     <>
-      <div style={{ ...S.reportBar, borderColor: report ? (failed ? "#7f1d1d" : "#14532d") : "var(--tr-border)" }}>
+      <div style={{ ...S.reportBar, borderColor: report ? (failed ? "#7f1d1d" : "var(--theme-900)") : "var(--tr-border)" }}>
         {report ? (
           <>
-            <span style={{ ...S.verdict, background: failed ? "#ef4444" : "#22c55e", color: failed ? "#fff" : "#052e16" }}>
+            <span style={{ ...S.verdict, background: failed ? "#ef4444" : "var(--theme-500)", color: "#fff" }}>
               {failed ? "✕ Failed" : "✓ Passed"}
             </span>
             <span style={S.reportStat}>
@@ -8733,8 +8733,6 @@ function Report({ test, report }) {
 
       <div style={S.steps}>
         {rows.map((r, i) => {
-          // A literal, not a token: this value gets "55" appended for the
-          // border, and "var(--x)55" is not a colour.
           const color = ACTION_COLORS[r.verb] || "#94a3b8";
           return (
             <div key={i} style={S.stepRow}>
@@ -8744,7 +8742,7 @@ function Report({ test, report }) {
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={S.stepTop}>
-                  <span style={{ ...S.actionTag, color, borderColor: color + "55" }}>{r.verb}</span>
+                  <span style={{ ...S.actionTag, color, borderColor: `color-mix(in srgb, ${color} 33%, transparent)` }}>{r.verb}</span>
                   <span
                     style={{
                       ...S.stepName,
@@ -8888,7 +8886,7 @@ function CopyButton({ text, label = "Copy", title = "Copy to clipboard" }) {
   };
 
   const tone =
-    result === "done" ? "#4ade80" : result === "failed" ? "var(--tr-soft)" : "inherit";
+    result === "done" ? "var(--tr-pass)" : result === "failed" ? "var(--tr-soft)" : "inherit";
   return (
     <button
       type="button"
@@ -11550,9 +11548,9 @@ function CaretIcon({ dir = "right", size = 11 }) {
 
 function StatusIcon({ status }) {
   if (status === "running")
-    return <span style={{ ...S.icon, ...S.spin, borderTopColor: "#38bdf8" }} />;
+    return <span style={{ ...S.icon, ...S.spin, borderTopColor: "var(--tr-info)" }} />;
   if (status === "passed")
-    return <span style={{ ...S.iconSolid, background: "#22c55e" }}>✓</span>;
+    return <span style={{ ...S.iconSolid, background: "var(--theme-500)", color: "#fff" }}>✓</span>;
   if (status === "failed")
     return <span style={{ ...S.iconSolid, background: "#ef4444" }}>✕</span>;
   if (status === "skipped")
@@ -11596,8 +11594,8 @@ const S = {
     width: 34,
     height: 34,
     borderRadius: 9,
-    background: "radial-gradient(circle at 35% 30%, #4ade80, #16a34a 70%)",
-    boxShadow: "0 0 0 3px rgba(34,197,94,0.15)",
+    background: "radial-gradient(circle at 35% 30%, var(--theme-400), var(--theme-600) 70%)",
+    boxShadow: "0 0 0 3px rgb(var(--theme-500-rgb) / 0.15)",
     display: "inline-block",
     flexShrink: 0,
   },
@@ -11739,9 +11737,9 @@ const S = {
   },
   // Signed in: the brand gradient, same two stops as the TestExpress mark.
   avatarKnown: {
-    background: "linear-gradient(160deg, #5ff0c4, #21b58d)",
-    color: "#04231a",
-    border: "1px solid rgba(95,240,196,0.55)",
+    background: "linear-gradient(160deg, var(--theme-300), var(--theme-500))",
+    color: "var(--theme-900)",
+    border: "1px solid rgb(var(--theme-300-rgb) / 0.55)",
   },
   avatarAnon: {
     background: "var(--tr-border)",
@@ -11797,8 +11795,8 @@ const S = {
     letterSpacing: "0.06em",
     textTransform: "uppercase",
     color: "var(--tr-accent)",
-    background: "rgba(95,240,196,0.1)",
-    border: "1px solid rgba(95,240,196,0.3)",
+    background: "color-mix(in srgb, var(--tr-accent) 10%, transparent)",
+    border: "1px solid color-mix(in srgb, var(--tr-accent) 30%, transparent)",
     borderRadius: 999,
     padding: "1px 7px",
     display: "inline-block",
@@ -11964,12 +11962,10 @@ const S = {
   // Work in progress, not a fault: the same box as dataWarn in the neutral
   // info colour. Red here would say the start had already gone wrong, which is
   // the exact misreading this state exists to prevent.
-  // Tinted from --tr-info's own value rather than a token pair, matching how
-  // dataWarn tints itself from the failure red. Both themes carry a legible
-  // --tr-info on this wash.
+  // Tinted from --tr-info itself, so the wash follows the theme with it.
   appiumStarting: {
-    background: "rgba(56,189,248,0.1)",
-    border: "1px solid rgba(56,189,248,0.35)",
+    background: "color-mix(in srgb, var(--tr-info) 10%, transparent)",
+    border: "1px solid color-mix(in srgb, var(--tr-info) 35%, transparent)",
     color: "var(--tr-info)",
     whiteSpace: "normal",
   },
@@ -12295,7 +12291,7 @@ const S = {
   // nowrap: a two-word label ("Download Spec") otherwise breaks onto two lines
   // as soon as the top bar runs short of room, doubling the button's height.
   btnIcon: { display: "inline-flex", alignItems: "center", gap: 7, lineHeight: 1, whiteSpace: "nowrap" },
-  btnRun: { background: "#22c55e", color: "#052e16" },
+  btnRun: { background: "var(--theme-500)", color: "#fff" },
   // The corporate indigo, the same hue the plan badges use in Super Admin and
   // on the landing page — so "this is the organisation's" reads as one colour
   // across the app rather than three unrelated accents.
@@ -12516,9 +12512,9 @@ const S = {
     overflow: "hidden",
   },
   ownerDotMine: {
-    background: "rgba(95,240,196,0.16)",
+    background: "color-mix(in srgb, var(--tr-accent) 16%, transparent)",
     color: "var(--tr-accent)",
-    borderColor: "rgba(95,240,196,0.45)",
+    borderColor: "color-mix(in srgb, var(--tr-accent) 45%, transparent)",
   },
   ownerChip: {
     display: "inline-flex",
@@ -12635,8 +12631,8 @@ const S = {
     fontSize: 11,
     fontWeight: 700,
     color: "var(--tr-accent)",
-    background: "rgba(95,240,196,0.1)",
-    border: "1px solid rgba(95,240,196,0.3)",
+    background: "color-mix(in srgb, var(--tr-accent) 10%, transparent)",
+    border: "1px solid color-mix(in srgb, var(--tr-accent) 30%, transparent)",
     borderRadius: 999,
     padding: "3px 9px",
     whiteSpace: "nowrap",
@@ -12670,8 +12666,7 @@ const S = {
   },
   suiteRun: {
     background: "transparent",
-    // --tr-info rather than --tr-accent: accent is mint in the dark theme,
-    // and this needs to read blue under both. PlayIcon fills with
+    // --tr-info, the theme colour like every Run control. PlayIcon fills with
     // currentColor, so this one colour covers the label and the glyph.
     border: "1px solid color-mix(in srgb, var(--tr-info) 38%, transparent)",
     color: "var(--tr-info)",
@@ -12974,7 +12969,7 @@ const S = {
     fontSize: 13,
     borderBottom: "1px solid #1e293b",
   },
-  noticeOk: { background: "rgba(34,197,94,0.1)", color: "var(--tr-pass)" },
+  noticeOk: { background: "color-mix(in srgb, var(--tr-pass) 10%, transparent)", color: "var(--tr-pass)" },
   noticeBad: { background: "rgba(239,68,68,0.12)", color: "var(--tr-rec)" },
   noticeClose: {
     background: "transparent",
@@ -13261,7 +13256,7 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
     // The selected test case. A left bar as well as a fill, so it stays
     // identifiable while the pointer sits on some other row.
     ".tr-test.is-selected{background:var(--tr-hover-2);" +
-    "box-shadow:inset 2px 0 0 0 #5ff0c4}" +
+    "box-shadow:inset 2px 0 0 0 var(--tr-accent)}" +
     // Footer social links: transparent until pointed at, same as the account
     // button — a plain, muted control rather than brand-coloured icons.
     ".tr-social-link{display:inline-flex;padding:6px;border-radius:8px;" +
@@ -13277,13 +13272,14 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
     "--tr-muted:#475569;--tr-dim:#64748b;--tr-soft:#94a3b8;" +
     "--tr-text-2:#cbd5e1;--tr-text:#e2e8f0;" +
     "--tr-hover:rgba(148,163,184,0.08);--tr-hover-2:rgba(148,163,184,0.15);" +
-    // The brand green, as a set: text, hairline, wash, and a solid fill with
-    // an ink that stays legible on it. The two themes need different greens —
-    // #5ff0c4 is a mint that only reads on a dark ground — so anything green
-    // resolves through these rather than naming a hex.
-    "--tr-accent:#5ff0c4;--tr-accent-line:rgba(95,240,196,0.32);" +
-    "--tr-accent-bg:rgba(95,240,196,0.07);--tr-accent-bg-2:rgba(95,240,196,0.14);" +
-    "--tr-accent-solid:#5ff0c4;--tr-accent-ink:#04231a;" +
+    // The accent, as a set: text, hairline, wash, and a solid fill with an
+    // ink that stays legible on it. Drawn from the app theme (--theme-*, set on
+    // the document root by applyThemeColor) so the Studio wears the colour the
+    // Super Admin picked. A light shade here because only a light tint reads
+    // on this dark ground; the light theme below takes a dark one.
+    "--tr-accent:var(--theme-300);--tr-accent-line:rgb(var(--theme-300-rgb) / 0.32);" +
+    "--tr-accent-bg:rgb(var(--theme-300-rgb) / 0.07);--tr-accent-bg-2:rgb(var(--theme-300-rgb) / 0.14);" +
+    "--tr-accent-solid:var(--theme-300);--tr-accent-ink:var(--theme-900);" +
     // The record red, as the same kind of set, and for the same reason: #fca5a5
     // is a tint that only reads on a dark ground, and it was being used for the
     // Start-recording button and every warning banner in both themes.
@@ -13292,9 +13288,13 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
     // is in flight, what is waiting, what passed, navigation, gestures, picking.
     // Every one of these was a hardcoded tint chosen against the dark ground and
     // reused verbatim in the light theme, where none of them reach 3:1.
-    "--tr-info:#38bdf8;--tr-warn:#fbbf24;--tr-pass:#22c55e;" +
-    // The wordmark. Unchanged on dark — the green it has always been.
-    "--tr-brand:#22c55e;" +
+    // Pass follows the theme too: the Super Admin chose to theme every green,
+    // status included.
+    // Info (Run buttons, in-flight steps, the fill/select tags) is themed as
+    // well: the Super Admin asked for the theme to cover every accent hue.
+    "--tr-info:var(--theme-400);--tr-warn:#fbbf24;--tr-pass:var(--theme-400);" +
+    // The wordmark, in the theme colour.
+    "--tr-brand:var(--theme-400);" +
     "--tr-nav:#a78bfa;--tr-move:#22d3ee;--tr-pick:#f9a8d4;" +
     "}" +
     '[data-tr-theme="light"]{' +
@@ -13303,24 +13303,16 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
     "--tr-muted:#94a3b8;--tr-dim:#64748b;--tr-soft:#475569;" +
     "--tr-text-2:#334155;--tr-text:#0f172a;" +
     "--tr-hover:rgba(15,23,42,0.05);--tr-hover-2:rgba(15,23,42,0.09);" +
-    // Blue on light, mint on dark. The two themes have never shared an accent
-    // hex — the mint only reads on a dark ground — so this is the one line to
-    // change, and everything accent-coloured follows it: labels, the project
-    // names, the tag chips, the suite-wide run bar and its solid button.
-    //
-    // blue-700, not blue-600: 600 measures 4.06:1 on this theme's panel, which
-    // leaves every accent label and the white-on-accent buttons under the 4.5:1
-    // line. 700 reads as the same blue and clears it at 6.66:1.
-    "--tr-accent:#1d4ed8;--tr-accent-line:rgba(29,78,216,0.34);" +
-    "--tr-accent-bg:rgba(29,78,216,0.08);--tr-accent-bg-2:rgba(29,78,216,0.16);" +
-    "--tr-accent-solid:#1d4ed8;--tr-accent-ink:#ffffff;" +
+    // The theme's 700 on light: 600 can fall under 4.5:1 on this panel (blue
+    // did, at 4.06:1), which would leave every accent label and the
+    // white-on-accent buttons unreadable; 700 clears it for every preset.
+    "--tr-accent:var(--theme-700);--tr-accent-line:rgb(var(--theme-700-rgb) / 0.34);" +
+    "--tr-accent-bg:rgb(var(--theme-700-rgb) / 0.08);--tr-accent-bg-2:rgb(var(--theme-700-rgb) / 0.16);" +
+    "--tr-accent-solid:var(--theme-700);--tr-accent-ink:#ffffff;" +
     "--tr-rec:#b91c1c;--tr-rec-bg:#fef2f2;--tr-rec-line:#fecaca;" +
     // The same six roles, darkened until each clears 4.5:1 on this theme's panel.
-    "--tr-info:#0369a1;--tr-warn:#b45309;--tr-pass:#15803d;" +
-    // Blue on light, with the accent. Note --tr-pass stays green here: it is
-    // what "✓ passed" is written in, and a blue pass beside a red fail would
-    // say nothing at a glance.
-    "--tr-brand:#1d4ed8;" +
+    "--tr-info:var(--theme-700);--tr-warn:#b45309;--tr-pass:var(--theme-700);" +
+    "--tr-brand:var(--theme-700);" +
     "--tr-nav:#6d28d9;--tr-move:#0e7490;--tr-pick:#be185d;" +
     "}";
   document.head.appendChild(style);

@@ -288,7 +288,7 @@ function App() {
         }
         .orb2 {
           position: fixed; width: 400px; height: 400px; border-radius: 50%;
-          background: #10b981; filter: blur(80px); opacity: 0.15;
+          background: var(--theme-500); filter: blur(80px); opacity: 0.15;
           bottom: -80px; right: -80px; pointer-events: none;
           animation: floatOrb 8s ease-in-out infinite; animation-delay: -4s;
         }
@@ -358,7 +358,7 @@ function App() {
           width: 100%; border: none; border-radius: 10px; padding: 13px;
           font-family: 'Outfit', sans-serif; font-size: 15px; font-weight: 700;
           letter-spacing: 1px; text-transform: uppercase; cursor: pointer;
-          background: linear-gradient(135deg, #7C3AED 0%, #C026D3 50%, #10b981 100%);
+          background: linear-gradient(135deg, #7C3AED 0%, #C026D3 50%, var(--theme-500) 100%);
           color: white; transition: opacity 0.2s, transform 0.1s;
         }
         .btn-primary:hover { opacity: 0.9; }
@@ -367,7 +367,7 @@ function App() {
           width: 100%; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 13px;
           font-family: 'Outfit', sans-serif; font-size: 15px; font-weight: 700;
           letter-spacing: 1px; text-transform: uppercase; cursor: pointer;
-          background: rgba(255,255,255,0.05); color: #10b981;
+          background: rgba(255,255,255,0.05); color: var(--theme-400);
           transition: background 0.2s, transform 0.1s;
         }
         .btn-secondary:hover { background: #fffff; }
@@ -423,7 +423,7 @@ function App() {
               <br />
               <span
                 style={{
-                  background: "linear-gradient(135deg,#7C3AED,#10b981)",
+                  background: "linear-gradient(135deg,#7C3AED,var(--theme-500))",
                   WebkitBackgroundClip: "text",
                   WebkitTextFillColor: "transparent",
                 }}
@@ -456,7 +456,7 @@ function App() {
               style={{
                 fontSize: 24,
                 fontWeight: 700,
-                color: "#10b981",
+                color: "var(--theme-500)",
                 letterSpacing: "-0.5px",
               }}
             >

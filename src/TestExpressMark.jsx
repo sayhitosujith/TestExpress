@@ -54,8 +54,10 @@ function TestExpressMark({ size = 36 }) {
             but every mark on a page is identical, so a shared id is correct and
             avoids a defs block per logo. */}
         <linearGradient id="txMark" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#5ff0c4" />
-          <stop offset="100%" stopColor="#21b58d" />
+          {/* The theme colour, through `style` because the stop-color
+              attribute does not resolve var(). */}
+          <stop offset="0%" style={{ stopColor: "var(--theme-300)" }} />
+          <stop offset="100%" style={{ stopColor: "var(--theme-500)" }} />
         </linearGradient>
       </defs>
       <rect width="100" height="100" rx="22" fill="#000" />

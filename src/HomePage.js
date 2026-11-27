@@ -6,7 +6,6 @@ import { MdMenu, MdClose } from "react-icons/md";
 import { useNavigate } from "react-router-dom";
 import TestExpressMark from "./TestExpressMark";
 import { useBranding } from "./appBranding";
-import { themeVars } from "./themeColors";
 import PageLoader from "./PageLoader";
 import {
   trackHomePageCta,
@@ -160,9 +159,9 @@ function CountUp({ value }) {
 // headings and the dark band. Light only, by decision -- the toggle no longer
 // applies here. CSS variables rather than hex, so the colour theme a Super Admin
 // picks (./themeColors, set on the page root) recolours everything at once.
-const SKY = "var(--hp-500)";
-const SKY_DEEP = "var(--hp-600)";
-const NAVY = "var(--hp-navy)";
+const SKY = "var(--theme-500)";
+const SKY_DEEP = "var(--theme-600)";
+const NAVY = "var(--theme-navy)";
 
 // Pastel card colours for the plan carousel, cycled by position. Each dot under
 // the carousel takes its card's colour, so a dot says which card it stands for.
@@ -184,7 +183,7 @@ function SectionHeading({ title, tagline, children }) {
     <div className="sr text-center mb-12 max-w-2xl mx-auto">
       <h2
         className="font-black tracking-tight leading-tight"
-        style={{ color: NAVY, fontSize: "clamp(1.9rem, 4.5vw, 2.8rem)", textShadow: "0 6px 18px rgb(var(--hp-navy-rgb) / 0.16)" }}
+        style={{ color: NAVY, fontSize: "clamp(1.9rem, 4.5vw, 2.8rem)", textShadow: "0 6px 18px rgb(var(--theme-navy-rgb) / 0.16)" }}
       >
         {title}
       </h2>
@@ -257,7 +256,7 @@ function EngineDeck({ engines, onTry }) {
                 </p>
                 <button
                   onClick={() => onTry(name)}
-                  className="mt-5 w-full rounded-full border-2 border-[#e2e8f0] py-3 text-sm font-semibold text-[#0f172a] hover:border-[color:var(--hp-500)] hover:text-[color:var(--hp-600)] transition-colors"
+                  className="mt-5 w-full rounded-full border-2 border-[#e2e8f0] py-3 text-sm font-semibold text-[#0f172a] hover:border-[color:var(--theme-500)] hover:text-[color:var(--theme-600)] transition-colors"
                 >
                   Try the {name.toLowerCase()} engine
                 </button>
@@ -268,7 +267,7 @@ function EngineDeck({ engines, onTry }) {
       </div>
 
       <div className="mt-8 flex items-center justify-center gap-4">
-        <button onClick={() => go(-1)} aria-label="Previous engine" className="w-10 h-10 rounded-full flex items-center justify-center bg-white shadow border border-[#e2e8f0] text-[color:var(--hp-navy)] hover:text-[color:var(--hp-600)]">
+        <button onClick={() => go(-1)} aria-label="Previous engine" className="w-10 h-10 rounded-full flex items-center justify-center bg-white shadow border border-[#e2e8f0] text-[color:var(--theme-navy)] hover:text-[color:var(--theme-600)]">
           <FaChevronLeft size={13} />
         </button>
         {engines.map((engine, i) => (
@@ -280,7 +279,7 @@ function EngineDeck({ engines, onTry }) {
             style={{ background: i === active ? SKY : "#cbd5e1", transform: i === active ? "scale(1.3)" : "none" }}
           />
         ))}
-        <button onClick={() => go(1)} aria-label="Next engine" className="w-10 h-10 rounded-full flex items-center justify-center bg-white shadow border border-[#e2e8f0] text-[color:var(--hp-navy)] hover:text-[color:var(--hp-600)]">
+        <button onClick={() => go(1)} aria-label="Next engine" className="w-10 h-10 rounded-full flex items-center justify-center bg-white shadow border border-[#e2e8f0] text-[color:var(--theme-navy)] hover:text-[color:var(--theme-600)]">
           <FaChevronRight size={13} />
         </button>
       </div>
@@ -346,7 +345,7 @@ function PlanCarousel({ onChoose }) {
               <button
                 onClick={() => onChoose(plan.value)}
                 className="mt-5 rounded-full py-3 text-sm font-black uppercase tracking-wide text-white shadow-md hover:shadow-lg transition-shadow"
-                style={{ background: `linear-gradient(90deg, ${SKY} 0%, var(--hp-400) 100%)` }}
+                style={{ background: `linear-gradient(90deg, ${SKY} 0%, var(--theme-400) 100%)` }}
               >
                 Get started
               </button>
@@ -382,7 +381,7 @@ function PlanCarousel({ onChoose }) {
                 onClick={() => scrollToCard(i)}
                 aria-label={`Show the ${plan.label || plan.value} plan`}
                 className="rounded-full transition-all"
-                style={{ width: 14, height: 14, background: i === active ? SKY : PLAN_TONES[i % PLAN_TONES.length].dot, boxShadow: i === active ? "0 0 0 4px #fff, 0 2px 8px rgb(var(--hp-500-rgb) / .45)" : "none" }}
+                style={{ width: 14, height: 14, background: i === active ? SKY : PLAN_TONES[i % PLAN_TONES.length].dot, boxShadow: i === active ? "0 0 0 4px #fff, 0 2px 8px rgb(var(--theme-500-rgb) / .45)" : "none" }}
               />
             ))}
           </div>
@@ -616,7 +615,7 @@ function Welcome() {
   return (
     // pb-28 reserves room for the fixed mobile CTA bar at the bottom of the
     // page (see "Floating CTA" below); md:pb-0 because that bar is md:hidden.
-    <div className="hp min-h-screen bg-[#f5f8fb] pb-28 md:pb-0" style={themeVars(branding.color)}>
+    <div className="hp min-h-screen bg-[#f5f8fb] pb-28 md:pb-0">
 
       {/* ── Full-page loader ─────────────────────────────────── */}
       <PageLoader />
@@ -722,7 +721,7 @@ function Welcome() {
                 rel="noopener noreferrer"
                 onClick={() => trackHomePageCta(track)}
                 aria-label={`${branding.name} on ${label}`}
-                className="hidden lg:inline-flex p-2 rounded-lg text-[#475569] hover:bg-[color:var(--hp-100)] hover:text-[color:var(--hp-600)] transition-colors"
+                className="hidden lg:inline-flex p-2 rounded-lg text-[#475569] hover:bg-[color:var(--theme-100)] hover:text-[color:var(--theme-600)] transition-colors"
               >
                 <Glyph size={20} />
               </a>
@@ -733,7 +732,7 @@ function Welcome() {
                 setMobileMenuOpen(true);
               }}
               aria-label="Open menu"
-              className="lg:hidden p-1.5 sm:p-2 rounded-lg text-[#475569] hover:bg-[color:var(--hp-100)] transition-colors"
+              className="lg:hidden p-1.5 sm:p-2 rounded-lg text-[#475569] hover:bg-[color:var(--theme-100)] transition-colors"
             >
               <MdMenu size={28} />
             </button>
@@ -764,7 +763,7 @@ function Welcome() {
                     setMobileMenuOpen(false);
                     navigate(item.path);
                   }}
-                  className="w-full text-left px-4 py-3 rounded-xl text-[#475569] hover:bg-[color:var(--hp-100)] hover:text-[color:var(--hp-600)] font-medium text-sm transition-colors"
+                  className="w-full text-left px-4 py-3 rounded-xl text-[#475569] hover:bg-[color:var(--theme-100)] hover:text-[color:var(--theme-600)] font-medium text-sm transition-colors"
                 >
                   {item.name}
                 </button>
@@ -777,7 +776,7 @@ function Welcome() {
                   setMobileMenuOpen(false);
                   navigate("/NewRegistration");
                 }}
-                className="w-full py-3 rounded-full border-2 font-semibold text-sm transition-colors hover:bg-[color:var(--hp-100)]"
+                className="w-full py-3 rounded-full border-2 font-semibold text-sm transition-colors hover:bg-[color:var(--theme-100)]"
                 style={{ borderColor: SKY, color: SKY_DEEP }}
               >
                 Create account
@@ -794,9 +793,9 @@ function Welcome() {
               </button>
               {/* The social icons hidden from the header row land here on a phone. */}
               <div className="flex items-center justify-center gap-2 pt-2">
-                <a href="https://www.linkedin.com/in/test-express-b365b2438" target="_blank" rel="noopener noreferrer" onClick={() => trackHomePageCta("nav_linkedin")} aria-label={`${branding.name} on LinkedIn`} className="p-2 rounded-lg text-[#475569] hover:bg-[color:var(--hp-100)] hover:text-[color:var(--hp-600)] transition-colors"><FaLinkedin size={20} /></a>
-                <a href="https://twitter.com/testexpress" target="_blank" rel="noopener noreferrer" onClick={() => trackHomePageCta("nav_twitter")} aria-label={`${branding.name} on Twitter`} className="p-2 rounded-lg text-[#475569] hover:bg-[color:var(--hp-100)] hover:text-[color:var(--hp-600)] transition-colors"><FaXTwitter size={20} /></a>
-                <a href="https://www.instagram.com/wetestexpress/" target="_blank" rel="noopener noreferrer" onClick={() => trackHomePageCta("nav_instagram")} aria-label={`${branding.name} on Instagram`} className="p-2 rounded-lg text-[#475569] hover:bg-[color:var(--hp-100)] hover:text-[color:var(--hp-600)] transition-colors"><FaInstagram size={20} /></a>
+                <a href="https://www.linkedin.com/in/test-express-b365b2438" target="_blank" rel="noopener noreferrer" onClick={() => trackHomePageCta("nav_linkedin")} aria-label={`${branding.name} on LinkedIn`} className="p-2 rounded-lg text-[#475569] hover:bg-[color:var(--theme-100)] hover:text-[color:var(--theme-600)] transition-colors"><FaLinkedin size={20} /></a>
+                <a href="https://twitter.com/testexpress" target="_blank" rel="noopener noreferrer" onClick={() => trackHomePageCta("nav_twitter")} aria-label={`${branding.name} on Twitter`} className="p-2 rounded-lg text-[#475569] hover:bg-[color:var(--theme-100)] hover:text-[color:var(--theme-600)] transition-colors"><FaXTwitter size={20} /></a>
+                <a href="https://www.instagram.com/wetestexpress/" target="_blank" rel="noopener noreferrer" onClick={() => trackHomePageCta("nav_instagram")} aria-label={`${branding.name} on Instagram`} className="p-2 rounded-lg text-[#475569] hover:bg-[color:var(--theme-100)] hover:text-[color:var(--theme-600)] transition-colors"><FaInstagram size={20} /></a>
               </div>
             </div>
           </div>
@@ -809,20 +808,20 @@ function Welcome() {
       <section
         data-section="hero"
         className="relative overflow-hidden text-center"
-        style={{ paddingTop: "80px", background: "linear-gradient(180deg, var(--hp-200) 0%, var(--hp-100) 38%, var(--hp-50) 70%, #f5f8fb 100%)" }}
+        style={{ paddingTop: "80px", background: "linear-gradient(180deg, var(--theme-200) 0%, var(--theme-100) 38%, var(--theme-50) 70%, #f5f8fb 100%)" }}
       >
         <div className="absolute -top-32 -right-32 w-[460px] h-[460px] rounded-full pointer-events-none" style={{ background: "radial-gradient(circle, rgba(255,255,255,0.75) 0%, transparent 70%)" }} />
-        <div className="absolute top-40 -left-32 w-[380px] h-[380px] rounded-full pointer-events-none" style={{ background: "radial-gradient(circle, rgb(var(--hp-500-rgb) / 0.18) 0%, transparent 70%)" }} />
+        <div className="absolute top-40 -left-32 w-[380px] h-[380px] rounded-full pointer-events-none" style={{ background: "radial-gradient(circle, rgb(var(--theme-500-rgb) / 0.18) 0%, transparent 70%)" }} />
 
         <div className="relative max-w-4xl mx-auto px-6 pt-16 md:pt-24">
           <div className="ha1 inline-flex items-center gap-2.5 bg-white/70 border border-white text-xs font-bold px-4 py-2.5 rounded-full mb-7 shadow-sm" style={{ color: SKY_DEEP }}>
-            <span className="pulse-badge w-2 h-2 rounded-full inline-block" style={{ background: "#10b981" }} />
+            <span className="pulse-badge w-2 h-2 rounded-full inline-block" style={{ background: "var(--theme-500)" }} />
             Test Smarter &middot; Deliver Faster
           </div>
 
           <h1
             className="ha2 font-black leading-[1.05] tracking-tight"
-            style={{ color: NAVY, fontSize: "clamp(2.4rem, 6.4vw, 4.4rem)", textShadow: "0 8px 24px rgb(var(--hp-navy-rgb) / 0.15)" }}
+            style={{ color: NAVY, fontSize: "clamp(2.4rem, 6.4vw, 4.4rem)", textShadow: "0 8px 24px rgb(var(--theme-navy-rgb) / 0.15)" }}
           >
             Less Code.
             <br />
@@ -852,7 +851,7 @@ function Welcome() {
           {/* A frosted card like the design's "upcoming stay": here a sample
               run, the same one the recorder preview below shows. */}
           <div className="ha4 mt-10 mx-auto max-w-xl rounded-[26px] border border-white/80 bg-white/45 backdrop-blur-md shadow-lg px-6 py-5">
-            <span className="pulse-badge inline-block w-3 h-3 rounded-full" style={{ background: "#10b981" }} />
+            <span className="pulse-badge inline-block w-3 h-3 rounded-full" style={{ background: "var(--theme-500)" }} />
             <p className="mt-2 text-[15px] text-[#334155]">
               Sample run: <strong style={{ color: NAVY }}>checkout.spec</strong> &middot; 5 steps passed in 4.2s
             </p>
@@ -898,8 +897,8 @@ function Welcome() {
               <div className="flex items-center gap-2 px-4 py-3 border-b border-white/10" style={{ background: "#0b1220" }}>
                 <span className="w-2.5 h-2.5 rounded-full" style={{ background: "#ef4444" }} />
                 <span className="w-2.5 h-2.5 rounded-full" style={{ background: "#f59e0b" }} />
-                <span className="w-2.5 h-2.5 rounded-full" style={{ background: "#22c55e" }} />
-                <span className="mono ml-3 text-[11px] px-2 py-1 rounded-md text-[color:var(--hp-300)] truncate" style={{ background: "rgba(255,255,255,0.06)" }}>
+                <span className="w-2.5 h-2.5 rounded-full" style={{ background: "var(--theme-500)" }} />
+                <span className="mono ml-3 text-[11px] px-2 py-1 rounded-md text-[color:var(--theme-300)] truncate" style={{ background: "rgba(255,255,255,0.06)" }}>
                   https://your-app.example/checkout
                 </span>
                 <span className="ml-auto inline-flex items-center gap-1.5 text-[10px] font-bold text-red-400">
@@ -909,11 +908,11 @@ function Welcome() {
               </div>
               <div className="p-4 space-y-2" style={{ background: "#0f172a" }}>
                 {[
-                  { c: "var(--hp-300)", k: "navigate", v: "/checkout",          cls: "st1" },
-                  { c: "var(--hp-300)", k: "click",    v: 'button "Continue"',  cls: "st2" },
-                  { c: "var(--hp-200)", k: "fill",     v: "#email → {{email}}", cls: "st3" },
-                  { c: "var(--hp-300)", k: "click",    v: 'button "Pay now"',   cls: "st4" },
-                  { c: "var(--hp-300)", k: "assert",   v: '"Order confirmed"',  cls: "st5" },
+                  { c: "var(--theme-300)", k: "navigate", v: "/checkout",          cls: "st1" },
+                  { c: "var(--theme-300)", k: "click",    v: 'button "Continue"',  cls: "st2" },
+                  { c: "var(--theme-200)", k: "fill",     v: "#email → {{email}}", cls: "st3" },
+                  { c: "var(--theme-300)", k: "click",    v: 'button "Pay now"',   cls: "st4" },
+                  { c: "var(--theme-300)", k: "assert",   v: '"Order confirmed"',  cls: "st5" },
                 ].map((s, i) => (
                   <div key={s.k + i} className={`${s.cls} flex items-center gap-3 rounded-lg px-3 py-2`} style={{ background: "rgba(255,255,255,0.04)" }}>
                     <span className="mono text-[10px] w-5 text-right" style={{ color: "#475569" }}>{i + 1}</span>
@@ -928,7 +927,7 @@ function Welcome() {
               </div>
             </div>
             <div className="fc1 absolute top-0 left-2 bg-white rounded-2xl px-4 py-3 shadow-lg border border-[#e2e8f0] flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "var(--hp-100)", color: SKY_DEEP }}>
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "var(--theme-100)", color: SKY_DEEP }}>
                 <IconBrowser size={20} />
               </div>
               <div>
@@ -960,7 +959,7 @@ function Welcome() {
           metrics), and what the product is in a paragraph. */}
       <section data-section="facts" className="px-4 pt-6 pb-20">
         <div className="sr max-w-3xl mx-auto rounded-[32px] bg-white shadow-[0_20px_60px_rgba(15,23,42,0.08)] px-7 py-12 md:px-14">
-          <h2 className="text-center font-black tracking-tight leading-tight" style={{ color: NAVY, fontSize: "clamp(2rem, 5vw, 3rem)", textShadow: "0 6px 18px rgb(var(--hp-navy-rgb) / 0.16)" }}>
+          <h2 className="text-center font-black tracking-tight leading-tight" style={{ color: NAVY, fontSize: "clamp(2rem, 5vw, 3rem)", textShadow: "0 6px 18px rgb(var(--theme-navy-rgb) / 0.16)" }}>
             About {branding.name}
           </h2>
           <p className="mt-3 text-center text-lg italic font-semibold" style={{ color: SKY }}>Test automation without the code</p>
@@ -1013,12 +1012,12 @@ function Welcome() {
               <button
                 key={label}
                 onClick={() => openStudio("feature_tile", { label })}
-                className={`sr d${(index % 6) + 1} group text-left p-5 rounded-[22px] bg-[#f5f8fb] border border-[#e2e8f0] hover:bg-white hover:border-[color:var(--hp-300)] hover:-translate-y-1.5 hover:shadow-xl transition-all duration-300`}
+                className={`sr d${(index % 6) + 1} group text-left p-5 rounded-[22px] bg-[#f5f8fb] border border-[#e2e8f0] hover:bg-white hover:border-[color:var(--theme-300)] hover:-translate-y-1.5 hover:shadow-xl transition-all duration-300`}
               >
                 <div className="w-11 h-11 rounded-xl flex items-center justify-center mb-3 bg-white shadow-sm group-hover:scale-110 transition-transform duration-300" style={{ color: SKY_DEEP }}>
                   <I size={22} />
                 </div>
-                <p className="text-sm font-bold leading-tight group-hover:text-[color:var(--hp-600)] transition-colors" style={{ color: NAVY }}>{label}</p>
+                <p className="text-sm font-bold leading-tight group-hover:text-[color:var(--theme-600)] transition-colors" style={{ color: NAVY }}>{label}</p>
                 <p className="mt-1 text-xs text-[#64748b] leading-relaxed">{note}</p>
               </button>
             ))}
@@ -1028,12 +1027,12 @@ function Welcome() {
 
       {/* ── Export banner ────────────────────────────────────── */}
       <div data-section="export" className="sr px-4 md:px-12 py-14 bg-[#f5f8fb]">
-        <div className="max-w-6xl mx-auto rounded-[32px] overflow-hidden shadow-2xl" style={{ background: `linear-gradient(135deg, ${NAVY} 0%, var(--hp-900) 60%, ${SKY_DEEP} 100%)` }}>
+        <div className="max-w-6xl mx-auto rounded-[32px] overflow-hidden shadow-2xl" style={{ background: `linear-gradient(135deg, ${NAVY} 0%, var(--theme-900) 60%, ${SKY_DEEP} 100%)` }}>
           {/* Side by side only from lg: at tablet width the code sample ran
               past its box and the heading broke a word per line. */}
           <div className="grid lg:grid-cols-2 gap-8 p-6 sm:p-8 md:p-12 items-center">
             <div className="min-w-0">
-              <p className="text-xs md:text-sm font-bold uppercase tracking-[0.25em] text-[color:var(--hp-300)] mb-3">No lock-in</p>
+              <p className="text-xs md:text-sm font-bold uppercase tracking-[0.25em] text-[color:var(--theme-300)] mb-3">No lock-in</p>
               <h2 className="text-3xl md:text-4xl font-black text-white leading-tight mb-4">
                 Your recording is<br className="hidden sm:block" /> just Playwright
               </h2>
@@ -1043,7 +1042,7 @@ function Welcome() {
               </p>
               <button
                 onClick={() => openStudio("export_try")}
-                className="inline-flex items-center gap-2 px-7 py-3.5 rounded-full text-sm font-bold bg-white hover:bg-[color:var(--hp-100)] transition-colors"
+                className="inline-flex items-center gap-2 px-7 py-3.5 rounded-full text-sm font-bold bg-white hover:bg-[color:var(--theme-100)] transition-colors"
                 style={{ color: NAVY }}
               >
                 <IconCode size={16} />
@@ -1091,7 +1090,7 @@ function Welcome() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {workflow.map(({ n, title, body }, index) => (
               <div key={n} className={`sr d${(index % 4) + 1} rounded-[24px] bg-[#f5f8fb] p-7 border border-[#e2e8f0] hover:shadow-lg hover:-translate-y-1 transition-all duration-300`}>
-                <span className="text-5xl font-black leading-none" style={{ color: "var(--hp-200)" }}>{n}</span>
+                <span className="text-5xl font-black leading-none" style={{ color: "var(--theme-200)" }}>{n}</span>
                 <h3 className="mt-3 text-xl font-black" style={{ color: NAVY }}>{title}</h3>
                 <p className="mt-2 text-sm leading-relaxed text-[#475569]">{body}</p>
               </div>
@@ -1108,7 +1107,7 @@ function Welcome() {
           </SectionHeading>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
             {builtOn.map(({ name, role, version, isNew }, i) => (
-              <div key={name} className={`sr d${(i % 6) + 1} rounded-[22px] bg-white px-6 py-5 shadow-[0_6px_24px_rgba(15,23,42,0.06)] border border-[color:var(--hp-100)]`}>
+              <div key={name} className={`sr d${(i % 6) + 1} rounded-[22px] bg-white px-6 py-5 shadow-[0_6px_24px_rgba(15,23,42,0.06)] border border-[color:var(--theme-100)]`}>
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                   <div className="font-black" style={{ color: NAVY }}>{name}</div>
                   {version && <span className="mono text-[10px] font-bold" style={{ color: SKY_DEEP }}>{version}</span>}
@@ -1180,7 +1179,7 @@ function Welcome() {
               >
                 <summary className="flex items-start gap-3 p-6">
                   <span className="flex-1 text-[15px] font-bold text-white leading-snug">{q}</span>
-                  <span className="chev text-[color:var(--hp-300)] mt-0.5 flex-shrink-0" aria-hidden="true">
+                  <span className="chev text-[color:var(--theme-300)] mt-0.5 flex-shrink-0" aria-hidden="true">
                     <Icon size={18}><path d="M6 9l6 6 6-6" /></Icon>
                   </span>
                 </summary>
@@ -1220,7 +1219,7 @@ function Welcome() {
                 trackHomePageCta("cta_sign_in");
                 navigate("/my-app");
               }}
-              className="w-full sm:w-auto px-10 py-4 rounded-full text-base font-bold border-2 bg-white hover:bg-[color:var(--hp-100)] transition-colors"
+              className="w-full sm:w-auto px-10 py-4 rounded-full text-base font-bold border-2 bg-white hover:bg-[color:var(--theme-100)] transition-colors"
               style={{ borderColor: SKY, color: SKY_DEEP }}
             >
               Sign in
@@ -1261,7 +1260,7 @@ function Welcome() {
           <span>© {new Date().getFullYear()} {branding.name}. All rights reserved.</span>
           <span>
             Email:{" "}
-            <a href="mailto:wetestexpress@gmail.com" className="hover:text-[color:var(--hp-600)] transition-colors">wetestexpress@gmail.com</a>
+            <a href="mailto:wetestexpress@gmail.com" className="hover:text-[color:var(--theme-600)] transition-colors">wetestexpress@gmail.com</a>
           </span>
         </div>
       </footer>

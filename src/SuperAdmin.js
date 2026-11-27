@@ -357,12 +357,13 @@ function PlanPill({ payment, empty = "—" }) {
  * palette rather than imported: TestRunner's is drawn from that screen's theme
  * tokens, which do not exist here, and a menu that renders in the wrong colours
  * is worse than one written twice. What is shared is the behaviour: who you
- * are signed in as, a way to your own profile, and Settings. Settings sits
- * here rather than in the left rail: it is preferences and branding, set once
- * and rarely revisited, so it belongs with the account rather than among the
- * tools reached for every visit. Sign out stays in the rail. One copy of each
- * either way -- two copies of one action is a question about which of them
- * does what.
+ * are signed in as, a way to your own profile, Settings, and Sign out.
+ * Settings sits here rather than in the left rail: it is preferences and
+ * branding, set once and rarely revisited, so it belongs with the account
+ * rather than among the tools reached for every visit. Sign out sits here too:
+ * it acts on the session the menu describes, and on a phone the rail is a
+ * drawer, so the rail put it two taps and a scroll away. One copy of each --
+ * two copies of one action is a question about which of them does what.
  *
  * The account is looked up in the table's own list rather than taken from the
  * session, because the session is a snapshot from sign-in and the table is what
@@ -375,8 +376,9 @@ function PlanPill({ payment, empty = "—" }) {
  * @param {string|null} profileBlocked why Profile is unavailable, or null.
  * @param {() => void} onProfile opens the administrator's own account.
  * @param {() => void} onSettings opens the Settings dialog.
+ * @param {() => void} onSignOut ends the session.
  */
-function AccountMenu({ account, user, profileBlocked, onProfile, onSettings }) {
+function AccountMenu({ account, user, profileBlocked, onProfile, onSettings, onSignOut }) {
   const [open, setOpen] = useState(false);
   const boxRef = useRef(null);
 
@@ -469,6 +471,19 @@ function AccountMenu({ account, user, profileBlocked, onProfile, onSettings }) {
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
           >
             <Cog6ToothIcon className="h-4 w-4" /> Settings
+          </button>
+          {/* Last and ruled off: the one entry that ends what you are doing
+              should not sit a mis-click away from the two that do not. */}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onSignOut();
+            }}
+            className="mt-1 flex w-full items-center gap-2 rounded-lg border-t border-gray-100 dark:border-gray-700 px-2.5 py-2 text-left text-sm font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30"
+          >
+            <ArrowRightStartOnRectangleIcon className="h-4 w-4" /> Sign out
           </button>
         </div>
       )}
@@ -656,15 +671,15 @@ function BrandLockup() {
 }
 
 /**
- * The rail's second card: the admin tools and sign out.
+ * The rail's second card: the admin tools.
  *
  * Its own component rather than more markup inside AccountFilters, which
  * answers one question -- which accounts the table shows -- and would stop
  * being about that. It also keeps the actions out of a <nav> labelled "filter
- * accounts": signing out is not a view of the table.
+ * accounts": these are not views of the table.
  *
- * Settings is not here: it lives in the account menu at the top right, with
- * Profile -- see AccountMenu.
+ * Settings and Sign out are not here: they live in the account menu at the top
+ * right, with Profile -- see AccountMenu.
  *
  * The analytics entry sits here for the same reason and not in the account
  * menu: it is a view of the product rather than of the account you are signed
@@ -672,7 +687,7 @@ function BrandLockup() {
  *
  * @param {{onSubscriptions: () => void, onPayments: () => void,
  *   onAnalytics: () => void, onContactMessages: () => void,
- *   onImpersonationLog: () => void, onSignOut: () => void}} props
+ *   onImpersonationLog: () => void}} props
  */
 function RailActions({
   onSubscriptions,
@@ -680,17 +695,16 @@ function RailActions({
   onAnalytics,
   onContactMessages,
   onImpersonationLog,
-  onSignOut,
 }) {
   const row =
     "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium transition ";
   return (
     <section
-      aria-label="Session"
-      // Only as tall as its five rows. It used to take md:flex-1 so the card
-      // ended level with the accounts panel beside it, but the panel is a
+      aria-label="Tools"
+      // Only as tall as its rows. It used to take md:flex-1 so the card ended
+      // level with the accounts panel beside it, but the panel is a
       // window-height table and this is a short list, so all that bought was a
-      // band of empty card between the last entry and the sign-out.
+      // band of empty card under the last entry.
       className="flex flex-col rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-2 shadow-sm"
     >
       {/* First, above analytics: this is a view of the accounts the page
@@ -740,20 +754,6 @@ function RailActions({
         className={row + "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"}
       >
         <ClockIcon className="h-4 w-4 flex-shrink-0" /> Login History
-      </button>
-      {/* Last, not under Settings: leaving the session is the one action here
-          that ends what you are doing, and it should not sit a mis-click away
-          from the four that do not. The rule above it is what separates them
-          now that the card no longer stretches to put a gap there. */}
-      <button
-        type="button"
-        onClick={onSignOut}
-        className={
-          row +
-          "mt-1 border-t border-gray-100 pt-2 dark:border-gray-700 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30"
-        }
-      >
-        <ArrowRightStartOnRectangleIcon className="h-4 w-4 flex-shrink-0" /> Sign out
       </button>
     </section>
   );
@@ -1100,7 +1100,7 @@ function UserSettingsModal({
             </SettingRow>
             <SettingRow
               name="Theme colour"
-              hint="The landing page's colour scheme. One click applies it for every visitor."
+              hint="The colour scheme of the whole app: landing page, Studio, admin and sign-in. One click applies it for everyone."
             >
               <div role="radiogroup" aria-label="Theme colour" className="flex flex-wrap gap-2">
                 {THEME_COLORS.map((theme) => {
@@ -2517,7 +2517,6 @@ function AccountsAdmin() {
             onAnalytics={() => setAnalyticsOpen(true)}
             onContactMessages={() => setContactMessagesOpen(true)}
             onImpersonationLog={() => setImpersonationLogOpen(true)}
-            onSignOut={handleSignOut}
           />
         </div>
         {navOpen && (
@@ -2621,6 +2620,7 @@ function AccountsAdmin() {
             profileBlocked={profileBlocked}
             onProfile={openProfile}
             onSettings={() => setSettingsOpen(true)}
+            onSignOut={handleSignOut}
           />
         </header>
 

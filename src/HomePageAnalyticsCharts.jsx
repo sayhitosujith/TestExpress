@@ -12,12 +12,12 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
  * The one colour every mark in this module is drawn in.
  *
  * A single hue because every chart here is a single series: magnitude, not
- * identity, so there is nothing for a second hue to distinguish. This step
- * clears the lightness band, the chroma floor and 3:1 contrast against both the
- * light and the dark panel surface, which is why one value serves both themes
- * rather than the usual pair.
+ * identity, so there is nothing for a second hue to distinguish. It is the app
+ * theme's 600 shade, so the charts follow the Super Admin's theme colour like
+ * every other green. A CSS variable, so it is applied through `style` below:
+ * SVG presentation attributes (fill="...") do not resolve var().
  */
-export const MARK = "#059669";
+export const MARK = "var(--theme-600)";
 
 /** Plot height. Every encoding uses it, so switching type never moves the page. */
 const PLOT_H = 112;
@@ -333,20 +333,20 @@ export function DailyVisits({ series }) {
                       // axis you can point at rather than a gap that reads as
                       // data nobody collected. Colour says whether anything
                       // actually happened.
-                      fill={p.value ? MARK : undefined}
+                      style={p.value ? { fill: MARK } : undefined}
                       className={p.value ? undefined : "fill-gray-300 dark:fill-gray-600"}
                       opacity={at === i ? 0.75 : 1}
                     />
                   );
                 })}
 
-              {FILLED[view] && <path d={under} fill={MARK} opacity={0.1} />}
+              {FILLED[view] && <path d={under} style={{ fill: MARK }} opacity={0.1} />}
 
               {JOINED[view] && (
                 <path
                   d={line}
                   fill="none"
-                  stroke={MARK}
+                  style={{ stroke: MARK }}
                   strokeWidth={2}
                   strokeLinejoin="round"
                   strokeLinecap="round"
@@ -361,7 +361,7 @@ export function DailyVisits({ series }) {
                     cx={x(n - 1)}
                     cy={y(points[n - 1].value)}
                     r={4}
-                    fill={MARK}
+                    style={{ fill: MARK }}
                     stroke="currentColor"
                     strokeWidth={2}
                   />
@@ -380,7 +380,7 @@ export function DailyVisits({ series }) {
                       cx={x(at)}
                       cy={y(points[at].value)}
                       r={4}
-                      fill={MARK}
+                      style={{ fill: MARK }}
                       stroke="currentColor"
                       strokeWidth={2}
                     />

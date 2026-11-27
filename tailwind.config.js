@@ -10,7 +10,21 @@ module.exports = withMT({
   darkMode: "class",
   content: ["./src/**/*.{html,js,jsx}", "./public/index.html"],
   theme: {
-    extend: {},
+    extend: {
+      colors: {
+        // Green is the theme colour, not a fixed hue. Every green-* utility
+        // reads the shade the Super Admin's theme publishes on the document
+        // root (see applyThemeColor in src/themeColors.js), so one setting
+        // recolours the whole app. An RGB triplet rather than a hex so the
+        // opacity modifier (bg-green-900/40) keeps working.
+        green: Object.fromEntries(
+          ["50", "100", "200", "300", "400", "500", "600", "700", "800", "900"].map((shade) => [
+            shade,
+            `rgb(var(--theme-${shade}-rgb) / <alpha-value>)`,
+          ]),
+        ),
+      },
+    },
   },
   plugins: [],
 });
