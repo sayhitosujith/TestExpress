@@ -115,7 +115,13 @@ const EDITABLE = [
  *   batch-loaded plan_changes history -- null for an account that has none
  *   (see planCycles.js).
  */
-const adminView = (user, planCycle = null) => ({
+const adminView = (user, planCycle = null) => {
+  // A Super Admin's cycle can run out without locking them out (see
+  // isLapseExempt), so for them it never reads as lapsed here either: the
+  // table would otherwise show "Lapsed" and "Can sign in: No" for an account
+  // that signs in fine.
+  const lapsed = Boolean(planCycle && planCycle.lapsed) && !planCycles.isLapseExempt(user.role);
+  return {
   ...publicUser(user),
   key: registrationKey(user),
   // The two independent reasons an account cannot sign in, kept apart because
@@ -135,7 +141,7 @@ const adminView = (user, planCycle = null) => ({
   // When this account's paid plan next needs renewing, and whether that has
   // already happened. null for an account with no billing cycle to anchor to.
   planCycleExpiresAt: planCycle ? planCycle.expiresAt : null,
-  planCycleLapsed: Boolean(planCycle && planCycle.lapsed),
+  planCycleLapsed: lapsed,
   // A password OR a federated identity. Without the second half, an account
   // created through Google — which has no hash by design — would show in this
   // table as unable to sign in, next to a switch that is already on.
@@ -149,8 +155,9 @@ const adminView = (user, planCycle = null) => ({
     (isHashed(user.passwordHash) || Boolean(user.authProvider)) &&
     !user.signInDisabled &&
     !isAccessKeyExpired(user.accessKeyExpiresAt) &&
-    !(planCycle && planCycle.lapsed),
-});
+    !lapsed,
+  };
+};
 
 /**
  * The billing cycle a plan change anchors, or null if that plan is free --

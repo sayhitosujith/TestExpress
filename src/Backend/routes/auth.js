@@ -59,6 +59,9 @@ const router = express.Router();
  * @returns {Promise<{plan: object, lastChange: object, expiresAt: string, lapsed: boolean}|null>}
  */
 async function paidCycle(user) {
+  // Not enforced on a Super Admin -- see isLapseExempt -- so no block and no
+  // renewal reminder either.
+  if (planCycles.isLapseExempt(user.role)) return null;
   const [lastChange] = await planChanges.history({ limit: 1, accountKey: registrationKey(user) });
   if (!lastChange) return null;
   const { plans } = await catalogue();

@@ -3044,7 +3044,7 @@ function AccountsAdmin() {
           onCancel={() => setConfirm(null)}
         >
           <p>
-            Starts a new 30-day billing cycle on their current plan,{" "}
+            Starts a new 3-month billing cycle on their current plan,{" "}
             <b>{confirm.account.payment || "their plan"}</b>, from today, and switches sign-in back on.
             No payment is taken. Use this once they have paid you another way.
           </p>

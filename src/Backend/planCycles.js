@@ -17,9 +17,15 @@
 // that is merely close to lapsing gets a one-time heads-up instead -- see
 // isCycleNearExpiry -- so renewal is not always a surprise sprung at the
 // moment sign-in already stopped working.
-const CYCLE_DAYS = 30;
+//
+// Three calendar months, not a fixed number of days: a cycle bought on the
+// 10th renews on the 10th, which is what an administrator quoting "three
+// months" to a customer means.
+const CYCLE_MONTHS = 3;
 
-// How far out "near expiry" starts. A separate constant from CYCLE_DAYS
+const { isPrivilegedRole } = require('./accounts');
+
+// How far out "near expiry" starts. A separate constant from CYCLE_MONTHS
 // rather than a fraction of it: the two answer different questions -- one is
 // how long a cycle lasts, the other is how much runway is worth a heads-up --
 // and tying them together would move the reminder window as a side effect of
@@ -27,14 +33,26 @@ const CYCLE_DAYS = 30;
 const REMINDER_DAYS_BEFORE = 3;
 
 /**
- * When a cycle anchored at `lastChangeAt` runs out.
+ * When a cycle anchored at `lastChangeAt` runs out: the same day of the
+ * month, CYCLE_MONTHS later, at the same time of day.
+ *
+ * Clamped to the last day of the target month, because Date's own month
+ * arithmetic overflows: 30 November plus three months is "30 February", which
+ * Date silently turns into 2 March -- two days of paid access nobody bought.
+ * In UTC so the answer does not depend on the server's time zone.
  *
  * @param {string} lastChangeAt ISO timestamp of the most recent plan_changes
  *   row for this account.
  * @returns {string} ISO timestamp.
  */
 function cycleExpiry(lastChangeAt) {
-  return new Date(new Date(lastChangeAt).getTime() + CYCLE_DAYS * 24 * 3600 * 1000).toISOString();
+  const start = new Date(lastChangeAt);
+  const end = new Date(start);
+  end.setUTCDate(1);
+  end.setUTCMonth(end.getUTCMonth() + CYCLE_MONTHS);
+  const lastDay = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 0)).getUTCDate();
+  end.setUTCDate(Math.min(start.getUTCDate(), lastDay));
+  return end.toISOString();
 }
 
 /**
@@ -65,4 +83,27 @@ function isCycleNearExpiry(expiresAt) {
   return msLeft > 0 && msLeft <= REMINDER_DAYS_BEFORE * 24 * 3600 * 1000;
 }
 
-module.exports = { CYCLE_DAYS, REMINDER_DAYS_BEFORE, cycleExpiry, isCycleLapsed, isCycleNearExpiry };
+/**
+ * Whether an account's plan lapsing must never block it.
+ *
+ * Super Admins are exempt because readmitting a lapsed account takes a Super
+ * Admin: if every Super Admin's plan lapsed, nobody could sign in to readmit
+ * anyone, themselves included, and the only way back would be editing the
+ * database by hand. Their cycle is still computed and shown; it just never
+ * locks them out.
+ *
+ * @param {string} role the account's role.
+ * @returns {boolean}
+ */
+function isLapseExempt(role) {
+  return isPrivilegedRole(role);
+}
+
+module.exports = {
+  CYCLE_MONTHS,
+  REMINDER_DAYS_BEFORE,
+  cycleExpiry,
+  isCycleLapsed,
+  isCycleNearExpiry,
+  isLapseExempt,
+};
