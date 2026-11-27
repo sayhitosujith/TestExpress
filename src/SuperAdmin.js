@@ -7,6 +7,7 @@ import {
   ArrowUturnLeftIcon,
   BanknotesIcon,
   ChartBarIcon,
+  Bars3Icon,
   CheckCircleIcon,
   CreditCardIcon,
   ChevronDownIcon,
@@ -1441,6 +1442,18 @@ function ExpiresCell({ account }) {
  * to belong to the element that is actually sticky, or the rows scrolling
  * underneath show through the one row that has to stay readable.
  */
+/**
+ * Column headings, shared by the table header and the per-cell labels a phone
+ * shows in place of it (see .sa-table in index.css), so the two cannot drift.
+ */
+const COL = {
+  phone: "Phone",
+  payment: "Payment",
+  role: "Role",
+  expires: "Expires",
+  signIn: "Can sign in",
+};
+
 const TH =
   // gray-100 (#f3f4f6), not gray-50: against the white card gray-50 is a 2%
   // step and reads as no band at all -- the header looked like a first row that
@@ -1456,6 +1469,24 @@ const TH =
   "shadow-[inset_0_-1px_0_#d1d5db] dark:shadow-[inset_0_-1px_0_#374151]";
 
 /**
+ * A set of keys with a toggle, for rows that open independently of each other.
+ *
+ * @returns {[Set<string>, (key: string) => void]} the open keys, and a function
+ *   that flips one.
+ */
+function useToggleSet() {
+  const [open, setOpen] = useState(() => new Set());
+  const toggle = (key) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  return [open, toggle];
+}
+
+/**
  * One account's row.
  *
  * `isSelf` disables the two controls that can lock an administrator out of the
@@ -1463,6 +1494,9 @@ const TH =
  * warning would be a dialog nobody reads, and the recovery is a database edit.
  *
  * `position` is the 1-based place in the list as currently sorted and filtered.
+ *
+ * `cardOpen` only means anything below md, where the row is drawn as a card
+ * that shows just its header until expanded (see .sa-table in index.css).
  */
 function AccountRow({
   account,
@@ -1472,6 +1506,8 @@ function AccountRow({
   picked,
   seatsOpen,
   onSeats,
+  cardOpen,
+  onCard,
   onPick,
   onRole,
   onEdit,
@@ -1494,6 +1530,7 @@ function AccountRow({
   return (
     <tr
       className={
+        (cardOpen ? "" : "sa-collapsed ") +
         "border-b border-gray-100 dark:border-gray-700 last:border-0 " +
         (picked
           ? "bg-green-50 dark:bg-green-900/20"
@@ -1544,7 +1581,7 @@ function AccountRow({
               <span className={"transition-transform " + (seatsOpen ? "rotate-90" : "")}>›</span>
             </button>
           ) : (
-            <span className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+            <span className="sa-caret-spacer h-5 w-5 flex-shrink-0" aria-hidden="true" />
           )}
           <Avatar account={account} />
           <div className="min-w-0">
@@ -1554,13 +1591,24 @@ function AccountRow({
             </div>
             <div className="truncate text-xs text-gray-500 dark:text-gray-400">{account.email || "(no email)"}</div>
           </div>
+          <button
+            type="button"
+            onClick={() => onCard(account.key)}
+            aria-expanded={cardOpen}
+            aria-label={(cardOpen ? "Collapse " : "Expand ") + (fullName(account) || account.email || "account")}
+            className="ml-auto flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-700 md:hidden"
+          >
+            <ChevronDownIcon className={"h-4 w-4 transition-transform " + (cardOpen ? "rotate-180" : "")} />
+          </button>
         </div>
       </td>
-      <td className="px-4 py-3 text-sm text-gray-600 dark:text-gray-300">{account.phoneNumber || "—"}</td>
-      <td className="px-4 py-3 text-sm">
+      <td data-label={COL.phone} className="px-4 py-3 text-sm text-gray-600 dark:text-gray-300">
+        {account.phoneNumber || "—"}
+      </td>
+      <td data-label={COL.payment} className="px-4 py-3 text-sm">
         <PlanPill payment={account.payment} />
       </td>
-      <td className="px-4 py-3">
+      <td data-label={COL.role} className="px-4 py-3">
         <select
           value={ROLES.includes(account.role) ? account.role : ""}
           disabled={isSelf || busy}
@@ -1580,14 +1628,14 @@ function AccountRow({
           ))}
         </select>
       </td>
-      <td className="px-4 py-3">
+      <td data-label={COL.expires} className="px-4 py-3">
         <ExpiresCell account={account} />
       </td>
-      <td className="px-4 py-3">
+      <td data-label={COL.signIn} className="px-4 py-3">
         <SignInSwitch account={account} isSelf={isSelf} busy={busy} onToggle={onToggleSignIn} />
       </td>
-      <td className="px-4 py-3">
-        <div className="flex justify-end gap-2">
+      <td className="sa-actions px-4 py-3">
+        <div className="flex flex-wrap justify-end gap-2">
           <button
             type="button"
             onClick={() => onImpersonate(account)}
@@ -1850,14 +1898,11 @@ function AccountsAdmin() {
   const [paymentsOpen, setPaymentsOpen] = useState(false);
   // Which corporate accounts have their seats showing. A set rather than one
   // open row: an administrator comparing two organisations wants both open.
-  const [openSeats, setOpenSeats] = useState(() => new Set());
-  const toggleSeats = (key) =>
-    setOpenSeats((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const [openSeats, toggleSeats] = useToggleSet();
+  // Which account cards are expanded on a phone. All start collapsed: a list
+  // of names is what you scan to find somebody, and every card open made each
+  // account a screenful.
+  const [openCards, toggleCard] = useToggleSet();
   // Which accounts a bulk action would act on, by key.
   //
   // Keys rather than indexes or row objects: the table re-sorts, re-filters and
@@ -1883,6 +1928,9 @@ function AccountsAdmin() {
   const [draft, setDraft] = useState(null); // the account being edited
   const [settings, setSettings] = useState(loadSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // The rail as a drawer below md. Ignored at md and up, where the rail is
+  // always on screen and the toggle is hidden.
+  const [navOpen, setNavOpen] = useState(false);
   // The analytics panel loads its own data when it opens, so this is the whole
   // of its state here: nothing about landing-page traffic belongs in a page
   // about accounts, and nobody should pay for the query by arriving.
@@ -2404,11 +2452,24 @@ function AccountsAdmin() {
         {/* The rail is a column of cards, so the width lives here rather than
             on the filter nav that used to be the only thing in it.
 
-            order-last below md: the two columns stack there, and the rail is
-            first in the DOM because it is first on screen once they are side by
-            side. Stacked, that would bury the page title and its controls under
-            three cards, so on a phone the rail follows the table instead. */}
-        <div className="order-last flex flex-col gap-4 md:order-none md:w-56 md:flex-shrink-0">
+            Below md it is a drawer from the left, opened from the menu button
+            beside the title. Stacked under the table, as it used to be, the
+            filters and every admin tool sat below the last account, a long
+            scroll away. `invisible` as well as the translate, so a closed
+            drawer is out of the tab order rather than merely offscreen.
+
+            Any click inside closes it: a filter is chosen to look at the
+            table, and every action opens a dialog the drawer would cover. */}
+        <div
+          onClick={() => setNavOpen(false)}
+          className={
+            "fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col gap-4 overflow-y-auto " +
+            "bg-gray-50 dark:bg-gray-900 p-4 shadow-xl transition-transform duration-200 " +
+            (navOpen ? "translate-x-0" : "invisible -translate-x-full") +
+            " md:visible md:static md:z-auto md:w-56 md:max-w-none md:flex-shrink-0 md:translate-x-0" +
+            " md:overflow-visible md:bg-transparent md:p-0 md:shadow-none md:transition-none dark:md:bg-transparent"
+          }
+        >
           {/* Bare rather than in a card of its own: it names the page, and a
               card would make it look like a third thing you can act on. */}
           <BrandLockup />
@@ -2423,6 +2484,13 @@ function AccountsAdmin() {
             onSignOut={handleSignOut}
           />
         </div>
+        {navOpen && (
+          <div
+            className="fixed inset-0 z-30 bg-black/40 md:hidden"
+            onClick={() => setNavOpen(false)}
+            aria-hidden="true"
+          />
+        )}
 
         {/* min-w-0 so the table's own horizontal scroll works inside the flex
             row: without it the flex item takes the table's min-content width
@@ -2433,10 +2501,22 @@ function AccountsAdmin() {
             email stacked under them — which left the title alone at the top of a
             band of empty header. The name and the email have moved into the row
             itself, beside the avatar they describe. */}
-        <header className="mb-4 flex flex-wrap items-center justify-between gap-4">
+        {/* Below md: menu button, title and avatar on the first line, the
+            controls on a full-width second line (order-last). At md and up
+            the controls sit back between the title and the avatar. */}
+        <header className="mb-4 flex flex-wrap items-center gap-3">
           {/* The lockup used to sit here, left of the title. It is at the head
               of the rail now — see BrandLockup and the rail below. */}
-          <div className="flex items-center gap-3">
+          <div className="flex flex-1 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setNavOpen((o) => !o)}
+              aria-expanded={navOpen}
+              aria-label={navOpen ? "Close menu" : "Open menu"}
+              className="rounded-md border border-gray-300 dark:border-gray-600 p-2 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 md:hidden"
+            >
+              <Bars3Icon className="h-5 w-5" />
+            </button>
             <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Super Admin</h1>
             {/* Restoring this needs its count back with it, which is why the
                 derivation lives in here rather than above as an unused const:
@@ -2456,7 +2536,7 @@ function AccountsAdmin() {
               somebody else's role. Taken from the table's own record when it
               has loaded, falling back to the session, so it agrees with the row
               the table marks "you". */}
-          <div className="flex items-center gap-3">
+          <div className="order-last flex w-full items-center gap-3 md:order-none md:w-auto">
             <Link
               to="/NewRegistration"
               className="rounded-md border border-gray-300 dark:border-gray-600 px-3 py-2 text-sm font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
@@ -2476,17 +2556,18 @@ function AccountsAdmin() {
                 change everyone's details but the administrator's own, which had
                 to be found in the table like anyone else's -- and it offered no
                 way out of the session at all. */}
-            <span className="mx-1 h-8 w-px self-center bg-gray-200 dark:bg-gray-700" aria-hidden="true" />
+            <span className="mx-1 hidden h-8 w-px self-center bg-gray-200 dark:bg-gray-700 md:block" aria-hidden="true" />
             {/* Beside the avatar rather than stacked under the whole control
                 row: these two lines label that avatar, and read as its caption
                 only when they sit next to it. Right-aligned so they run up
                 against it. The name leads and the email follows in a lighter
                 weight — the name is what an administrator recognises themselves
                 by, and the email is what distinguishes two people who share
-                one. Hidden below sm, where the row has no width to spare and
-                the account menu carries both anyway. */}
+                one. Hidden below md, where the controls are on a line of their
+                own away from the avatar, and the account menu carries both
+                anyway. */}
             {(signedInName || signedInEmail) && (
-              <div className="hidden text-right leading-tight sm:block">
+              <div className="hidden text-right leading-tight md:block">
                 {signedInName && (
                   <p className="text-sm font-semibold text-gray-800 dark:text-gray-100">{signedInName}</p>
                 )}
@@ -2495,13 +2576,15 @@ function AccountsAdmin() {
                 )}
               </div>
             )}
-            <AccountMenu
-              account={me}
-              user={user}
-              profileBlocked={profileBlocked}
-              onProfile={openProfile}
-            />
           </div>
+          {/* Outside the controls so that below md it stays on the title's
+              line, top right, while the controls drop to a line of their own. */}
+          <AccountMenu
+            account={me}
+            user={user}
+            profileBlocked={profileBlocked}
+            onProfile={openProfile}
+          />
         </header>
 
         {/* Both banners carry a dismiss. They are the same thing in two
@@ -2704,8 +2787,10 @@ function AccountsAdmin() {
           </div>
         )}
 
-        <div className="overflow-auto rounded-xl border border-gray-200 dark:border-green-700 bg-white dark:bg-gray-800 shadow-sm md:min-h-0 md:flex-1">
-          <table className="w-full min-w-[960px] text-left text-sm">
+        <div className="sa-table-wrap overflow-auto rounded-xl border border-gray-200 dark:border-green-700 bg-white dark:bg-gray-800 shadow-sm md:min-h-0 md:flex-1">
+          {/* sa-table: on a phone each row becomes a stacked card instead of
+              a 960px-wide row you would have to swipe across. */}
+          <table className="sa-table w-full text-left text-sm md:min-w-[960px]">
             {/* No ground, no rule and no sticky here -- they are on the cells;
                 see TH. What is left is the inherited text, which a row group
                 does carry. */}
@@ -2741,11 +2826,11 @@ function AccountsAdmin() {
                     does. */}
                 <th className={TH + " font-semibold text-right"}>#</th>
                 <th className={TH + " font-semibold"}>Account</th>
-                <th className={TH + " font-semibold"}>Phone</th>
-                <th className={TH + " font-semibold"}>Payment</th>
-                <th className={TH + " font-semibold"}>Role</th>
-                <th className={TH + " font-semibold"}>Expires</th>
-                <th className={TH + " font-semibold"}>Can sign in</th>
+                <th className={TH + " font-semibold"}>{COL.phone}</th>
+                <th className={TH + " font-semibold"}>{COL.payment}</th>
+                <th className={TH + " font-semibold"}>{COL.role}</th>
+                <th className={TH + " font-semibold"}>{COL.expires}</th>
+                <th className={TH + " font-semibold"}>{COL.signIn}</th>
                 <th className={TH} />
               </tr>
             </thead>
@@ -2784,6 +2869,8 @@ function AccountsAdmin() {
                     picked={picked.has(account.key)}
                     seatsOpen={openSeats.has(account.key)}
                     onSeats={toggleSeats}
+                    cardOpen={openCards.has(account.key)}
+                    onCard={toggleCard}
                     onPick={toggleOne}
                     onRole={handleRole}
                     onToggleSignIn={handleToggleSignIn}

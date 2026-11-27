@@ -4803,6 +4803,16 @@ export default function TestRunner() {
   // "auto" -- and `theme` is what the runner paints.
   const { choice: themeChoice, theme, setTheme: applyTheme } = useAppTheme();
   const [railOpen, setRailOpen] = useState(loadRailOpen); // projects rail expanded?
+  // The phone-width action drawer. Unused on a wide screen, where the actions
+  // sit in the top bar and the toggle is hidden by CSS.
+  const [navOpen, setNavOpen] = useState(false);
+  // Whether the selected test's details are expanded. Only a phone can
+  // collapse them (the toggle and the rule that hides them are both inside the
+  // phone media query); there the stacked detail pane is long, and folding it
+  // away is how you get back to the tree without scrolling past every step.
+  const [detailOpen, setDetailOpen] = useState(true);
+  // Picking a test is asking to see it, so a new selection always opens.
+  useEffect(() => setDetailOpen(true), [selectedId]);
 
   const [testData, setTestData] = useState(loadTestData);
   const [dataOpen, setDataOpen] = useState(false); // the test data editor
@@ -5974,6 +5984,19 @@ export default function TestRunner() {
       {/* Top bar */}
       <header className="tr-topbar" style={S.topbar}>
         <button
+          type="button"
+          className="tr-navtoggle"
+          style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon, display: "none" }}
+          onClick={() => setNavOpen((o) => !o)}
+          aria-expanded={navOpen}
+          aria-controls="tr-actions"
+          aria-label={navOpen ? "Close menu" : "Open menu"}
+        >
+          <Icon size={18}>
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </Icon>
+        </button>
+        <button
           onClick={() => navigate("/HomePage")}
           style={{
             display: "flex",
@@ -5997,7 +6020,16 @@ export default function TestRunner() {
             <div style={S.subtitle}>{branding.tagline}</div>
           </div>
         </button>
-        <div className="tr-actions" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        {/* On a phone this becomes the left drawer (see the media rules in
+            the trspin-kf stylesheet). Any click inside closes it: every item
+            either opens a modal or starts a download, and the drawer left
+            open would sit over whatever that produced. */}
+        <div
+          id="tr-actions"
+          className={`tr-actions${navOpen ? " is-open" : ""}`}
+          style={{ display: "flex", alignItems: "center", gap: 8, marginLeft: "auto" }}
+          onClick={() => setNavOpen(false)}
+        >
           {/* Restoring this needs its suite back with it, which is why the
               derivation lives in here rather than above as an unused const. A
               new test recorded from the top bar lands beside the one you are
@@ -6120,7 +6152,14 @@ export default function TestRunner() {
             ↗ Open app
           </button> */}
           <span className="tr-topbar-divider" style={S.topbarDivider} />
-          <UserMenu
+        </div>
+        {navOpen && (
+          <div className="tr-navbackdrop" onClick={() => setNavOpen(false)} aria-hidden="true" />
+        )}
+        {/* Outside the actions so it stays in the bar on a phone instead of
+            going into the drawer: who is signed in should be visible without
+            opening anything. */}
+        <UserMenu
             refusal={refusal}
             themeChoice={themeChoice}
             theme={theme}
@@ -6137,7 +6176,6 @@ export default function TestRunner() {
             onDevice={applyDevice}
             onCicd={() => setCicdOpen(true)}
           />
-        </div>
       </header>
 
       {notice && (
@@ -6460,7 +6498,7 @@ export default function TestRunner() {
         </aside>
 
         {/* Center: the selected test's steps */}
-        <main className="tr-main" style={S.main}>
+        <main className={`tr-main${detailOpen ? "" : " is-collapsed"}`} style={S.main}>
           {!recorded.length ? (
             <StorageDiagnostics onRecover={recoverTests} />
           ) : !current ? (
@@ -6475,7 +6513,7 @@ export default function TestRunner() {
             </div>
           ) : (
             <>
-              <div style={S.mainHead}>
+              <div className="tr-mainhead" style={S.mainHead}>
                 <div style={S.mainCrumb}>
                   {suitePathOf(current.suiteId) ? <FolderIcon size={12} /> : <InboxIcon size={12} />}
                   {suitePathOf(current.suiteId) || "Unfiled"}
@@ -6508,12 +6546,28 @@ export default function TestRunner() {
                     </span>
                   )}
                 </div>
-                <div style={S.mainTitle}>{current.name}</div>
-                <div style={S.mainDesc}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <div style={{ ...S.mainTitle, flex: 1, minWidth: 0 }}>{current.name}</div>
+                  <button
+                    type="button"
+                    className="tr-detailtoggle"
+                    style={{ ...S.pagerBtn, cursor: "pointer", display: "none" }}
+                    onClick={() => setDetailOpen((o) => !o)}
+                    aria-expanded={detailOpen}
+                    aria-label={detailOpen ? "Collapse test details" : "Expand test details"}
+                    title={detailOpen ? "Collapse" : "Expand"}
+                  >
+                    <CaretIcon dir={detailOpen ? "up" : "down"} />
+                  </button>
+                </div>
+                <div className="tr-collapsible" style={S.mainDesc}>
                   {current.steps.length} step{current.steps.length === 1 ? "" : "s"} · starts at{" "}
                   <span style={{ fontFamily: mono }}>{current.startUrl || START_URL}</span>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <div
+                  className="tr-collapsible"
+                  style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}
+                >
                   <TagEditor
                     tags={tagsOf(current)}
                     onChange={(next) => setTestTags(current.id, next)}
@@ -6545,10 +6599,12 @@ export default function TestRunner() {
                 </div>
               </div>
 
-              {history.length > 0 && (
-                <RunHistoryStrip history={history} shownIdx={shownIdx} onPick={setRunIdx} />
-              )}
-              <Report test={current} report={report} />
+              <div className="tr-collapsible">
+                {history.length > 0 && (
+                  <RunHistoryStrip history={history} shownIdx={shownIdx} onPick={setRunIdx} />
+                )}
+                <Report test={current} report={report} />
+              </div>
             </>
           )}
         </main>
@@ -13125,20 +13181,30 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
     ".tr-file:disabled::file-selector-button{cursor:not-allowed}" +
     // Phone layout. Side by side, the 340px rail leaves the steps pane a sliver
     // on a phone, and the top bar's actions run off the screen. Below 760px
-    // the two panes stack — rail capped in height so the steps stay
-    // reachable below it — and the actions wrap into compact rows. Wrapping,
-    // not a sideways-scrolling strip: a strip hides most of the actions with
-    // nothing to say they are there. !important because every one of these
-    // properties is set inline, which beats any selector in a stylesheet.
+    // the two panes stack, rail capped in height so the steps stay reachable
+    // below it, and the actions move into a drawer that slides in from the
+    // left behind a menu button. The bar keeps the menu button, the brand and
+    // the avatar on one row. !important because these properties are set
+    // inline, which beats any selector in a stylesheet.
     "@media (max-width:760px){" +
-    ".tr-topbar{padding:10px 12px!important;gap:10px!important}" +
-    ".tr-actions{width:100%;flex-wrap:wrap;gap:6px!important}" +
-    ".tr-actions>button{padding:7px 10px!important;font-size:12px!important}" +
+    ".tr-topbar{padding:10px 12px!important;gap:10px!important;flex-wrap:nowrap!important}" +
+    ".tr-navtoggle{display:inline-flex!important;padding:8px!important;flex-shrink:0}" +
+    ".tr-actions{position:fixed;top:0;left:0;bottom:0;z-index:95;width:260px;max-width:82vw;" +
+    "flex-direction:column;align-items:stretch!important;gap:6px!important;margin:0!important;" +
+    "padding:16px 12px;overflow-y:auto;background:var(--tr-panel);" +
+    "border-right:1px solid var(--tr-border);box-shadow:0 18px 44px rgba(0,0,0,0.35);" +
+    "transform:translateX(-100%);visibility:hidden;" +
+    "transition:transform .2s ease,visibility 0s linear .2s}" +
+    // visibility as well as the transform, so a closed drawer's buttons are
+    // out of the tab order and the accessibility tree, not just offscreen.
+    ".tr-actions.is-open{transform:none;visibility:visible;transition:transform .2s ease}" +
+    ".tr-actions>button{justify-content:flex-start;padding:11px 12px!important;font-size:13.5px!important}" +
     ".tr-topbar-divider{display:none!important}" +
+    ".tr-navbackdrop{position:fixed;inset:0;z-index:94;background:rgba(2,6,23,0.45)}" +
     // The account button shrinks to its avatar: name, address and badges are
     // still in its tooltip and menu, and spelled out they took a whole row.
     // Pushed to the row's end because its menu opens leftwards from its right
-    // edge — anywhere else, the 244px menu would hang off the screen.
+    // edge; anywhere else, the 244px menu would hang off the screen.
     ".tr-account{margin-left:auto!important}" +
     ".tr-avatarwho{display:none!important}" +
     ".tr-body{flex-direction:column!important}" +
@@ -13149,6 +13215,11 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
     "border-bottom:1px solid var(--tr-border)}" +
     ".tr-railstub-label{writing-mode:horizontal-tb!important}" +
     ".tr-main{padding:14px 14px!important;overflow-y:visible!important}" +
+    ".tr-detailtoggle{display:inline-flex!important;flex-shrink:0}" +
+    ".tr-main.is-collapsed .tr-collapsible{display:none!important}" +
+    // The head's bottom margin is spacing for the content below it, which a
+    // collapsed card no longer has.
+    ".tr-main.is-collapsed .tr-mainhead{margin-bottom:0!important}" +
     // The step-time bar is a relative glance; the number beside it carries
     // the same information, and on a phone the label needs those 70px more.
     ".tr-durtrack{display:none!important}" +
