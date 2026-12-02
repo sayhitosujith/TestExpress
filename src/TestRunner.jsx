@@ -6396,9 +6396,9 @@ export default function TestRunner() {
               </Icon>
             ),
             hint: user
-              ? `Connected as ${user.email || "you"}. Manage Anthropic Claude, Qase and Google Sheets`
-              : "Connect Anthropic Claude, Qase and Google Sheets",
-            onClick: () => setSettingsOpen("tokens"),
+              ? `Connected as ${user.email || "you"}. Open Plan & billing`
+              : "Connect — open Plan & billing",
+            onClick: () => setSettingsOpen("plan"),
           }}
         />
         {/* Sidebar: the Project › Suite › Test case tree. Collapsible, so a
