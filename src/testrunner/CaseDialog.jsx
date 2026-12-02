@@ -148,7 +148,7 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, o
               <span style={labelStyle}>Folder</span>
               {editing ? (
                 <select style={input} value={draft.folderId || ""} onChange={set("folderId")}>
-                  <option value="">Uncategorized</option>
+                  <option value="">No folder</option>
                   {folders.map((f) => (
                     <option key={f.id} value={f.id}>
                       {f.name}
@@ -156,7 +156,7 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, o
                   ))}
                 </select>
               ) : (
-                <span style={{ fontSize: 13, color: "var(--tr-text-2)" }}>{(folders.find((f) => f.id === draft.folderId) || { name: "Uncategorized" }).name}</span>
+                <span style={{ fontSize: 13, color: "var(--tr-text-2)" }}>{(folders.find((f) => f.id === draft.folderId) || { name: "No folder" }).name}</span>
               )}
             </label>
             <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>

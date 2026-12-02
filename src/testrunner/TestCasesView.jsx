@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import CaseDialog from "./CaseDialog";
+import NewFolderForm from "./NewFolderForm";
 import QaseImportDialog from "./QaseImportDialog";
 import { isQaseCsvHeader, mergeQaseCases, parseQaseCsv } from "./qaseImport";
 import {
@@ -42,14 +43,26 @@ import { EmptyNote, Pill, Verdict, button, card, input, muted, plural, primaryBu
  * @param {(project: object, suites: object[], only: Set<number>) => Map<number, string>} props.onQaseFolders
  *   creates or updates the folders for a Qase project (for the suites in `only`);
  *   answers the folder id for each of those Qase suite ids.
+ * @param {{id: string, name: string}[]} props.projects the projects a new folder can go in.
+ * @param {(folder: {projectId: string|null, projectName: string, name: string}) => string} props.onCreateFolder
+ *   creates a folder (a suite, in a new project when projectId is null); answers its id.
  */
-export default function TestCasesView({ tests, runs, folders, userEmail, describeStep, onOpenTest, onQaseFolders }) {
+export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder }) {
   const [cases, setCases] = useState(() => loadCases().map(normalizeCase));
   const [filters, setFilters] = useState({});
   const [selected, setSelected] = useState(() => new Set());
   const [dialog, setDialog] = useState(null); // null | { id|null, mode }
   const [menuOpen, setMenuOpen] = useState(false);
   const [qaseOpen, setQaseOpen] = useState(false);
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+
+  // Creates the folder, then shows it: a folder you just made is the one you want to file into.
+  const createFolder = (folder) => {
+    const id = onCreateFolder(folder);
+    setNewFolderOpen(false);
+    setFilters((f) => ({ ...f, folder: id }));
+    setNote({ ok: true, text: `Created folder ${folder.name}. Select cases and use Move to folder to file them.` });
+  };
   const [note, setNote] = useState(null); // { ok, text }
   const fileRef = useRef(null);
 
@@ -64,7 +77,7 @@ export default function TestCasesView({ tests, runs, folders, userEmail, describ
 
   const testIds = useMemo(() => new Set((tests || []).map((t) => t.id)), [tests]);
   const folderIds = useMemo(() => new Set(folders.map((f) => f.id)), [folders]);
-  const folderName = (id) => (folders.find((f) => f.id === id) || { name: "Uncategorized" }).name;
+  const folderName = (id) => (folders.find((f) => f.id === id) || { name: "" }).name;
   const stats = caseStats(cases, testIds);
   const shown = useMemo(() => filterCases(cases, filters, testIds, folderIds), [cases, filters, testIds, folderIds]);
   const allTags = useMemo(() => [...new Set(cases.flatMap((c) => c.tags))].sort(), [cases]);
@@ -250,7 +263,8 @@ export default function TestCasesView({ tests, runs, folders, userEmail, describ
         {/* Folders. */}
         <nav aria-label="Folders" style={{ ...card, padding: 8, width: 230, flexShrink: 0 }}>
           <div style={{ ...muted, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, padding: "6px 8px" }}>Folders</div>
-          {[{ id: "", name: "All Test Cases", count: cases.length }, ...folders.map((f) => ({ ...f, count: countIn(f.id) })), { id: UNCATEGORIZED, name: "Uncategorized", count: countIn(UNCATEGORIZED) }].map((f) => {
+          {/* Unfiled cases have no entry of their own: they show under All Test Cases. */}
+          {[{ id: "", name: "All Test Cases", count: cases.length }, ...folders.map((f) => ({ ...f, count: countIn(f.id) }))].map((f) => {
             const active = (filters.folder || "") === f.id;
             return (
               <button
@@ -282,6 +296,17 @@ export default function TestCasesView({ tests, runs, folders, userEmail, describ
               </button>
             );
           })}
+          {newFolderOpen ? (
+            <NewFolderForm projects={projects} onCreate={createFolder} onCancel={() => setNewFolderOpen(false)} />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setNewFolderOpen(true)}
+              style={{ ...button, width: "100%", marginTop: 6, fontSize: 12.5, borderStyle: "dashed" }}
+            >
+              + New folder
+            </button>
+          )}
         </nav>
 
         <div style={{ flex: "1 1 600px", minWidth: 0, display: "flex", flexDirection: "column", gap: 10 }}>
@@ -310,7 +335,7 @@ export default function TestCasesView({ tests, runs, folders, userEmail, describ
                 ["priority", "Set priority", PRIORITIES],
                 ["status", "Set status", STATUSES],
                 ["review", "Set review", REVIEWS],
-                ["folderId", "Move to folder", [...folders.map((f) => ({ value: f.id, label: f.name })), { value: UNCATEGORIZED, label: "Uncategorized" }]],
+                ["folderId", "Move to folder", [...folders.map((f) => ({ value: f.id, label: f.name })), { value: UNCATEGORIZED, label: "Remove from folder" }]],
               ].map(([field, label, options]) => (
                 <select key={field} style={input} value="" onChange={(e) => bulkSet(field, e.target.value)} aria-label={label}>
                   <option value="">{label}</option>
@@ -370,7 +395,8 @@ export default function TestCasesView({ tests, runs, folders, userEmail, describ
                           </button>
                           <div style={{ ...muted, marginTop: 2 }}>
                             <span style={{ fontFamily: "ui-monospace, Menlo, Consolas, monospace" }}>{c.key}</span> ·{" "}
-                            {c.folderId && folderIds.has(c.folderId) ? folderName(c.folderId) : "Uncategorized"} · {plural(c.steps.length, "step")}
+                            {c.folderId && folderIds.has(c.folderId) && `${folderName(c.folderId)} · `}
+                            {plural(c.steps.length, "step")}
                           </div>
                         </td>
                         <td style={td}>{pill(PRIORITIES, c.priority)}</td>

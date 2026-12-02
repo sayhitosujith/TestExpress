@@ -5676,6 +5676,19 @@ export default function TestRunner() {
     saveProjects(next);
     return folderOf;
   };
+  // Test Cases' "New folder": a suite in an existing project, or in a new one.
+  // The same records addProject / addSuite make, so the folder shows in Test
+  // Explorer too and recorded tests can be filed beside the cases.
+  const createCaseFolder = ({ projectId, projectName, name }) => {
+    const now = Date.now();
+    const suite = { id: `suite-${now}`, name };
+    saveProjects(
+      projectId
+        ? projects.map((p) => (p.id === projectId ? { ...p, suites: [...p.suites, suite] } : p))
+        : [...projects, { id: `proj-${now}`, name: projectName, suites: [suite] }],
+    );
+    return suite.id;
+  };
   // Opens a test in Test Explorer from another view, expanding the tree to it.
   const openTest = (test) => {
     setSelectedId(test.id);
@@ -6674,6 +6687,8 @@ export default function TestRunner() {
               describeStep={describeStep}
               onOpenTest={openTest}
               onQaseFolders={qaseFolders}
+              projects={projects}
+              onCreateFolder={createCaseFolder}
             />
           ) : view === "plans" ? (
             <TestPlansView
