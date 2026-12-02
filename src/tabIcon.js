@@ -7,14 +7,50 @@
 
 const SIZE = 64; // drawn larger than any tab, so high-DPI tabs stay sharp
 const MAX_SCAN = 256; // logos are scanned at most this big; enough for a crop
+const ZOOM = 2; // how far past "whole logo fits" a wide logo is enlarged
 
-/** Background: transparent, or near-white with no real colour. */
-const isBackground = (d, i) => {
+const BG_TOLERANCE = 40; // per-channel distance still counted as the backdrop colour
+
+/**
+ * The logo's backdrop colour: the per-channel median of its opaque border
+ * pixels, or null when the border is transparent. A median rather than a mean,
+ * so a mark touching the edge does not tint the backdrop it is compared with.
+ */
+function edgeColour(d, w, h) {
+  const rs = [];
+  const gs = [];
+  const bs = [];
+  const take = (x, y) => {
+    const i = (y * w + x) * 4;
+    if (d[i + 3] < 24) return;
+    rs.push(d[i]);
+    gs.push(d[i + 1]);
+    bs.push(d[i + 2]);
+  };
+  for (let x = 0; x < w; x += 1) {
+    take(x, 0);
+    take(x, h - 1);
+  }
+  for (let y = 0; y < h; y += 1) {
+    take(0, y);
+    take(w - 1, y);
+  }
+  if (!rs.length) return null;
+  const median = (a) => a.sort((p, q) => p - q)[a.length >> 1];
+  return [median(rs), median(gs), median(bs)];
+}
+
+/**
+ * Background: transparent, near-white, or close to the logo's own backdrop
+ * colour, so a logo on a tinted or grey card loses that card too.
+ */
+const isBackground = (d, i, bg) => {
   if (d[i + 3] < 24) return true;
   const r = d[i];
   const g = d[i + 1];
   const b = d[i + 2];
-  return Math.min(r, g, b) > 232 && Math.max(r, g, b) - Math.min(r, g, b) < 18;
+  if (Math.min(r, g, b) > 232 && Math.max(r, g, b) - Math.min(r, g, b) < 18) return true;
+  return Boolean(bg) && Math.abs(r - bg[0]) < BG_TOLERANCE && Math.abs(g - bg[1]) < BG_TOLERANCE && Math.abs(b - bg[2]) < BG_TOLERANCE;
 };
 
 /**
@@ -26,11 +62,12 @@ const isBackground = (d, i) => {
  *   bounding box, or null when nothing but background remains.
  */
 function clearBackground(d, w, h) {
+  const bg = edgeColour(d, w, h);
   const seen = new Uint8Array(w * h);
   const stack = [];
   const push = (x, y) => {
     const p = y * w + x;
-    if (!seen[p] && isBackground(d, p * 4)) {
+    if (!seen[p] && isBackground(d, p * 4, bg)) {
       seen[p] = 1;
       stack.push(p);
     }
@@ -106,15 +143,18 @@ export async function tabIconFromLogo(logo) {
 
   const bw = box.x1 - box.x0 + 1;
   const bh = box.y1 - box.y0 + 1;
-  const side = Math.max(bw, bh);
   const out = document.createElement("canvas");
   out.width = SIZE;
   out.height = SIZE;
   const octx = out.getContext("2d");
   octx.imageSmoothingQuality = "high";
-  // Fit the longer side to the whole square and centre the shorter one.
-  const k = SIZE / side;
-  octx.drawImage(scan, box.x0, box.y0, bw, bh, ((side - bw) / 2) * k, ((side - bh) / 2) * k, bw * k, bh * k);
+  // Fitting the longer side leaves a wide logo as a thin strip at 16px, so zoom
+  // up to ZOOM× past that fit, letting the long axis overflow and crop. The
+  // short axis is capped at the square, so a square mark is never clipped.
+  const k = Math.min((ZOOM * SIZE) / Math.max(bw, bh), SIZE / Math.min(bw, bh));
+  const dw = bw * k;
+  const dh = bh * k;
+  octx.drawImage(scan, box.x0, box.y0, bw, bh, (SIZE - dw) / 2, (SIZE - dh) / 2, dw, dh);
   return out.toDataURL("image/png");
 }
 
