@@ -472,18 +472,34 @@ let storageListener = null;
 let storageDebounce = null;
 
 // Coalesces the interval and the storage-event trigger so a burst of writes in one
-// handler results in a single sync rather than one per key touched.
-let running = false;
-async function runSync() {
-  if (running) return [];
-  running = true;
-  try {
-    const changed = await pushChanged();
-    if (changed.length) console.info("[dbSync] synced:", changed);
-    return changed;
-  } finally {
-    running = false;
-  }
+// handler results in a single sync rather than one per key touched. A caller that
+// arrives mid-sync gets the pass already running, so it can wait for it to land.
+let inFlight = null;
+function runSync() {
+  if (inFlight) return inFlight;
+  inFlight = (async () => {
+    try {
+      const changed = await pushChanged();
+      if (changed.length) console.info("[dbSync] synced:", changed);
+      return changed;
+    } finally {
+      inFlight = null;
+    }
+  })();
+  return inFlight;
+}
+
+/**
+ * Pushes local changes now instead of waiting for the interval, and resolves
+ * once they have landed. Does nothing while sync is not running (backend
+ * unreachable, or no database configured): the baseline is only loaded by
+ * startDbSync, and pushing against an empty one would treat every record as new.
+ *
+ * @returns {Promise<object[]>} the collections that were pushed.
+ */
+export async function syncNow() {
+  if (!timer) return [];
+  return runSync();
 }
 
 /**

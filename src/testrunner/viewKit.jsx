@@ -153,3 +153,29 @@ export function ComingSoon({ title, description }) {
     </div>
   );
 }
+
+/**
+ * Inline SVG rather than emoji. The 🗑 that used to be here had no glyph in the
+ * default Windows UI font stack and rendered as an empty tofu box, and the rest
+ * of the emoji this UI wants are a lottery across platforms. A path is not:
+ * it inherits currentColor, stays sharp at any size, adds no request and cannot
+ * 404. Every icon is drawn on the same 24×24 grid with the same stroke weight,
+ * so they stay optically matched wherever they sit next to each other.
+ */
+export const Icon = ({ size = 13, children, ...rest }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    style={{ flexShrink: 0, display: "block" }}
+    {...rest}
+  >
+    {children}
+  </svg>
+);

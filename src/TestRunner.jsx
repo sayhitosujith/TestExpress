@@ -14,6 +14,8 @@ import useSwitchBack from "./useSwitchBack";
 // with decides whether this menu offers it, so the entry can never appear for
 // a role RoleRoute would turn away at the door.
 import { canVisit, PRIVILEGED_ROLES, roleAllowed, roleName } from "./routeAccess";
+import { Icon } from "./testrunner/viewKit";
+import TopBarTools from "./testrunner/TopBarTools";
 import { getConnectors, removeConnector, testConnector } from "./api/connectors";
 import { useConnectorForm } from "./useConnectorForm";
 import { upsertQaseFolders } from "./testrunner/qaseImport";
@@ -6158,6 +6160,9 @@ export default function TestRunner() {
         {navOpen && (
           <div className="tr-navbackdrop" onClick={() => setNavOpen(false)} aria-hidden="true" />
         )}
+        {/* Outside the actions, like the menu after it, so the connection state
+            stays visible on a phone instead of going into the drawer. */}
+        <TopBarTools theme={theme} onTheme={applyTheme} />
         {/* Outside the actions so it stays in the bar on a phone instead of
             going into the drawer: who is signed in should be visible without
             opening anything. */}
@@ -12504,29 +12509,7 @@ function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal,
 // same logo without importing this module to get it.
 
 // ---- icons ---------------------------------------------------------------
-// Inline SVG rather than emoji. The 🗑 that used to be here had no glyph in the
-// default Windows UI font stack and rendered as an empty tofu box, and the rest
-// of the emoji this UI wants are a lottery across platforms. A path is not:
-// it inherits currentColor, stays sharp at any size, adds no request and cannot
-// 404. Every icon is drawn on the same 24×24 grid with the same stroke weight,
-// so they stay optically matched wherever they sit next to each other.
-const Icon = ({ size = 13, children, ...rest }) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-    style={{ flexShrink: 0, display: "block" }}
-    {...rest}
-  >
-    {children}
-  </svg>
-);
+// Icon itself lives in ./testrunner/viewKit, shared with the views that draw their own.
 
 function TrashIcon(props) {
   return (
