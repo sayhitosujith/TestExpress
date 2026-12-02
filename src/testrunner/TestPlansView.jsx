@@ -1,26 +1,33 @@
 import { useMemo, useState } from "react";
-import { planTests } from "./dashboardStats";
+import { planManualCases, planTests } from "./dashboardStats";
 import { tagsOf } from "./spec";
-import { loadPlans, persistPlans } from "./store";
+import { loadCases, loadPlans, persistPlans } from "./store";
+import { automationOf, normalizeCase } from "./testCases";
 import { EmptyNote, PageHeader, Pill, ago, button, card, cardTitle, input, muted, plural, primaryButton } from "./viewKit";
 
 /**
  * Test Management → Test Plans: named sets of tests (picked one by one, by
- * tag, or both) that run together as one batch.
+ * tag, or both) and written test cases, run together as one batch.
  *
  * Tags are kept as tags rather than expanded into test ids when saved, so a
  * plan for "@smoke" picks up a smoke test recorded next week without editing
  * the plan. A plan's run goes through the same suite queue as a suite's Run,
- * so it appears in Recent Executions under the plan's name.
+ * so it appears in Recent Executions under the plan's name. A picked test case
+ * runs through the recorded test it is automated by; a manual case has nothing
+ * to play, so it stays in the plan and is counted rather than run.
  *
  * @param {object} props
  * @param {object[]} props.tests the recorded tests.
+ * @param {{id: string, name: string}[]} props.folders the test-case folders.
  * @param {(suiteId: string) => string} props.suiteNameOf a suite's display name.
  * @param {(tests: object[], label: string) => void} props.onRun runs tests as one batch.
  * @param {boolean} props.busy whether a run is already in progress.
  */
-export default function TestPlansView({ tests, suiteNameOf, onRun, busy }) {
+export default function TestPlansView({ tests, folders, suiteNameOf, onRun, busy }) {
   const [plans, setPlans] = useState(loadPlans);
+  // Read once on opening: test cases are edited on their own page, and this
+  // view is remounted whenever you come back to it.
+  const [cases] = useState(() => loadCases().map(normalizeCase));
   const [editing, setEditing] = useState(null); // null | "new" | plan id
   const [error, setError] = useState(null);
 
@@ -37,6 +44,8 @@ export default function TestPlansView({ tests, suiteNameOf, onRun, busy }) {
       <PlanForm
         plan={plan}
         tests={tests}
+        cases={cases}
+        folders={folders}
         suiteNameOf={suiteNameOf}
         error={error}
         onCancel={() => {
@@ -56,24 +65,27 @@ export default function TestPlansView({ tests, suiteNameOf, onRun, busy }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <PageHeader title="Test Plans" subtitle="Named sets of tests that run together as one execution">
+      <PageHeader title="Test Plans" subtitle="Named sets of tests and test cases that run together as one execution">
         <button type="button" style={primaryButton} onClick={() => setEditing("new")}>
           + New plan
         </button>
       </PageHeader>
       {error && <div style={{ ...muted, color: "var(--tr-rec)" }}>{error}</div>}
       {!plans.length ? (
-        <EmptyNote>No plans yet. A plan is a named set of tests, for example a smoke pack or a release checklist.</EmptyNote>
+        <EmptyNote>No plans yet. A plan is a named set of tests and test cases, for example a smoke pack or a release checklist.</EmptyNote>
       ) : (
         plans.map((plan) => {
-          const resolved = planTests(plan, tests, tagsOf);
+          const resolved = planTests(plan, tests, tagsOf, cases);
+          const manual = planManualCases(plan, cases, tests);
+          const caseCount = (plan.caseIds || []).length;
           return (
             <section key={plan.id} style={card} aria-label={`Plan: ${plan.name}`}>
               <div style={{ display: "flex", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
                 <div style={{ flex: "1 1 300px", minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 800, color: "var(--tr-text)" }}>{plan.name}</div>
                   <div style={{ ...muted, marginTop: 3 }}>
-                    {plural(resolved.length, "test")} · updated {ago(plan.updatedAt)}
+                    {plural(resolved.length, "automated test")}
+                    {manual.length > 0 && ` · ${plural(manual.length, "manual case")}`} · updated {ago(plan.updatedAt)}
                   </div>
                   <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 8 }}>
                     {(plan.tags || []).map((tag) => (
@@ -82,6 +94,7 @@ export default function TestPlansView({ tests, suiteNameOf, onRun, busy }) {
                       </Pill>
                     ))}
                     {(plan.testIds || []).length > 0 && <Pill>{plural(plan.testIds.length, "picked test")}</Pill>}
+                    {caseCount > 0 && <Pill color="var(--tr-info)">{plural(caseCount, "test case")}</Pill>}
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
@@ -89,7 +102,13 @@ export default function TestPlansView({ tests, suiteNameOf, onRun, busy }) {
                     type="button"
                     style={{ ...primaryButton, opacity: busy || !resolved.length ? 0.5 : 1 }}
                     disabled={busy || !resolved.length}
-                    title={busy ? "A run is already in progress" : !resolved.length ? "This plan has no tests" : `Run ${plural(resolved.length, "test")}`}
+                    title={
+                      busy
+                        ? "A run is already in progress"
+                        : !resolved.length
+                          ? "Nothing in this plan is automated yet"
+                          : `Run ${plural(resolved.length, "test")}${manual.length ? ` (${plural(manual.length, "manual case")} not run)` : ""}`
+                    }
                     onClick={() => onRun(resolved, plan.name)}
                   >
                     ▶ Run plan
@@ -118,25 +137,31 @@ export default function TestPlansView({ tests, suiteNameOf, onRun, busy }) {
   );
 }
 
-/** Creating or editing a plan: its name, its tags, and hand-picked tests. */
-function PlanForm({ plan, tests, suiteNameOf, error, onCancel, onSave }) {
+const toggleIn = (setter, value) =>
+  setter((prev) => {
+    const next = new Set(prev);
+    if (next.has(value)) next.delete(value);
+    else next.add(value);
+    return next;
+  });
+
+const rowStyle = { display: "flex", alignItems: "center", gap: 10, padding: "7px 4px", borderTop: "1px solid var(--tr-border)", cursor: "pointer" };
+
+/** Creating or editing a plan: its name, its tags, hand-picked tests and test cases. */
+function PlanForm({ plan, tests, cases, folders, suiteNameOf, error, onCancel, onSave }) {
   const [name, setName] = useState(plan ? plan.name : "");
   const [tags, setTags] = useState(() => new Set(plan ? plan.tags || [] : []));
   const [ids, setIds] = useState(() => new Set(plan ? plan.testIds || [] : []));
+  const [caseIds, setCaseIds] = useState(() => new Set(plan ? plan.caseIds || [] : []));
   const [query, setQuery] = useState("");
   const [problem, setProblem] = useState(null);
 
   const allTags = useMemo(() => [...new Set((tests || []).flatMap(tagsOf))].sort(), [tests]);
-  const resolved = planTests({ tags: [...tags], testIds: [...ids] }, tests, tagsOf);
+  const draft = { tags: [...tags], testIds: [...ids], caseIds: [...caseIds] };
+  const resolved = planTests(draft, tests, tagsOf, cases);
+  const manual = planManualCases(draft, cases, tests);
   const q = query.trim().toLowerCase();
   const listed = (tests || []).filter((t) => !q || t.name.toLowerCase().includes(q) || suiteNameOf(t.suiteId).toLowerCase().includes(q));
-  const toggle = (setter, value) =>
-    setter((prev) => {
-      const next = new Set(prev);
-      if (next.has(value)) next.delete(value);
-      else next.add(value);
-      return next;
-    });
 
   return (
     <form
@@ -144,11 +169,14 @@ function PlanForm({ plan, tests, suiteNameOf, error, onCancel, onSave }) {
       onSubmit={(e) => {
         e.preventDefault();
         if (!name.trim()) return setProblem("Give the plan a name.");
-        if (!resolved.length) return setProblem("Pick at least one test or tag.");
-        onSave({ name: name.trim(), tags: [...tags], testIds: [...ids] });
+        if (!resolved.length && !caseIds.size) return setProblem("Pick at least one test, tag or test case.");
+        onSave({ name: name.trim(), ...draft });
       }}
     >
-      <PageHeader title={plan ? `Edit "${plan.name}"` : "New test plan"} subtitle={`${plural(resolved.length, "test")} selected`}>
+      <PageHeader
+        title={plan ? `Edit "${plan.name}"` : "New test plan"}
+        subtitle={`${plural(resolved.length, "automated test")} · ${plural(caseIds.size, "test case")} selected${manual.length ? ` (${manual.length} manual)` : ""}`}
+      >
         <button type="button" style={button} onClick={onCancel}>
           Cancel
         </button>
@@ -167,7 +195,7 @@ function PlanForm({ plan, tests, suiteNameOf, error, onCancel, onSave }) {
 
       <section style={card}>
         <div style={cardTitle}>By tag</div>
-        <div style={{ ...muted, margin: "2px 0 10px" }}>Every test with a chosen tag, including ones tagged later.</div>
+        <div style={{ ...muted, margin: "2px 0 10px" }}>Every recorded test with a chosen tag, including ones tagged later.</div>
         {!allTags.length ? (
           <div style={muted}>No tests have tags yet.</div>
         ) : (
@@ -177,7 +205,7 @@ function PlanForm({ plan, tests, suiteNameOf, error, onCancel, onSave }) {
                 key={tag}
                 type="button"
                 aria-pressed={tags.has(tag)}
-                onClick={() => toggle(setTags, tag)}
+                onClick={() => toggleIn(setTags, tag)}
                 style={{
                   ...button,
                   padding: "3px 10px",
@@ -192,10 +220,12 @@ function PlanForm({ plan, tests, suiteNameOf, error, onCancel, onSave }) {
         )}
       </section>
 
+      <CasePicker cases={cases} tests={tests} folders={folders} selected={caseIds} onChange={setCaseIds} />
+
       <section style={card}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <div style={{ flex: 1 }}>
-            <div style={cardTitle}>Pick tests</div>
+            <div style={cardTitle}>Recorded tests</div>
             <div style={muted}>Tests added by name stay in the plan whatever their tags.</div>
           </div>
           <input style={{ ...input, flex: "0 1 240px" }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter tests" aria-label="Filter tests" />
@@ -204,8 +234,8 @@ function PlanForm({ plan, tests, suiteNameOf, error, onCancel, onSave }) {
           {listed.map((t) => {
             const viaTag = !ids.has(t.id) && tagsOf(t).some((tag) => tags.has(tag));
             return (
-              <label key={t.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 4px", borderTop: "1px solid var(--tr-border)", cursor: "pointer" }}>
-                <input type="checkbox" checked={ids.has(t.id) || viaTag} disabled={viaTag} onChange={() => toggle(setIds, t.id)} />
+              <label key={t.id} style={rowStyle}>
+                <input type="checkbox" checked={ids.has(t.id) || viaTag} disabled={viaTag} onChange={() => toggleIn(setIds, t.id)} />
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ fontSize: 12.5, fontWeight: 600, color: "var(--tr-text)" }}>{t.name}</span>
                   <span style={{ ...muted, marginLeft: 8 }}>{suiteNameOf(t.suiteId)}</span>
@@ -218,5 +248,106 @@ function PlanForm({ plan, tests, suiteNameOf, error, onCancel, onSave }) {
         </div>
       </section>
     </form>
+  );
+}
+
+/**
+ * Every written test case, grouped by folder, to pick for the plan. A folder's
+ * own checkbox picks or clears all its (matching) cases at once, because a
+ * plan is usually "this area" rather than a hand-assembled list.
+ */
+function CasePicker({ cases, tests, folders, selected, onChange }) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(() => new Set());
+  const recorded = useMemo(() => new Set((tests || []).map((t) => t.id)), [tests]);
+  const q = query.trim().toLowerCase();
+
+  const groups = useMemo(() => {
+    const nameOf = new Map((folders || []).map((f) => [f.id, f.name]));
+    const by = new Map();
+    cases
+      .filter(
+        (c) =>
+          !q ||
+          c.title.toLowerCase().includes(q) ||
+          String(c.key || "").toLowerCase().includes(q) ||
+          (c.tags || []).some((t) => t.toLowerCase().includes(q)),
+      )
+      .forEach((c) => {
+        // A case filed in a folder that no longer exists is listed as unfiled.
+        const id = nameOf.has(c.folderId) ? c.folderId : "";
+        if (!by.has(id)) by.set(id, { id, name: id ? nameOf.get(id) : "No folder", cases: [] });
+        by.get(id).cases.push(c);
+      });
+    return [...by.values()].sort((a, b) => (!a.id ? 1 : !b.id ? -1 : a.name.localeCompare(b.name)));
+  }, [cases, folders, q]);
+
+  const setMany = (list, on) =>
+    onChange((prev) => {
+      const next = new Set(prev);
+      list.forEach((c) => (on ? next.add(c.id) : next.delete(c.id)));
+      return next;
+    });
+
+  return (
+    <section style={card}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ flex: 1 }}>
+          <div style={cardTitle}>Test cases</div>
+          <div style={muted}>
+            {plural(cases.length, "test case")}. Automated cases run through their linked test; manual ones stay in the plan as a checklist.
+          </div>
+        </div>
+        <input style={{ ...input, flex: "0 1 240px" }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter by title, ID or tag" aria-label="Filter test cases" />
+      </div>
+      <div style={{ marginTop: 10, maxHeight: 420, overflowY: "auto", display: "flex", flexDirection: "column" }}>
+        {!cases.length && <div style={{ ...muted, padding: 8 }}>No test cases yet. Create or import them on the Test Cases page.</div>}
+        {cases.length > 0 && !groups.length && <div style={{ ...muted, padding: 8 }}>No test cases match.</div>}
+        {groups.map((g) => {
+          const picked = g.cases.filter((c) => selected.has(c.id)).length;
+          // Expanded while filtering, so every match is visible without a click.
+          const expanded = Boolean(q) || open.has(g.id);
+          return (
+            <div key={g.id || "none"}>
+              <div style={{ ...rowStyle, cursor: "default", background: "var(--tr-hover)", fontWeight: 700 }}>
+                <input
+                  type="checkbox"
+                  checked={picked === g.cases.length}
+                  ref={(el) => el && (el.indeterminate = picked > 0 && picked < g.cases.length)}
+                  onChange={() => setMany(g.cases, picked !== g.cases.length)}
+                  aria-label={`Select every case in ${g.name}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => toggleIn(setOpen, g.id)}
+                  aria-expanded={expanded}
+                  style={{ flex: 1, display: "flex", alignItems: "center", gap: 8, background: "none", border: "none", padding: 0, font: "inherit", fontSize: 12.5, color: "var(--tr-text)", cursor: "pointer", textAlign: "left" }}
+                >
+                  <span style={{ ...muted, width: 10 }}>{expanded ? "▾" : "▸"}</span>
+                  {g.name}
+                  <span style={{ ...muted, fontWeight: 400 }}>
+                    {picked ? `${picked} of ${g.cases.length}` : g.cases.length}
+                  </span>
+                </button>
+              </div>
+              {expanded &&
+                g.cases.map((c) => {
+                  const automated = automationOf(c, recorded) === "automated";
+                  return (
+                    <label key={c.id} style={{ ...rowStyle, paddingLeft: 28 }}>
+                      <input type="checkbox" checked={selected.has(c.id)} onChange={() => toggleIn(onChange, c.id)} />
+                      <span style={{ ...muted, fontFamily: "ui-monospace, Menlo, Consolas, monospace", minWidth: 56 }}>{c.key}</span>
+                      <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600, color: "var(--tr-text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={c.title}>
+                        {c.title}
+                      </span>
+                      <Pill color={automated ? "var(--tr-pass)" : "var(--tr-dim)"}>{automated ? "Automated" : "Manual"}</Pill>
+                    </label>
+                  );
+                })}
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }

@@ -6712,6 +6712,7 @@ export default function TestRunner() {
           ) : view === "plans" ? (
             <TestPlansView
               tests={recorded}
+              folders={caseFolders}
               suiteNameOf={suiteNameOf}
               onRun={(tests, name) => runTests(tests, `Plan: ${name}`)}
               busy={!!recorder || queue.length > 0}

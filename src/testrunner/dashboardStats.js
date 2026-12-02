@@ -1,3 +1,4 @@
+import { automationOf } from "./testCases";
 // The figures the Test Runner dashboard shows, derived from the recorded tests
 // and their run history.
 //
@@ -197,19 +198,39 @@ export function defectsOf(tests, runs, suiteNameOf) {
 }
 
 /**
- * The tests a saved plan runs: the ones it names, plus every test carrying
- * one of its tags, in the order the tests are listed. A named test that has
- * since been deleted simply drops out.
+ * The tests a saved plan runs: the ones it names, every test carrying one of
+ * its tags, and the recorded test each of its picked test cases is automated
+ * by, in the order the tests are listed. A named test that has since been
+ * deleted simply drops out.
  *
- * @param {{testIds?: string[], tags?: string[]}} plan
+ * @param {{testIds?: string[], tags?: string[], caseIds?: string[]}} plan
  * @param {object[]} tests the recorded tests.
  * @param {(test: object) => string[]} tagsOf a test's tags.
+ * @param {object[]} [cases] the written test cases, to resolve `caseIds`.
  * @returns {object[]}
  */
-export function planTests(plan, tests, tagsOf) {
+export function planTests(plan, tests, tagsOf, cases = []) {
   const ids = new Set((plan && plan.testIds) || []);
+  const picked = new Set((plan && plan.caseIds) || []);
+  cases.forEach((c) => picked.has(c.id) && c.linkedTestId && ids.add(c.linkedTestId));
   const tags = new Set((plan && plan.tags) || []);
   return (tests || []).filter((t) => ids.has(t.id) || tagsOf(t).some((tag) => tags.has(tag)));
+}
+
+/**
+ * A plan's picked test cases that nothing automates: no linked recorded test,
+ * or one that has since been deleted. Running the plan cannot play these, so
+ * they are counted for the person running it rather than silently skipped.
+ *
+ * @param {{caseIds?: string[]}} plan
+ * @param {object[]} cases the written test cases.
+ * @param {object[]} tests the recorded tests.
+ * @returns {object[]}
+ */
+export function planManualCases(plan, cases, tests) {
+  const picked = new Set((plan && plan.caseIds) || []);
+  const recorded = new Set((tests || []).map((t) => t.id));
+  return (cases || []).filter((c) => picked.has(c.id) && automationOf(c, recorded) === "manual");
 }
 
 /**
