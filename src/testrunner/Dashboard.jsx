@@ -1,11 +1,11 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   lifecycleStats,
   recentExecutions,
   suitePassRates,
   verdictStats,
 } from "./dashboardStats";
-import { card, cardTitle, linkBtn, muted, pct } from "./viewKit";
+import { card, cardTitle, fmtDuration, linkBtn, muted, pct } from "./viewKit";
 
 /**
  * The Test Runner's landing view: the workspace at a glance before you pick a
@@ -22,10 +22,6 @@ const TREND_LIMIT = 20;
 const RECENT_LIMIT = 5;
 
 
-// The same shape as TestRunner's fmtMs, kept local so this file does not reach
-// into that one for a single helper.
-const fmtDuration = (ms) =>
-  !ms ? "—" : ms < 1000 ? `${ms}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 60_000)}m`;
 
 const fmtAgo = (ts, now) => {
   const diff = now - ts;
@@ -140,118 +136,183 @@ function monotonePath(pts) {
   return d;
 }
 
+// Fixed hues rather than --tr-pass, which follows the theme colour: in this
+// chart green, red and violet must stay apart whatever the Super Admin picks.
+const TREND = { pass: "#22c55e", fail: "#ef4444", skip: "#64748b", rate: "#a78bfa" };
+
 /**
- * Passed and failed counts across the last executions, as smooth areas.
+ * A ref for an element and its current pixel width, kept live with a
+ * ResizeObserver.
+ *
+ * The trend draws at its real width rather than scaling a fixed viewBox: in a
+ * half-width card a scaled chart either shrinks its 10px labels to unreadable or
+ * grows its height with the screen.
+ *
+ * @param {number} fallback the width used before the first measurement.
+ * @returns {[(el: HTMLElement|null) => void, number]}
+ */
+function useWidth(fallback) {
+  const [width, setWidth] = useState(fallback);
+  const observer = useRef(null);
+  const ref = useCallback((el) => {
+    if (observer.current) observer.current.disconnect();
+    observer.current = null;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    observer.current = new ResizeObserver(([entry]) => {
+      const w = Math.floor(entry.contentRect.width);
+      if (w > 0) setWidth(w);
+    });
+    observer.current.observe(el);
+  }, []);
+  return [ref, width];
+}
+
+/** Pass rate in percent to one decimal, as the tooltip shows it; 0 when nothing ran. */
+const passRate = (e) => (e.passed + e.failed ? Math.round((e.passed / (e.passed + e.failed)) * 1000) / 10 : 0);
+
+/**
+ * Passed and failed counts across the last executions as stacked smooth areas,
+ * with the pass rate as a line on its own 0–100 axis at the right.
  *
  * One execution per point (#1 is the oldest shown), the same executions the
- * Recent Executions table lists. The red area is the execution's total, and the
- * green area its passes, painted over it, so the red band showing above green
- * is the failures. Pass rate is in the hover readout rather than a second axis:
- * a percentage line over a count scale reads as if the two could be compared.
+ * Recent Executions table lists. The red area is the execution's total and the
+ * green area its passes painted over it, so the red band showing above green is
+ * the failures. Hovering a column opens a readout with every figure, so the two
+ * axes never have to be read against each other.
  */
 function ExecutionTrend({ executions }) {
   const [hover, setHover] = useState(null);
-  const W = 520;
+  const [box, W] = useWidth(520);
   const H = 190;
-  const pad = { l: 28, r: 10, t: 10, b: 24 };
+  const pad = { l: 34, r: 34, t: 10, b: 24 };
   const n = executions.length;
   const step = Math.max(1, Math.ceil(Math.max(1, ...executions.map((e) => e.passed + e.failed)) / 4));
   const top = step * 4;
   const x = (i) => (n === 1 ? (pad.l + W - pad.r) / 2 : pad.l + (i * (W - pad.l - pad.r)) / (n - 1));
-  const y = (v) => pad.t + (H - pad.t - pad.b) * (1 - v / top);
+  const yAt = (v, max) => pad.t + (H - pad.t - pad.b) * (1 - v / max);
+  const y = (v) => yAt(v, top);
+  const yRate = (v) => yAt(v, 100);
   const base = y(0);
   const totals = executions.map((e, i) => ({ x: x(i), y: y(e.passed + e.failed) }));
   const passes = executions.map((e, i) => ({ x: x(i), y: y(e.passed) }));
+  const rates = executions.map((e, i) => ({ x: x(i), y: yRate(passRate(e)) }));
   const area = (pts) => `${monotonePath(pts)} L${pts[n - 1].x},${base} L${pts[0].x},${base} Z`;
-  const shown = hover == null ? null : executions[hover];
-  const every = n > 12 ? 2 : 1;
+  // Label every run when there is room, else every 2nd or 3rd: "#20" needs ~28px.
+  const every = n > 1 ? Math.max(1, Math.ceil(28 / ((W - pad.l - pad.r) / (n - 1)))) : 1;
+  const grid = { stroke: "var(--tr-border)", strokeWidth: 1, strokeDasharray: "3 3" };
+  const axisText = { fontSize: 10, fill: "var(--tr-dim)" };
 
   return (
-    <section style={card} aria-label="Execution trend">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
-        <div style={cardTitle}>Execution Trend</div>
-        <div style={{ ...muted, display: "flex", gap: 12 }}>
-          <span><Swatch color="var(--tr-pass)" /> Passed</span>
-          <span><Swatch color="var(--tr-rec)" /> Failed</span>
-        </div>
-      </div>
-      <div style={{ ...muted, marginBottom: 8, minHeight: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-        {shown
-          ? `#${hover + 1} · ${shown.label} · ${shown.passed} passed, ${shown.failed} failed · ${pct(shown.passed, shown.passed + shown.failed)}% pass rate`
-          : n
-            ? `Last ${n} execution${n === 1 ? "" : "s"}, oldest first. Hover for details.`
-            : "Nothing has run yet."}
-      </div>
-      {n > 0 && (
-        <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`Passed and failed tests across the last ${n} executions`}>
-          {[0, 1, 2, 3, 4].map((k) => (
-            <g key={k}>
-              <line
-                x1={pad.l}
-                x2={W - pad.r}
-                y1={y(k * step)}
-                y2={y(k * step)}
-                stroke="var(--tr-border)"
-                strokeWidth="1"
-                strokeDasharray={k ? "3 3" : undefined}
-              />
-              <text x={pad.l - 6} y={y(k * step) + 3} textAnchor="end" fontSize="10" fill="var(--tr-dim)">
-                {k * step}
-              </text>
-            </g>
-          ))}
-          {n > 1 && (
-            <>
-              <path d={area(totals)} fill="var(--tr-rec)" fillOpacity="0.28" />
-              <path d={monotonePath(totals)} fill="none" stroke="var(--tr-rec)" strokeWidth="1.5" />
-              {/* Panel first, so the red underneath does not tint the green. */}
-              <path d={area(passes)} fill="var(--tr-panel)" />
-              <path d={area(passes)} fill="var(--tr-pass)" fillOpacity="0.28" />
-              <path d={monotonePath(passes)} fill="none" stroke="var(--tr-pass)" strokeWidth="1.5" />
-            </>
-          )}
-          {executions.map((e, i) =>
-            i % every === (n - 1) % every ? (
-              <text key={e.id} x={x(i)} y={H - 6} textAnchor="middle" fontSize="10" fill="var(--tr-dim)">
-                #{i + 1}
-              </text>
-            ) : null,
-          )}
-          {(hover != null || n === 1) &&
-            (() => {
-              const i = hover == null ? 0 : hover;
+    <section style={{ ...card, minWidth: 0 }} aria-label="Execution trend">
+      <div style={{ ...cardTitle, marginBottom: 8 }}>Execution Trend</div>
+      {!n ? (
+        <div style={muted}>Nothing has run yet.</div>
+      ) : (
+        <div ref={box} style={{ position: "relative", minWidth: 0, overflow: "hidden" }}>
+          <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} style={{ display: "block" }} role="img" aria-label={`Passed, failed and pass rate across the last ${n} executions`}>
+            {[0, 1, 2, 3, 4].map((k) => (
+              <g key={k}>
+                <line x1={pad.l} x2={W - pad.r} y1={y(k * step)} y2={y(k * step)} {...grid} strokeDasharray={k ? grid.strokeDasharray : undefined} />
+                <text x={pad.l - 6} y={y(k * step) + 3} textAnchor="end" {...axisText}>{k * step}</text>
+                <text x={W - pad.r + 6} y={y(k * step) + 3} textAnchor="start" {...axisText}>{k * 25}</text>
+              </g>
+            ))}
+            {executions.map((e, i) => (
+              <line key={e.id} x1={x(i)} x2={x(i)} y1={pad.t} y2={base} {...grid} />
+            ))}
+            <line x1={pad.l} x2={pad.l} y1={pad.t} y2={base} stroke="var(--tr-border-strong)" strokeWidth="1" />
+            <line x1={W - pad.r} x2={W - pad.r} y1={pad.t} y2={base} stroke="var(--tr-border-strong)" strokeWidth="1" />
+            {n > 1 && (
+              <>
+                <path d={area(totals)} fill={TREND.fail} fillOpacity="0.3" />
+                <path d={monotonePath(totals)} fill="none" stroke={TREND.fail} strokeOpacity="0.8" strokeWidth="1.5" />
+                {/* Panel first, so the red underneath does not tint the green. */}
+                <path d={area(passes)} fill="var(--tr-panel)" />
+                <path d={area(passes)} fill={TREND.pass} fillOpacity="0.35" />
+                <path d={monotonePath(passes)} fill="none" stroke={TREND.pass} strokeWidth="1.5" />
+                <path d={monotonePath(rates)} fill="none" stroke={TREND.rate} strokeWidth="2" />
+              </>
+            )}
+            {executions.map((e, i) =>
+              i % every === (n - 1) % every ? (
+                <text key={e.id} x={x(i)} y={H - 6} textAnchor="middle" {...axisText}>#{i + 1}</text>
+              ) : null,
+            )}
+            {(hover != null || n === 1) &&
+              (() => {
+                const i = hover == null ? 0 : hover;
+                const dot = (cy, fill) => <circle cx={x(i)} cy={cy} r="4" fill={fill} stroke="var(--tr-panel)" strokeWidth="2" />;
+                return (
+                  <g pointerEvents="none">
+                    <line x1={x(i)} x2={x(i)} y1={pad.t} y2={base} stroke="var(--tr-border-strong)" strokeWidth="1" />
+                    {dot(totals[i].y, TREND.fail)}
+                    {dot(passes[i].y, TREND.pass)}
+                    {dot(rates[i].y, TREND.rate)}
+                  </g>
+                );
+              })()}
+            {/* Hit targets: a full-height column per execution, wider than the point. */}
+            {executions.map((e, i) => {
+              const half = n === 1 ? (W - pad.l - pad.r) / 2 : (W - pad.l - pad.r) / (n - 1) / 2;
               return (
-                <g pointerEvents="none">
-                  <line x1={x(i)} x2={x(i)} y1={pad.t} y2={base} stroke="var(--tr-border-strong)" strokeWidth="1" />
-                  <circle cx={x(i)} cy={totals[i].y} r="4" fill="var(--tr-rec)" stroke="var(--tr-panel)" strokeWidth="2" />
-                  <circle cx={x(i)} cy={passes[i].y} r="4" fill="var(--tr-pass)" stroke="var(--tr-panel)" strokeWidth="2" />
-                </g>
+                <rect
+                  key={e.id}
+                  x={x(i) - half}
+                  y={pad.t}
+                  width={half * 2}
+                  height={base - pad.t}
+                  fill="transparent"
+                  onMouseEnter={() => setHover(i)}
+                  onMouseLeave={() => setHover(null)}
+                />
               );
-            })()}
-          {/* Hit targets: a full-height column per execution, wider than the point. */}
-          {executions.map((e, i) => {
-            const half = n === 1 ? (W - pad.l - pad.r) / 2 : (W - pad.l - pad.r) / (n - 1) / 2;
-            return (
-              <rect
-                key={e.id}
-                x={x(i) - half}
-                y={pad.t}
-                width={half * 2}
-                height={base - pad.t}
-                fill="transparent"
-                onMouseEnter={() => setHover(i)}
-                onMouseLeave={() => setHover(null)}
-              />
-            );
-          })}
-        </svg>
+            })}
+          </svg>
+          {hover != null && <TrendTooltip index={hover} execution={executions[hover]} left={x(hover) / W} />}
+        </div>
       )}
     </section>
   );
 }
 
-function Swatch({ color }) {
-  return <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: color, marginRight: 4 }} />;
+/**
+ * The hover readout beside the hovered column. Placed in percent of the chart's
+ * width because the SVG scales with its card; it flips to the column's left in
+ * the right third so it never runs off the card.
+ */
+function TrendTooltip({ index, execution: e, left }) {
+  const flip = left > 0.66;
+  const row = (label, value, color) => (
+    <div style={{ color }}>
+      {label} : {value}
+    </div>
+  );
+  return (
+    <div
+      role="status"
+      style={{
+        position: "absolute",
+        top: 4,
+        left: `calc(${left * 100}% ${flip ? "- 12px" : "+ 12px"})`,
+        transform: flip ? "translateX(-100%)" : undefined,
+        pointerEvents: "none",
+        background: "var(--tr-panel)",
+        border: "1px solid var(--tr-border)",
+        borderRadius: 6,
+        boxShadow: "0 4px 14px rgba(15,23,42,0.12)",
+        padding: "8px 12px",
+        fontSize: 12,
+        lineHeight: "20px",
+        whiteSpace: "nowrap",
+      }}
+    >
+      <div style={{ color: "var(--tr-text-2)", fontWeight: 600 }} title={e.label}>#{index + 1}</div>
+      {row("passed", e.passed, TREND.pass)}
+      {row("failed", e.failed, TREND.fail)}
+      {row("skipped", e.skipped || 0, TREND.skip)}
+      {row("passRate", passRate(e), TREND.rate)}
+    </div>
+  );
 }
 
 /** Each suite's latest-run pass rate, worst first: the release checklist order. */

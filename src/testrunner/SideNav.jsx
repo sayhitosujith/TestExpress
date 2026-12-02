@@ -44,6 +44,8 @@ const itemActive = {
   color: "var(--tr-text)",
   fontWeight: 600,
 };
+/** The pinned footer's height, which the link column leaves free. */
+const FOOTER_H = 46;
 const groupTitle = {
   fontSize: 10,
   fontWeight: 700,
@@ -58,11 +60,13 @@ const groupTitle = {
  * @param {{title: string, items: {key: string, label: string, icon: JSX.Element,
  *   onClick: () => void, active?: boolean, disabled?: boolean, hint?: string,
  *   badge?: JSX.Element|null}[]}[]} props.groups the links, grouped.
+ * @param {object} [props.footer] one item, in the same shape, pinned to the
+ *   bottom of the nav (Connect), apart from the page links above it.
  * @param {boolean} props.open whether the phone drawer is open.
  * @param {() => void} props.onNavigate called after any item is used, so the
  *   phone drawer can close over whatever the item opened.
  */
-export default function SideNav({ groups, open, onNavigate }) {
+export default function SideNav({ groups, footer, open, onNavigate }) {
   const [collapsed, setCollapsed] = useState(loadCollapsed);
   const toggle = () => {
     const next = !collapsed;
@@ -84,6 +88,8 @@ export default function SideNav({ groups, open, onNavigate }) {
       style={{
         width: iconOnly ? 52 : 210,
         flexShrink: 0,
+        display: "flex",
+        flexDirection: "column",
         borderRight: "1px solid var(--tr-border)",
         background: "var(--tr-panel)",
       }}
@@ -95,7 +101,8 @@ export default function SideNav({ groups, open, onNavigate }) {
         style={{
           position: "sticky",
           top: 0,
-          maxHeight: "100vh",
+          // Leaves room for the pinned footer, which sticks below this column.
+          maxHeight: footer ? `calc(100vh - ${FOOTER_H}px)` : "100vh",
           display: "flex",
           flexDirection: "column",
           padding: "4px 8px 8px",
@@ -117,47 +124,7 @@ export default function SideNav({ groups, open, onNavigate }) {
               <div style={groupTitle}>{g.title}</div>
             )}
             {g.items.map((it) => (
-              <button
-                key={it.key}
-                type="button"
-                disabled={it.disabled}
-                aria-current={it.active ? "page" : undefined}
-                title={it.hint || it.label}
-                style={{
-                  ...item,
-                  ...(it.active ? itemActive : {}),
-                  ...(it.disabled ? { opacity: 0.4, cursor: "default" } : {}),
-                  justifyContent: iconOnly ? "center" : "flex-start",
-                }}
-                onClick={() => {
-                  it.onClick();
-                  onNavigate();
-                }}
-              >
-                <span
-                  style={{
-                    display: "inline-flex",
-                    flexShrink: 0,
-                    color: "var(--tr-soft)",
-                  }}
-                >
-                  {it.icon}
-                </span>
-                {!iconOnly && (
-                  <>
-                    <span
-                      style={{
-                        flex: 1,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                      }}
-                    >
-                      {it.label}
-                    </span>
-                    {it.badge}
-                  </>
-                )}
-              </button>
+              <NavItem key={it.key} item={it} iconOnly={iconOnly} onNavigate={onNavigate} />
             ))}
           </div>
         ))}
@@ -190,6 +157,54 @@ export default function SideNav({ groups, open, onNavigate }) {
           {!iconOnly && "Collapse"}
         </button>
       </div>
+      {/* Outside the link column and sticky to the viewport's bottom, so it
+          stays in view whether the top bar is on screen or scrolled away. */}
+      {footer && (
+        <div
+          style={{
+            marginTop: "auto",
+            position: "sticky",
+            bottom: 0,
+            height: FOOTER_H,
+            boxSizing: "border-box",
+            padding: "6px 8px",
+            borderTop: "1px solid var(--tr-border)",
+            background: "var(--tr-panel)",
+          }}
+        >
+          <NavItem item={footer} iconOnly={iconOnly} onNavigate={onNavigate} />
+        </div>
+      )}
     </nav>
+  );
+}
+
+/** One nav link: icon, label and optional badge; the label hides when collapsed. */
+function NavItem({ item: it, iconOnly, onNavigate }) {
+  return (
+    <button
+      type="button"
+      disabled={it.disabled}
+      aria-current={it.active ? "page" : undefined}
+      title={it.hint || it.label}
+      style={{
+        ...item,
+        ...(it.active ? itemActive : {}),
+        ...(it.disabled ? { opacity: 0.4, cursor: "default" } : {}),
+        justifyContent: iconOnly ? "center" : "flex-start",
+      }}
+      onClick={() => {
+        it.onClick();
+        onNavigate();
+      }}
+    >
+      <span style={{ display: "inline-flex", flexShrink: 0, color: "var(--tr-soft)" }}>{it.icon}</span>
+      {!iconOnly && (
+        <>
+          <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{it.label}</span>
+          {it.badge}
+        </>
+      )}
+    </button>
   );
 }

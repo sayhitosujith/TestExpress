@@ -84,6 +84,10 @@ export const ago = (ts, now = Date.now()) => {
   return new Date(ts).toLocaleDateString();
 };
 
+/** "850ms", "4.2s", "3m"; "—" for no duration. */
+export const fmtDuration = (ms) =>
+  !ms ? "—" : ms < 1000 ? `${ms}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 60_000)}m`;
+
 /** A view's title, a line under it, and its actions on the right. */
 export function PageHeader({ title, subtitle, children }) {
   return (

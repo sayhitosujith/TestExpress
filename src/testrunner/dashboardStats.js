@@ -226,7 +226,10 @@ export function planTests(plan, tests, tagsOf) {
  * @param {number} [limit=5] how many rows to return.
  * @returns {{id: string, label: string, source: string, startedAt: number,
  *   durationMs: number, passed: number, failed: number, skipped: number,
- *   total: number, status: "running"|"failed"|"stopped"|"passed"}[]} newest first.
+ *   total: number, status: "running"|"failed"|"stopped"|"passed",
+ *   testIds: string[], browsers: string[], healed: number}[]} newest first.
+ *   `testIds` are the tests that reported; `browsers` the engines they ran on
+ *   ("" for in-page); `healed` the locators repaired along the way.
  */
 export function recentExecutions(runs, tests, activeBatchId, limit = 5) {
   const nameOf = new Map((tests || []).map((t) => [t.id, t.name]));
@@ -247,11 +250,18 @@ export function recentExecutions(runs, tests, activeBatchId, limit = 5) {
           durationMs: 0,
           passed: 0,
           failed: 0,
+          testIds: [],
+          browsers: [],
+          healed: 0,
         };
       row.startedAt = Math.min(row.startedAt, r.startedAt || 0);
       row.durationMs += r.durationMs || 0;
       if (r.status === "failed") row.failed += 1;
       else row.passed += 1;
+      row.testIds.push(testId);
+      const engine = r.browser || "";
+      if (!row.browsers.includes(engine)) row.browsers.push(engine);
+      row.healed += r.healed || 0;
       rows.set(key, row);
     }),
   );

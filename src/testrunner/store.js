@@ -12,6 +12,98 @@
 // iframe (record → save → play back), so it drives the real pages.
 export const RECORDED_KEY = "testrunner.recordedTests";
 
+// ---- writing under a full quota ------------------------------------------
+// Every save shares one ~5MB origin quota, and the biggest tenant by far is
+// run history: up to twenty reports per test, each with every step. Reports
+// are derived data, so when a save hits the quota, the oldest reports are
+// given up to make room rather than the test, case or folder being lost.
+
+// Playback reports per test id, newest first. Written by TestRunner.jsx; here
+// so the quota recovery below can trim it.
+export const RUNS_KEY = "testrunner.lastRuns";
+
+/** How many reports per test survive each successive trim. */
+const TRIM_DEPTHS = [10, 5, 1];
+
+const isQuota = (err) => /quota|exceeded/i.test(`${err && err.name} ${err && err.message}`);
+
+/**
+ * Cuts the stored run history to `depth` reports per test.
+ *
+ * @returns {boolean} whether anything was removed (false means trimming to
+ *   this depth frees nothing, so the caller should try the next one).
+ */
+function trimRunHistory(depth) {
+  try {
+    const map = JSON.parse(localStorage.getItem(RUNS_KEY)) || {};
+    let cut = false;
+    const next = {};
+    Object.entries(map).forEach(([id, list]) => {
+      const runs = Array.isArray(list) ? list : [list];
+      if (runs.length > depth) cut = true;
+      next[id] = runs.slice(0, depth);
+    });
+    if (!cut) return false;
+    // Removed first, then rewritten smaller: rewriting in place needs room for
+    // both copies at once, which is exactly what a full quota does not have.
+    localStorage.removeItem(RUNS_KEY);
+    localStorage.setItem(RUNS_KEY, JSON.stringify(next));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The largest stored entries, for an error that says where the space went. */
+export function largestEntries(count = 3) {
+  const out = [];
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      // UTF-16: two bytes a character, which is how the quota is counted.
+      out.push({ key, bytes: ((localStorage.getItem(key) || "").length + key.length) * 2 });
+    }
+  } catch {
+    return [];
+  }
+  return out.sort((a, b) => b.bytes - a.bytes).slice(0, count);
+}
+
+const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
+
+/**
+ * Stores `value` as JSON under `key`, freeing old run history if the quota is
+ * full. Returns null on success or a sentence for the user on failure.
+ *
+ * @param {string} key the localStorage key.
+ * @param {*} value anything JSON can encode.
+ * @param {string} what what failed to save, for the message ("the test cases").
+ * @returns {string|null}
+ */
+export function writeJson(key, value, what) {
+  const json = JSON.stringify(value);
+  const attempt = () => {
+    try {
+      localStorage.setItem(key, json);
+      return null;
+    } catch (err) {
+      return err;
+    }
+  };
+  let err = attempt();
+  // The run history itself is never trimmed to make room for itself: its own
+  // writer (persistRuns) decides how much history to keep.
+  for (let i = 0; err && isQuota(err) && key !== RUNS_KEY && i < TRIM_DEPTHS.length; i += 1) {
+    if (trimRunHistory(TRIM_DEPTHS[i])) err = attempt();
+  }
+  if (!err) return null;
+  if (!isQuota(err)) return `Could not write to browser storage — ${what} were NOT saved (${err.message}).`;
+  const top = largestEntries()
+    .map((e) => `${e.key} ${mb(e.bytes)}`)
+    .join(", ");
+  return `Browser storage is full — ${what} were NOT saved, even after clearing old run reports. Largest stored: ${top}. Export, then delete what you no longer need.`;
+}
+
 export const loadRecorded = () => {
   try {
     const raw = localStorage.getItem(RECORDED_KEY);
@@ -30,16 +122,7 @@ export const loadRecorded = () => {
 // throws when the origin's quota is exhausted, and inlined upload content makes
 // that reachable — swallowing it is how a test appears saved but is gone after
 // a restart.
-export const persistRecorded = (list) => {
-  try {
-    localStorage.setItem(RECORDED_KEY, JSON.stringify(list));
-    return null;
-  } catch (err) {
-    return /quota|exceeded/i.test(`${err.name} ${err.message}`)
-      ? "Browser storage is full — this test was NOT saved. Export your tests, then delete ones you no longer need."
-      : `Could not write to browser storage — this test was NOT saved (${err.message}).`;
-  }
-};
+export const persistRecorded = (list) => writeJson(RECORDED_KEY, list, "your tests");
 
 // ---- projects & suites ---------------------------------------------------
 // Recorded tests are organised Project › Suite › Test case. The hierarchy is
@@ -101,16 +184,7 @@ export const loadCases = () => {
 };
 
 /** Same contract as persistRecorded: null on success, a reason on failure. */
-export const persistCases = (list) => {
-  try {
-    localStorage.setItem(CASES_KEY, JSON.stringify(list));
-    return null;
-  } catch (err) {
-    return /quota|exceeded/i.test(`${err.name} ${err.message}`)
-      ? "Browser storage is full — the test cases were NOT saved. Export them, then remove some."
-      : `Could not write to browser storage — the test cases were NOT saved (${err.message}).`;
-  }
-};
+export const persistCases = (list) => writeJson(CASES_KEY, list, "the test cases");
 
 // Saved test plans: named sets of tests run together as one batch.
 // [{ id, name, testIds: string[], tags: string[], createdAt, updatedAt }]
@@ -128,21 +202,7 @@ export const loadPlans = () => {
 };
 
 /** Same contract as persistRecorded: null on success, a reason on failure. */
-export const persistPlans = (list) => {
-  try {
-    localStorage.setItem(PLANS_KEY, JSON.stringify(list));
-    return null;
-  } catch (err) {
-    return `Could not write to browser storage — the test plans were NOT saved (${err.message}).`;
-  }
-};
+export const persistPlans = (list) => writeJson(PLANS_KEY, list, "the test plans");
 
 // Same contract as persistRecorded: null on success, a reason on failure.
-export const persistProjects = (list) => {
-  try {
-    localStorage.setItem(PROJECTS_KEY, JSON.stringify(list));
-    return null;
-  } catch (err) {
-    return `Could not write to browser storage — the project list was NOT saved (${err.message}).`;
-  }
-};
+export const persistProjects = (list) => writeJson(PROJECTS_KEY, list, "the folders and projects");

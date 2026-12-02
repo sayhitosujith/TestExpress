@@ -111,8 +111,9 @@ import TestCasesView from "./testrunner/TestCasesView.jsx";
 import TestPlansView from "./testrunner/TestPlansView.jsx";
 import CoverageView from "./testrunner/CoverageView.jsx";
 import DefectsView from "./testrunner/DefectsView.jsx";
+import ResultsView from "./testrunner/ResultsView.jsx";
 import { ComingSoon } from "./testrunner/viewKit.jsx";
-import { LIFECYCLE, lifecycleOf } from "./testrunner/dashboardStats";
+import { LIFECYCLE, lifecycleOf, recentExecutions } from "./testrunner/dashboardStats";
 // Self-healing locators: what to try once every recorded selector has gone
 // stale. Shared with the backend engine, which requires it straight from Node,
 // so the module is CommonJS — and the bundler will only hand out its default
@@ -121,12 +122,14 @@ import { LIFECYCLE, lifecycleOf } from "./testrunner/dashboardStats";
 // Shared with QaseImport, which files AI-generated cases into the same store.
 import {
   RECORDED_KEY,
+  RUNS_KEY,
   SCHEDULES_KEY,
   TESTDATA_KEY,
   loadProjects,
   loadRecorded,
   persistProjects,
   persistRecorded,
+  writeJson,
 } from "./testrunner/store";
 // Named test data: {{email}} in a step, resolved from a data set at playback.
 // Shared with the Playwright export and the Node CLI — see ./testrunner/testdata.
@@ -212,7 +215,6 @@ const mono = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 // (does it pass and fail on the same code), and is the app getting slower. One
 // report makes a failure look definitive when it may be the third flake this
 // morning.
-const RUNS_KEY = "testrunner.lastRuns";
 
 // Deep enough to see a pattern, shallow enough that twenty tests' worth still
 // fits alongside the recordings themselves in a ~5MB origin quota.
@@ -315,11 +317,19 @@ const runStats = (history) => {
   };
 };
 const persistRuns = (map) => {
-  try {
-    localStorage.setItem(RUNS_KEY, JSON.stringify(map));
-  } catch (err) {
-    // A report is derived data — losing it must never cost you the test itself.
-    console.warn("[TestRunner] run report not persisted:", err);
+  // When the full history does not fit, keep a shallower one rather than
+  // none: the newest reports are the ones the rail and Results read first.
+  for (const depth of [RUN_HISTORY, 10, 5, 1]) {
+    const trimmed = Object.fromEntries(Object.entries(map).map(([id, list]) => [id, (list || []).slice(0, depth)]));
+    try {
+      localStorage.removeItem(RUNS_KEY);
+      localStorage.setItem(RUNS_KEY, JSON.stringify(trimmed));
+      if (depth < RUN_HISTORY) console.warn(`[TestRunner] storage full — run history kept to ${depth} per test.`);
+      return;
+    } catch (err) {
+      // A report is derived data — losing it must never cost you the test itself.
+      if (depth === 1) console.warn("[TestRunner] run report not persisted:", err);
+    }
   }
 };
 
@@ -419,16 +429,7 @@ const loadTestData = () => {
 // Same contract as persistRecorded: null on success, a reason on failure. Worth
 // reporting rather than warning to the console — a data set that silently failed
 // to save takes every test that refers to it down with it on the next reload.
-const persistTestData = (data) => {
-  try {
-    localStorage.setItem(TESTDATA_KEY, JSON.stringify(data));
-    return null;
-  } catch (err) {
-    return /quota|exceeded/i.test(`${err.name} ${err.message}`)
-      ? "Browser storage is full — this test data was NOT saved."
-      : `Could not write to browser storage — this test data was NOT saved (${err.message}).`;
-  }
-};
+const persistTestData = (data) => writeJson(TESTDATA_KEY, data, "the test data sets");
 
 // Headed vs headless playback. There is no second browser process to hide —
 // "headless" moves the app frame offscreen at full size and shows only a small
@@ -4817,7 +4818,7 @@ export default function TestRunner() {
   const [selectedId, setSelectedId] = useState(() => loadRecorded()[0]?.id || null);
   // Which main view the left nav has on show. The dashboard is the landing
   // view; the explorer is the Project › Suite tree beside the selected test.
-  const [view, setView] = useState("dashboard"); // dashboard | explorer | cases | plans | sources | mapping | coverage | defects
+  const [view, setView] = useState("dashboard"); // dashboard | explorer | results | cases | plans | sources | mapping | coverage | defects
   // Lifted out of UserMenu so the nav's Settings link can open the same modal.
   // false when closed, otherwise the section to open on ("account" for Profile).
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -4854,7 +4855,6 @@ export default function TestRunner() {
   const [testData, setTestData] = useState(loadTestData);
   const [dataOpen, setDataOpen] = useState(false); // the test data editor
   const [cicdOpen, setCicdOpen] = useState(false); // the CI pipeline generator
-  const [reportsOpen, setReportsOpen] = useState(false); // run history across every test
   const [perfOpen, setPerfOpen] = useState(false); // the JMeter performance-testing panel
 
   // How many tests are red as of their last run. On the Reports button itself,
@@ -5695,6 +5695,9 @@ export default function TestRunner() {
     setView("explorer");
     revealTest(recorded, test);
   };
+  // The batch still running, if any: shared by the Dashboard and Results so a
+  // pass in progress shows as running in both rather than as stopped.
+  const activeBatchId = batch && (queue.length || (recorder && recorder.queued)) ? batch.id : null;
   const setTestTags = (id, tags) => updateTest(id, { tags });
   // Lifecycle status is metadata in the same sense as tags, so it is written
   // straight through the same way.
@@ -6222,9 +6225,10 @@ export default function TestRunner() {
                   key: "results",
                   label: "Results",
                   icon: <ChartIcon size={15} />,
+                  active: view === "results",
                   disabled: !recorded.length,
                   hint: "Run history across every test: what is failing, what is flaky, what has never run",
-                  onClick: () => setReportsOpen(true),
+                  onClick: () => setView("results"),
                 },
                 {
                   key: "performance",
@@ -6368,6 +6372,21 @@ export default function TestRunner() {
               ],
             },
           ]}
+          // Pinned apart from the page links: it opens the outside services
+          // (Claude, Qase, Google Sheets), not a page of this workspace.
+          footer={{
+            key: "connect",
+            label: "Connect",
+            icon: (
+              <Icon size={15}>
+                <path d="M9 7V3M15 7V3" />
+                <path d="M6 7h12v4a6 6 0 0 1-12 0z" />
+                <path d="M12 17v4" />
+              </Icon>
+            ),
+            hint: "Connect Anthropic Claude, Qase and Google Sheets",
+            onClick: () => setSettingsOpen("connectors"),
+          }}
         />
         {/* Sidebar: the Project › Suite › Test case tree. Collapsible, so a
             wide report can have the window. Hidden rather than unmounted:
@@ -6705,6 +6724,20 @@ export default function TestRunner() {
             <ComingSoon title="Sources" description="Where your test cases come from: requirements, stories and documents." />
           ) : view === "mapping" ? (
             <ComingSoon title="Script Mapping" description="Links between test cases and the automation scripts that run them." />
+          ) : view === "results" ? (
+            <ResultsPage
+              runs={runs}
+              tests={recorded}
+              blocked={refusal("extent")}
+              // The tree already knows how to name a suite; the page borrows it
+              // rather than walking projects a second time and disagreeing.
+              suiteNameOf={suiteNameOf}
+              activeBatchId={activeBatchId}
+              onOpenTest={(id) => {
+                const test = recorded.find((t) => t.id === id);
+                if (test) openTest(test);
+              }}
+            />
           ) : view === "dashboard" ? (
             <Dashboard
               tests={recorded}
@@ -6712,8 +6745,8 @@ export default function TestRunner() {
               suiteNameOf={suiteNameOf}
               projectCount={projects.length}
               suiteCount={projects.reduce((n, p) => n + p.suites.length, 0)}
-              activeBatchId={batch && (queue.length || (recorder && recorder.queued)) ? batch.id : null}
-              onOpenReports={() => setReportsOpen(true)}
+              activeBatchId={activeBatchId}
+              onOpenReports={() => setView("results")}
             />
           ) : !recorded.length ? (
             <StorageDiagnostics onRecover={recoverTests} />
@@ -6936,18 +6969,6 @@ export default function TestRunner() {
         />
       )}
 
-      {reportsOpen && (
-        <ReportsModal
-          runs={runs}
-          tests={recorded}
-          blocked={refusal("extent")}
-          // The tree already knows how to name a suite; the modal borrows it
-          // rather than walking projects a second time and disagreeing.
-          suiteNameOf={suiteNameOf}
-          onOpenTest={setSelectedId}
-          onClose={() => setReportsOpen(false)}
-        />
-      )}
 
       {cicdOpen && (
         <CicdModal
@@ -11394,24 +11415,25 @@ const plainStep = (st) => ({
 // anything red, and has anything been quietly flaky for a week" cannot be
 // answered by clicking twenty tests one at a time.
 //
-// A modal rather than a screen, for the same reason the others are: it is
-// reached mid-flow and must not unmount a recording in progress.
+// A full page (the Results view). The run list and its layout live in
+// ./testrunner/ResultsView; this supplies the parts that need TestRunner's
+// internals: the per-test table, the failing-steps summary and the report
+// download, which reads screenshots from run storage.
 //
-// Deliberately derived, never stored. Everything here is computed from `runs`
-// on open, so there is no second copy of the history to drift from the first —
-// the numbers are the reports, counted.
-function ReportsModal({ runs, tests, suiteNameOf, blocked, onOpenTest, onClose }) {
+// Deliberately derived, never stored. Everything here is computed from `runs`,
+// so there is no second copy of the history to drift from the first — the
+// numbers are the reports, counted.
+function ResultsPage({ runs, tests, suiteNameOf, blocked, activeBatchId, onOpenTest }) {
   const [filter, setFilter] = useState("all"); // all | failing | flaky | never
   const [query, setQuery] = useState("");
   // Sorted by "what needs attention" until you ask for something else. A table
   // that opens alphabetically makes you find the failures yourself.
   const [sort, setSort] = useState({ key: "attention", dir: 1 });
-
-  useEffect(() => {
-    const onKey = (e) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  // Every execution, unlimited: the page paginates them itself.
+  const executions = useMemo(
+    () => recentExecutions(runs, tests, activeBatchId, Infinity),
+    [runs, tests, activeBatchId],
+  );
 
   // One row per test, newest run first — the shape the table renders and the
   // summary counts, so the two can never disagree about what is failing.
@@ -11639,13 +11661,6 @@ function ReportsModal({ runs, tests, suiteNameOf, blocked, onOpenTest, onClose }
     }
   };
 
-  const tile = (label, value, color) => (
-    <div style={S.reportTile}>
-      <div style={{ ...S.reportTileValue, ...(color ? { color } : {}) }}>{value}</div>
-      <div style={S.reportTileLabel}>{label}</div>
-    </div>
-  );
-
   // The last few runs as bars, oldest left. Pass/fail is a colour and nothing
   // else is encoded: at this size a height would be unreadable, and the only
   // question being asked of it is "has this been steady".
@@ -11686,239 +11701,168 @@ function ReportsModal({ runs, tests, suiteNameOf, blocked, onOpenTest, onClose }
     { id: "never", label: `Not run ${totals.never}` },
   ];
 
-  return (
-    <div style={S.setBackdrop} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      {/* Wider than the shared 540px sheet: every other modal is a form, this
-          one is a seven-column table, and at 540 the fixed columns left the
-          test-case name about 60px — enough to render "T…" and nothing more. */}
-      <div style={{ ...S.setCard, width: 880 }} role="dialog" aria-modal="true" aria-label="Reports">
-        <div style={S.setHead}>
-          <ChartIcon size={15} />
-          <span style={S.setTitle}>Reports</span>
-          <button onClick={onClose} style={S.setClose} title="Close" aria-label="Close reports" autoFocus>
-            <XIcon size={13} />
-          </button>
+  // One download, not three. CSV and JSON were formats looking for a reader —
+  // the thing anyone actually wants to be handed is the report itself.
+  const extentButton = (
+    <button
+      style={{
+        ...S.dataToolBtn,
+        color: "var(--tr-accent)",
+        borderColor: "var(--tr-accent-line)",
+        cursor: busy ? "progress" : "pointer",
+        opacity: blocked || !rows.length ? 0.45 : 1,
+      }}
+      disabled={busy || !!blocked || !rows.length}
+      onClick={downloadHtml}
+      title={
+        blocked ||
+        "A self-contained Extent-style HTML report — dashboard, categories, every test's steps, and the failure screenshots. Opens in any browser, prints, and needs nothing else."
+      }
+    >
+      {busy ? (
+        <>
+          <span style={{ ...S.icon, ...S.spin, width: 10, height: 10, borderTopColor: "var(--tr-accent)" }} /> Collecting
+          screenshots…
+        </>
+      ) : (
+        <>
+          <DownloadIcon size={10} /> Extent Report
+        </>
+      )}
+    </button>
+  );
+
+  const failingNotice = failures.length > 0 && (
+    <section style={{ ...S.setSection, background: "var(--tr-panel)", border: "1px solid var(--tr-border)", borderRadius: 10, padding: 14, margin: 0 }}>
+      <div style={S.setSectionLabel}>What is failing</div>
+      <div style={S.setRowHint}>The step each red test stopped on. Two tests on one line is one broken thing, not two.</div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        {failures.map((f) => (
+          <div key={f.key} style={S.failRow}>
+            <span style={S.failCount} title={`${f.tests.length} test case(s) stop here`}>
+              ×{f.tests.length}
+            </span>
+            <span style={{ minWidth: 0 }}>
+              <span style={S.failStep}>
+                {f.verb && <span style={S.failVerb}>{f.verb}</span>}
+                {f.label}
+              </span>
+              <span style={S.failTests}>{f.tests.map((r) => r.test.name).join(" · ")}</span>
+            </span>
+            <button style={S.dataToolBtn} onClick={() => onOpenTest(f.tests[0].test.id)} title={`Open "${f.tests[0].test.name}"`}>
+              Open
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+
+  const perTestTable = (
+    <div style={{ background: "var(--tr-panel)", border: "1px solid var(--tr-border)", borderRadius: 10, padding: 14 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+        <div style={REC.pace}>
+          {FILTERS.map((f) => (
+            <button
+              key={f.id}
+              onClick={() => setFilter(f.id)}
+              style={{ ...REC.paceBtn, ...(filter === f.id ? REC.paceBtnActive : {}) }}
+              aria-pressed={filter === f.id}
+            >
+              {f.label}
+            </button>
+          ))}
         </div>
-
-        <div style={S.setBody}>
-          {!rows.length ? (
-            <div style={S.setRowHint}>
-              No tests recorded yet. Once something has run, its history collects here.
-            </div>
-          ) : (
-            <>
-              <section style={S.setSection}>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  {tile("test cases", totals.tests)}
-                  {tile("runs", totals.runs)}
-                  {tile(
-                    "of runs passed",
-                    totals.rate == null ? "—" : `${totals.rate}%`,
-                    totals.rate == null
-                      ? null
-                      : totals.rate === 100
-                        ? "var(--tr-pass)"
-                        : totals.rate < 80
-                          ? "var(--tr-rec)"
-                          : "var(--tr-warn)",
-                  )}
-                  {tile("failing now", totals.failing, totals.failing ? "var(--tr-rec)" : null)}
-                  {tile("flaky", totals.flaky, totals.flaky ? "var(--tr-warn)" : null)}
-                  {/* Repairs are worth a tile of their own: a suite that is
-                      green only because the healer keeps rewriting its
-                      locators is a suite about to go red all at once. */}
-                  {tile("locators healed", totals.healed, totals.healed ? "var(--tr-info)" : null)}
-                </div>
-              </section>
-
-              {failures.length > 0 && (
-                <section style={S.setSection}>
-                  <div style={S.setSectionLabel}>What is failing</div>
-                  <div style={S.setRowHint}>
-                    The step each red test stopped on. Two tests on one line is one broken thing,
-                    not two.
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    {failures.map((f) => (
-                      <div key={f.key} style={S.failRow}>
-                        <span style={S.failCount} title={`${f.tests.length} test case(s) stop here`}>
-                          ×{f.tests.length}
-                        </span>
-                        <span style={{ minWidth: 0 }}>
-                          <span style={S.failStep}>
-                            {f.verb && <span style={S.failVerb}>{f.verb}</span>}
-                            {f.label}
-                          </span>
-                          <span style={S.failTests}>{f.tests.map((r) => r.test.name).join(" · ")}</span>
-                        </span>
-                        <button
-                          style={S.dataToolBtn}
-                          onClick={() => {
-                            onOpenTest(f.tests[0].test.id);
-                            onClose();
-                          }}
-                          title={`Open "${f.tests[0].test.name}"`}
-                        >
-                          Open
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              <section style={S.setSection}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <div style={REC.pace}>
-                    {FILTERS.map((f) => (
-                      <button
-                        key={f.id}
-                        onClick={() => setFilter(f.id)}
-                        style={{ ...REC.paceBtn, ...(filter === f.id ? REC.paceBtnActive : {}) }}
-                        aria-pressed={filter === f.id}
-                      >
-                        {f.label}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Filter by name, suite or tag…"
-                    spellCheck={false}
-                    style={{ ...S.dataInput, flex: "1 1 170px", minWidth: 130 }}
-                    aria-label="Filter the report"
-                  />
-                  {/* One download, not three. CSV and JSON were formats looking
-                      for a reader — the thing anyone actually wants to be handed
-                      is the report itself. */}
-                  <button
-                    style={{
-                      ...S.dataToolBtn,
-                      color: "var(--tr-accent)",
-                      borderColor: "var(--tr-accent-line)",
-                      cursor: busy ? "progress" : "pointer",
-                      opacity: blocked ? 0.45 : 1,
-                    }}
-                    disabled={busy || !!blocked}
-                    onClick={downloadHtml}
-                    title={
-                      blocked ||
-                      "A self-contained Extent-style HTML report — dashboard, categories, every test's steps, and the failure screenshots. Opens in any browser, prints, and needs nothing else."
-                    }
-                  >
-                    {busy ? (
-                      <>
-                        <span
-                          style={{ ...S.icon, ...S.spin, width: 10, height: 10, borderTopColor: "var(--tr-accent)" }}
-                        />{" "}
-                        Collecting screenshots…
-                      </>
-                    ) : (
-                      <>
-                        <DownloadIcon size={10} /> Extent Report
-                      </>
-                    )}
-                  </button>
-                </div>
-              </section>
-
-              <section style={S.setSection}>
-                {!shown.length ? (
-                  <div style={S.setRowHint}>
-                    {query.trim()
-                      ? `Nothing matches "${query.trim()}".`
-                      : "Nothing matches that filter — which is the good answer."}
-                  </div>
-                ) : (
-                  <div style={S.reportTable}>
-                    <div style={S.reportHeadRow}>
-                      {sortBtn("name", "Test case")}
-                      <span>Recent</span>
-                      {sortBtn("attention", "Last run")}
-                      {sortBtn("rate", "Passed", "right")}
-                      {sortBtn("duration", "Duration", "right")}
-                      <span>Where</span>
-                      {sortBtn("when", "When")}
-                    </div>
-                    {shown.map((r) => {
-                      const Glyph = r.latest && r.latest.browser ? browserIconFor(r.latest.browser) : null;
-                      return (
-                        <button
-                          key={r.test.id}
-                          style={S.reportRow}
-                          // Opening the test is the point of the row: a failure
-                          // here is only ever the start of the question.
-                          onClick={() => {
-                            onOpenTest(r.test.id);
-                            onClose();
-                          }}
-                          title={`Open "${r.test.name}"`}
-                        >
-                          <span style={{ minWidth: 0 }}>
-                            <span style={S.reportName}>{r.test.name}</span>
-                            <span style={S.reportSuite}>{r.suite}</span>
-                          </span>
-                          <span>{spark(r.history)}</span>
-                          <span style={{ color: verdictColor(r.latest), fontWeight: 800, fontSize: 11 }}>
-                            {r.latest ? (r.latest.status === "failed" ? "✕ failed" : "✓ passed") : "not run"}
-                            {r.stats.flaky && <span style={S.flakyChip}>flaky</span>}
-                          </span>
-                          <span style={{ textAlign: "right", fontFamily: mono, fontSize: 11 }}>
-                            {r.stats.total ? `${r.stats.passed}/${r.stats.total}` : "—"}
-                          </span>
-                          <span
-                            style={{ textAlign: "right", fontFamily: mono, fontSize: 11, color: "var(--tr-muted)" }}
-                          >
-                            {r.latest ? fmtMs(r.latest.durationMs) : "—"}
-                          </span>
-                          <span
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 4,
-                              fontSize: 10.5,
-                              color: "var(--tr-muted)",
-                            }}
-                          >
-                            {Glyph && <Glyph size={10} />}
-                            {r.latest && r.latest.browser
-                              ? r.latest.browser === "in-page"
-                                ? "In-page"
-                                : browserLabel(r.latest.browser)
-                              : ""}
-                          </span>
-                          <span
-                            style={{
-                              fontSize: 10.5,
-                              color: "var(--tr-muted)",
-                              lineHeight: 1.3,
-                              fontVariantNumeric: "tabular-nums",
-                            }}
-                            title={r.latest ? `Last run ${fmtWhen(r.latest.startedAt)}` : undefined}
-                          >
-                            {r.latest ? <RunStamp ts={r.latest.startedAt} /> : "—"}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            </>
-          )}
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Filter by name, suite or tag…"
+          spellCheck={false}
+          style={{ ...S.dataInput, flex: "1 1 170px", minWidth: 130 }}
+          aria-label="Filter the report"
+        />
+      </div>
+      {!rows.length ? (
+        <div style={S.setRowHint}>No tests recorded yet. Once something has run, its history collects here.</div>
+      ) : !shown.length ? (
+        <div style={S.setRowHint}>
+          {query.trim() ? `Nothing matches "${query.trim()}".` : "Nothing matches that filter — which is the good answer."}
         </div>
-
-        <div style={S.setFoot}>
-          <span style={{ ...S.setRowHint, flex: 1, marginTop: 0 }}>
-            History is kept per test in this browser — the last {RUN_HISTORY} runs of each.
-          </span>
-          <button style={{ ...S.btn, ...S.btnGhost }} onClick={onClose}>
-            Done
-          </button>
+      ) : (
+        <div style={S.reportTable}>
+          <div style={S.reportHeadRow}>
+            {sortBtn("name", "Test case")}
+            <span>Recent</span>
+            {sortBtn("attention", "Last run")}
+            {sortBtn("rate", "Passed", "right")}
+            {sortBtn("duration", "Duration", "right")}
+            <span>Where</span>
+            {sortBtn("when", "When")}
+          </div>
+          {shown.map((r) => {
+            const Glyph = r.latest && r.latest.browser ? browserIconFor(r.latest.browser) : null;
+            return (
+              <button
+                key={r.test.id}
+                style={S.reportRow}
+                // Opening the test is the point of the row: a failure here is
+                // only ever the start of the question.
+                onClick={() => onOpenTest(r.test.id)}
+                title={`Open "${r.test.name}"`}
+              >
+                <span style={{ minWidth: 0 }}>
+                  <span style={S.reportName}>{r.test.name}</span>
+                  <span style={S.reportSuite}>{r.suite}</span>
+                </span>
+                <span>{spark(r.history)}</span>
+                <span style={{ color: verdictColor(r.latest), fontWeight: 800, fontSize: 11 }}>
+                  {r.latest ? (r.latest.status === "failed" ? "✕ failed" : "✓ passed") : "not run"}
+                  {r.stats.flaky && <span style={S.flakyChip}>flaky</span>}
+                </span>
+                <span style={{ textAlign: "right", fontFamily: mono, fontSize: 11 }}>
+                  {r.stats.total ? `${r.stats.passed}/${r.stats.total}` : "—"}
+                </span>
+                <span style={{ textAlign: "right", fontFamily: mono, fontSize: 11, color: "var(--tr-muted)" }}>
+                  {r.latest ? fmtMs(r.latest.durationMs) : "—"}
+                </span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10.5, color: "var(--tr-muted)" }}>
+                  {Glyph && <Glyph size={10} />}
+                  {r.latest && r.latest.browser
+                    ? r.latest.browser === "in-page"
+                      ? "In-page"
+                      : browserLabel(r.latest.browser)
+                    : ""}
+                </span>
+                <span
+                  style={{ fontSize: 10.5, color: "var(--tr-muted)", lineHeight: 1.3, fontVariantNumeric: "tabular-nums" }}
+                  title={r.latest ? `Last run ${fmtWhen(r.latest.startedAt)}` : undefined}
+                >
+                  {r.latest ? <RunStamp ts={r.latest.startedAt} /> : "—"}
+                </span>
+              </button>
+            );
+          })}
         </div>
+      )}
+      <div style={{ ...S.setRowHint, marginTop: 10 }}>
+        History is kept per test in this browser — the last {RUN_HISTORY} runs of each.
       </div>
     </div>
+  );
+
+  return (
+    <ResultsView
+      executions={executions}
+      // A run opens the first of its tests that still exists; a run whose
+      // tests were all deleted has nowhere to go, so it does nothing.
+      onOpenRun={(run) => {
+        const id = run.testIds.find((tid) => tests.some((t) => t.id === tid));
+        if (id) onOpenTest(id);
+      }}
+      actions={extentButton}
+      notice={failingNotice}
+      table={perTestTable}
+    />
   );
 }
 
