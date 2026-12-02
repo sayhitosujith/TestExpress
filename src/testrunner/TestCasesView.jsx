@@ -12,6 +12,7 @@ import {
   TYPES,
   UNCATEGORIZED,
   automationOf,
+  caseRuns,
   caseStats,
   casesFromCsv,
   casesFromTests,
@@ -21,6 +22,7 @@ import {
   normalizeCase,
   optionOf,
   parseCsv,
+  stampLink,
 } from "./testCases";
 import { CASES_KEY, loadCases, persistCases } from "./store";
 import { EmptyNote, Pill, Verdict, button, card, input, muted, plural, primaryButton, td, th } from "./viewKit";
@@ -98,9 +100,13 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
     const now = Date.now();
     const existing = dialog && dialog.id ? cases.find((c) => c.id === dialog.id) : null;
     const record = normalizeCase(
-      existing
-        ? { ...existing, ...fields, updatedAt: now }
-        : { ...fields, id: `case-${now}`, key: nextKey(cases), source: "manual", createdAt: now, updatedAt: now, createdBy: userEmail },
+      stampLink(
+        existing,
+        existing
+          ? { ...existing, ...fields, updatedAt: now }
+          : { ...fields, id: `case-${now}`, key: nextKey(cases), source: "manual", createdAt: now, updatedAt: now, createdBy: userEmail },
+        now,
+      ),
     );
     if (commit(existing ? cases.map((c) => (c.id === record.id ? record : c)) : [record, ...cases], existing ? `Saved ${record.key}.` : `Created ${record.key}.`)) {
       setDialog({ id: record.id, mode: "view" });
@@ -119,7 +125,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
     const now = Date.now();
     const v = field === "folderId" ? (value === UNCATEGORIZED ? null : value) : value;
     commit(
-      cases.map((c) => (selected.has(c.id) ? { ...c, [field]: v, updatedAt: now } : c)),
+      cases.map((c) => (selected.has(c.id) ? stampLink(c, { ...c, [field]: v, updatedAt: now }, now) : c)),
       `Updated ${plural(selected.size, "test case")}.`,
     );
   };
@@ -381,7 +387,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                 </thead>
                 <tbody>
                   {shown.map((c) => {
-                    const history = (c.linkedTestId && runs && runs[c.linkedTestId]) || [];
+                    const history = caseRuns(c, runs);
                     const automation = optionOf(AUTOMATION, automationOf(c, testIds));
                     const pill = (list, v) => <Pill color={optionOf(list, v).color}>{optionOf(list, v).label}</Pill>;
                     return (

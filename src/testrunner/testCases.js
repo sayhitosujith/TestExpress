@@ -92,6 +92,9 @@ export function normalizeCase(raw) {
     tags: Array.isArray(c.tags) ? c.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean) : [],
     folderId: c.folderId ? String(c.folderId) : null,
     linkedTestId: c.linkedTestId ? String(c.linkedTestId) : null,
+    // When the current link was made (0 for links older than this field, and
+    // for cases generated from their test, whose whole history is their own).
+    linkedAt: c.linkedTestId ? Number(c.linkedAt) || 0 : 0,
     // "CODE-123" for a case imported from Qase, so a re-import updates it in place.
     qaseId: c.qaseId ? String(c.qaseId) : null,
     steps: Array.isArray(c.steps)
@@ -122,6 +125,35 @@ export function nextKey(cases, offset = 0) {
 }
 
 /** "automated" when the case links to a recorded test that still exists. */
+/**
+ * A case's executions: the runs of the test it is automated by, from the
+ * moment it was linked. A recorded test's older runs were not runs of this
+ * case, so linking a case to a test that failed last week must not mark the
+ * case failed before it has ever run.
+ *
+ * @param {object} c a normalized case.
+ * @param {Object<string, object[]>} runs run history per test id, newest first.
+ * @returns {object[]} newest first.
+ */
+export function caseRuns(c, runs) {
+  const history = (c.linkedTestId && runs && runs[c.linkedTestId]) || [];
+  return c.linkedAt ? history.filter((r) => (r.startedAt || 0) >= c.linkedAt) : history;
+}
+
+/**
+ * `next` with `linkedAt` stamped when its link differs from `prev`'s, and
+ * cleared when it has none. Every place that changes a link goes through this.
+ *
+ * @param {object|null} prev the case before the change (null for a new case).
+ * @param {object} next the case after it.
+ * @param {number} now the time of the change.
+ * @returns {object}
+ */
+export function stampLink(prev, next, now) {
+  if (!next.linkedTestId) return { ...next, linkedAt: 0 };
+  return prev && prev.linkedTestId === next.linkedTestId ? next : { ...next, linkedAt: now };
+}
+
 export const automationOf = (c, testIds) => (c.linkedTestId && testIds.has(c.linkedTestId) ? "automated" : "manual");
 
 /**
