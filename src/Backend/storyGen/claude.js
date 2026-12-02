@@ -60,7 +60,7 @@ async function askForJson({ system, schema, prompt }) {
 
 const SETUP = [
   'Create a key at https://console.anthropic.com/settings/keys (it starts with sk-ant-api).',
-  'A Super Admin connects it in Settings → Connectors → Anthropic Claude,',
+  'A Super Admin connects it in Settings → API tokens → Connectors → Anthropic Claude,',
   'or set ANTHROPIC_API_KEY in src/Backend/.env (or on the host) and restart the backend.',
 ];
 

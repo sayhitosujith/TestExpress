@@ -19,7 +19,7 @@ function requireClaude(req, res, next) {
     error: 'Claude API not configured',
     setup: [
       'Create an API key at https://console.anthropic.com/settings/keys.',
-      'A Super Admin connects it in Settings → Connectors → Anthropic Claude,',
+      'A Super Admin connects it in Settings → API tokens → Connectors → Anthropic Claude,',
       'or set ANTHROPIC_API_KEY in src/Backend/.env and restart the backend.',
     ],
   });
@@ -31,7 +31,7 @@ function requireQase(req, res, next) {
     error: 'Qase not configured',
     setup: [
       'In Qase, open your avatar -> API tokens and create a token.',
-      'A Super Admin connects it in Settings → Connectors → Qase,',
+      'A Super Admin connects it in Settings → API tokens → Connectors → Qase,',
       'or set QASE_API_TOKEN in src/Backend/.env and restart the backend.',
     ],
   });

@@ -49,7 +49,7 @@ function api() {
   const cfg = serviceCredentials.sheets();
   if (!cfg) {
     throw new Error(
-      'Google Sheets is not configured. Connect it in Settings → Connectors, or set ' +
+      'Google Sheets is not configured. Connect it in Settings → API tokens → Connectors, or set ' +
         'GOOGLE_SHEET_ID and GOOGLE_SERVICE_ACCOUNT_KEY_FILE (or _KEY) in src/Backend/.env.',
     );
   }

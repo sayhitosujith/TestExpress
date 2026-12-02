@@ -49,8 +49,10 @@ import { EmptyNote, Pill, Verdict, button, card, input, muted, plural, primaryBu
  * @param {{id: string, name: string}[]} props.projects the projects a new folder can go in.
  * @param {(folder: {projectId: string|null, projectName: string, name: string}) => string} props.onCreateFolder
  *   creates a folder (a suite, in a new project when projectId is null); answers its id.
+ * @param {(folderId: string, name: string) => void} props.onRenameFolder renames a folder (its suite).
+ * @param {(folderId: string) => void} props.onDeleteFolder deletes a folder; its recorded tests become unfiled.
  */
-export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder }) {
+export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolder }) {
   const [cases, setCases] = useState(() => loadCases().map(normalizeCase));
   const [filters, setFilters] = useState({});
   const [selected, setSelected] = useState(() => new Set());
@@ -58,6 +60,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
   const [menuOpen, setMenuOpen] = useState(false);
   const [qaseOpen, setQaseOpen] = useState(false);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [editingFolder, setEditingFolder] = useState(null); // folder id being renamed
   // The organisation's people, for "Assigned to". Until they load, or if the
   // call fails, it is just the signed-in user, so assigning to yourself always works.
   const [people, setPeople] = useState(() => (userEmail ? [{ email: userEmail.toLowerCase(), name: "" }] : []));
@@ -132,9 +135,29 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
         now,
       ),
     );
-    if (commit(existing ? cases.map((c) => (c.id === record.id ? record : c)) : [record, ...cases], existing ? `Saved ${record.key}.` : `Created ${record.key}.`)) {
-      setDialog({ id: record.id, mode: "view" });
+    // Closes on success, leaving the confirmation on the page; on a failed save
+    // the dialog stays open with the edits, so nothing typed is lost.
+    if (commit(existing ? cases.map((c) => (c.id === record.id ? record : c)) : [record, ...cases], existing ? `✓ Saved ${record.key}: ${record.title}` : `✓ Created ${record.key}: ${record.title}`)) {
+      setDialog(null);
     }
+  };
+
+  // Deletes a folder but never what is in it: its cases lose their folder
+  // (shown under All Test Cases) and its recorded tests move to Unfiled.
+  const deleteFolder = (folder) => {
+    const inCases = cases.filter((c) => c.folderId === folder.id);
+    const inTests = (tests || []).filter((t) => t.suiteId === folder.id).length;
+    const kept = [inCases.length && plural(inCases.length, "test case"), inTests && plural(inTests, "recorded test")].filter(Boolean);
+    const warning = kept.length ? `\n\nIts ${kept.join(" and ")} will be kept, without a folder.` : "";
+    if (!window.confirm(`Delete folder "${folder.name}"?${warning}`)) return;
+    if (inCases.length) {
+      const now = Date.now();
+      const gone = new Set(inCases.map((c) => c.id));
+      if (!commit(cases.map((c) => (gone.has(c.id) ? { ...c, folderId: null, updatedAt: now } : c)))) return;
+    }
+    onDeleteFolder(folder.id);
+    setFilters((f) => (f.folder === folder.id ? { ...f, folder: "" } : f));
+    setNote({ ok: true, text: `✓ Deleted folder ${folder.name}` });
   };
 
   const remove = (ids) => {
@@ -294,38 +317,30 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
         <nav aria-label="Folders" style={{ ...card, padding: 8, width: 230, flexShrink: 0 }}>
           <div style={{ ...muted, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, padding: "6px 8px" }}>Folders</div>
           {/* Unfiled cases have no entry of their own: they show under All Test Cases. */}
-          {[{ id: "", name: "All Test Cases", count: cases.length }, ...folders.map((f) => ({ ...f, count: countIn(f.id) }))].map((f) => {
-            const active = (filters.folder || "") === f.id;
-            return (
-              <button
-                key={f.id || "all"}
-                type="button"
-                aria-current={active ? "true" : undefined}
-                onClick={() => setFilters((x) => ({ ...x, folder: f.id }))}
-                style={{
-                  display: "flex",
-                  width: "100%",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "7px 8px",
-                  border: "none",
-                  borderRadius: 6,
-                  background: active ? "var(--tr-hover-2)" : "transparent",
-                  color: active ? "var(--tr-text)" : "var(--tr-text-2)",
-                  fontWeight: active ? 700 : 500,
-                  fontSize: 12.5,
-                  fontFamily: "inherit",
-                  textAlign: "left",
-                  cursor: "pointer",
+          {[{ id: "", name: "All Test Cases", count: cases.length }, ...folders.map((f) => ({ ...f, count: countIn(f.id) }))].map((f) =>
+            editingFolder === f.id ? (
+              <RenameFolderForm
+                key={f.id}
+                folder={f}
+                onSave={(name) => {
+                  onRenameFolder(f.id, name);
+                  setEditingFolder(null);
+                  setNote({ ok: true, text: `✓ Renamed folder to ${f.project} › ${name}` });
                 }}
-              >
-                <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={f.name}>
-                  {f.name}
-                </span>
-                <span style={{ ...muted, fontVariantNumeric: "tabular-nums" }}>{f.count}</span>
-              </button>
-            );
-          })}
+                onCancel={() => setEditingFolder(null)}
+              />
+            ) : (
+              <FolderRow
+                key={f.id || "all"}
+                folder={f}
+                active={(filters.folder || "") === f.id}
+                onSelect={() => setFilters((x) => ({ ...x, folder: f.id }))}
+                // "All Test Cases" is a view, not a folder: it cannot be renamed or deleted.
+                onEdit={f.id ? () => setEditingFolder(f.id) : null}
+                onDelete={f.id ? () => deleteFolder(f) : null}
+              />
+            ),
+          )}
           {newFolderOpen ? (
             <NewFolderForm projects={projects} onCreate={createFolder} onCancel={() => setNewFolderOpen(false)} />
           ) : (
@@ -544,3 +559,90 @@ const menuItem = {
   color: "var(--tr-text-2)",
   cursor: "pointer",
 };
+
+/** One folder in the list: its name and count, with rename and delete on hover. */
+function FolderRow({ folder: f, active, onSelect, onEdit, onDelete }) {
+  const [hover, setHover] = useState(false);
+  const showActions = (hover || active) && (onEdit || onDelete);
+  const iconBtn = { background: "none", border: "none", padding: "2px 4px", cursor: "pointer", color: "var(--tr-dim)", fontSize: 12, lineHeight: 1, borderRadius: 4 };
+  return (
+    <div
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      onFocus={() => setHover(true)}
+      onBlur={() => setHover(false)}
+      style={{ display: "flex", alignItems: "center", borderRadius: 6, background: active ? "var(--tr-hover-2)" : hover ? "var(--tr-hover)" : "transparent" }}
+    >
+      <button
+        type="button"
+        aria-current={active ? "true" : undefined}
+        onClick={onSelect}
+        style={{
+          flex: 1,
+          minWidth: 0,
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "7px 8px",
+          border: "none",
+          background: "transparent",
+          color: active ? "var(--tr-text)" : "var(--tr-text-2)",
+          fontWeight: active ? 700 : 500,
+          fontSize: 12.5,
+          fontFamily: "inherit",
+          textAlign: "left",
+          cursor: "pointer",
+        }}
+      >
+        <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={f.name}>
+          {f.name}
+        </span>
+        {!showActions && <span style={{ ...muted, fontVariantNumeric: "tabular-nums" }}>{f.count}</span>}
+      </button>
+      {showActions && (
+        <span style={{ display: "inline-flex", gap: 2, paddingRight: 4 }}>
+          <button type="button" style={iconBtn} onClick={onEdit} title="Rename folder" aria-label={`Rename folder ${f.name}`}>
+            ✎
+          </button>
+          <button type="button" style={{ ...iconBtn, color: "var(--tr-rec)" }} onClick={onDelete} title="Delete folder" aria-label={`Delete folder ${f.name}`}>
+            🗑
+          </button>
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Renaming a folder in place. Only the folder's own name changes; its project stays. */
+function RenameFolderForm({ folder, onSave, onCancel }) {
+  const [name, setName] = useState(folder.suite || folder.name);
+  const trimmed = name.trim();
+  const ready = trimmed && trimmed !== folder.suite;
+  return (
+    <form
+      style={{ display: "flex", flexDirection: "column", gap: 6, padding: "6px 8px" }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready) onSave(trimmed);
+      }}
+    >
+      <span style={muted}>In {folder.project}</span>
+      <input
+        autoFocus
+        style={{ ...input, width: "100%", boxSizing: "border-box", fontSize: 12.5 }}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => e.key === "Escape" && onCancel()}
+        aria-label="Folder name"
+      />
+      <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+        <button type="button" style={{ ...button, padding: "4px 10px" }} onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="submit" style={{ ...primaryButton, padding: "4px 10px", opacity: ready ? 1 : 0.5 }} disabled={!ready}>
+          Save
+        </button>
+      </div>
+    </form>
+  );
+}

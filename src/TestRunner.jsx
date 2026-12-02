@@ -5147,16 +5147,22 @@ export default function TestRunner() {
     });
   };
 
+  // The two suite edits, shared by Test Explorer's tree and the Test Cases
+  // folder list (a folder is a suite), so both rename and delete the same way.
+  const setSuiteName = (suiteId, name) =>
+    saveProjects(
+      projects.map((p) => ({ ...p, suites: p.suites.map((s) => (s.id === suiteId ? { ...s, name } : s)) })),
+    );
+  // The suite's recorded tests are kept, moved to Unfiled, never deleted with it.
+  const removeSuite = (suiteId) => {
+    unfileTests([suiteId]);
+    saveProjects(projects.map((p) => ({ ...p, suites: p.suites.filter((s) => s.id !== suiteId) })));
+  };
+
   const renameSuite = (project, suite) => {
     const name = (window.prompt("Rename suite", suite.name) || "").trim();
     if (!name || name === suite.name) return;
-    saveProjects(
-      projects.map((p) =>
-        p.id === project.id
-          ? { ...p, suites: p.suites.map((s) => (s.id === suite.id ? { ...s, name } : s)) }
-          : p,
-      ),
-    );
+    setSuiteName(suite.id, name);
   };
 
   const deleteSuite = (project, suite) => {
@@ -5165,10 +5171,7 @@ export default function TestRunner() {
       ? `\n\nIts ${count} test case${count === 1 ? "" : "s"} will be kept and moved to Unfiled.`
       : "";
     if (!window.confirm(`Delete suite "${suite.name}"?${warning}`)) return;
-    unfileTests([suite.id]);
-    saveProjects(
-      projects.map((p) => (p.id === project.id ? { ...p, suites: p.suites.filter((s) => s.id !== suite.id) } : p)),
-    );
+    removeSuite(suite.id);
   };
 
   // File (or re-file) an existing recording, landing it at the bottom of the
@@ -5666,7 +5669,7 @@ export default function TestRunner() {
   // Test case folders are the suites, named "Project › Suite", so a written
   // case and the recorded test that automates it are filed in the same place.
   const caseFolders = useMemo(
-    () => projects.flatMap((p) => p.suites.map((st) => ({ id: st.id, name: `${p.name} › ${st.name}` }))),
+    () => projects.flatMap((p) => p.suites.map((st) => ({ id: st.id, name: `${p.name} › ${st.name}`, project: p.name, suite: st.name }))),
     [projects],
   );
   // Import from Qase files cases into folders, and folders are this component's
@@ -6376,7 +6379,15 @@ export default function TestRunner() {
           // (Claude, Qase, Google Sheets), not a page of this workspace.
           footer={{
             key: "connect",
-            label: "Connect",
+            // Signed in reads as connected; the dot is the state, the word says it
+            // for anyone who cannot tell green from grey.
+            label: user ? "Connected" : "Connect",
+            badge: user ? (
+              <span
+                aria-hidden="true"
+                style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: "var(--tr-pass)", boxShadow: "0 0 0 3px color-mix(in srgb, var(--tr-pass) 20%, transparent)" }}
+              />
+            ) : null,
             icon: (
               <Icon size={15}>
                 <path d="M9 7V3M15 7V3" />
@@ -6384,8 +6395,10 @@ export default function TestRunner() {
                 <path d="M12 17v4" />
               </Icon>
             ),
-            hint: "Connect Anthropic Claude, Qase and Google Sheets",
-            onClick: () => setSettingsOpen("connectors"),
+            hint: user
+              ? `Connected as ${user.email || "you"}. Manage Anthropic Claude, Qase and Google Sheets`
+              : "Connect Anthropic Claude, Qase and Google Sheets",
+            onClick: () => setSettingsOpen("tokens"),
           }}
         />
         {/* Sidebar: the Project › Suite › Test case tree. Collapsible, so a
@@ -6708,6 +6721,8 @@ export default function TestRunner() {
               onQaseFolders={qaseFolders}
               projects={projects}
               onCreateFolder={createCaseFolder}
+              onRenameFolder={setSuiteName}
+              onDeleteFolder={removeSuite}
             />
           ) : view === "plans" ? (
             <TestPlansView
@@ -11150,13 +11165,6 @@ function UserSettingsModal({
       ),
     },
     {
-      id: "connectors",
-      label: "Connectors",
-      Glyph: GlobeIcon,
-      description: "Outside services the runner can talk to. Credentials live on the server, never in the browser.",
-      body: <ConnectorsPanel canManage={isAdmin} />,
-    },
-    {
       id: "config",
       label: "Config",
       Glyph: FileCodeIcon,
@@ -11202,11 +11210,24 @@ function UserSettingsModal({
       id: "tokens",
       label: "API tokens",
       Glyph: LockIcon,
-      description: "Tokens that let scripts and CI call TestExpress on your behalf.",
+      // Every credential in one place: the keys TestExpress uses to reach outside
+      // services, and the tokens outside scripts use to reach TestExpress.
+      description: "Credentials in both directions. Connector keys live on the server, never in the browser.",
       body: (
-        <div style={{ ...S.setGroup, ...S.setGroupPad }}>
-          <TokensPanel blocked={refusal("apitokens")} />
-        </div>
+        <>
+          <section style={S.setSection}>
+            <div style={S.setSectionLabel}>Connectors</div>
+            <div style={S.setRowHint}>Outside services the runner can talk to.</div>
+            <ConnectorsPanel canManage={isAdmin} />
+          </section>
+          <section style={S.setSection}>
+            <div style={S.setSectionLabel}>API tokens</div>
+            <div style={S.setRowHint}>Tokens that let scripts and CI call TestExpress on your behalf.</div>
+            <div style={{ ...S.setGroup, ...S.setGroupPad }}>
+              <TokensPanel blocked={refusal("apitokens")} />
+            </div>
+          </section>
+        </>
       ),
     },
     {
