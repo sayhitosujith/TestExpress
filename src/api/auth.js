@@ -154,3 +154,25 @@ export async function googleSignIn(credential) {
     throw new Error(apiMessage(err, "Google sign-in failed"));
   }
 }
+
+/**
+ * Saves the signed-in user's own profile.
+ *
+ * Only first and last name, phone number, zip code and picture are accepted;
+ * the server refuses anything else. A password change goes in the same call as
+ * `newPassword` and must carry `currentPassword`.
+ *
+ * @param {{firstName?: string, lastName?: string, phoneNumber?: string,
+ *   zipCode?: string, profilePicture?: string, currentPassword?: string,
+ *   newPassword?: string}} changes
+ * @returns {Promise<object>} the saved user, safe fields only.
+ * @throws {Error} with the server's own message, e.g. a wrong current password.
+ */
+export async function updateMyProfile(changes) {
+  try {
+    const { data } = await axios.patch(`${API_BASE}/api/auth/me`, changes);
+    return data.user;
+  } catch (err) {
+    throw new Error(apiMessage(err, "Could not save your profile"));
+  }
+}

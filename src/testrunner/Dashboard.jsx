@@ -1,0 +1,421 @@
+import { useMemo, useState } from "react";
+import {
+  lifecycleStats,
+  recentExecutions,
+  suitePassRates,
+  verdictStats,
+} from "./dashboardStats";
+
+/**
+ * The Test Runner's landing view: the workspace at a glance before you pick a
+ * test.
+ *
+ * Its own file, like PerformanceModal, and styled from the --tr-* custom
+ * properties rather than TestRunner's `S` object, so it follows both themes
+ * and the Super Admin's theme colour without importing the whole style sheet.
+ * Every figure comes from ./dashboardStats, so it can be checked without rendering.
+ */
+
+/** How many executions the trend plots, oldest on the left. */
+const TREND_LIMIT = 20;
+const RECENT_LIMIT = 5;
+
+const card = {
+  background: "var(--tr-panel)",
+  border: "1px solid var(--tr-border)",
+  borderRadius: 10,
+  padding: 16,
+  minWidth: 0,
+};
+const muted = { fontSize: 11, color: "var(--tr-dim)" };
+const cardTitle = { fontSize: 13, fontWeight: 700, color: "var(--tr-text)" };
+const linkBtn = {
+  background: "none",
+  border: "none",
+  padding: 0,
+  cursor: "pointer",
+  fontSize: 11,
+  color: "var(--tr-dim)",
+};
+
+const pct = (n, of) => (of ? Math.round((n / of) * 100) : 0);
+
+// The same shape as TestRunner's fmtMs, kept local so this file does not reach
+// into that one for a single helper.
+const fmtDuration = (ms) =>
+  !ms ? "—" : ms < 1000 ? `${ms}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 60_000)}m`;
+
+const fmtAgo = (ts, now) => {
+  const diff = now - ts;
+  if (diff < 60_000) return "just now";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} min ago`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
+  return new Date(ts).toLocaleDateString();
+};
+
+/** One headline number with a caption under it. */
+function StatTile({ label, value, caption, color }) {
+  return (
+    <div style={card}>
+      <div style={muted}>{label}</div>
+      <div style={{ fontSize: 26, fontWeight: 800, color: color || "var(--tr-text)", margin: "4px 0 2px" }}>
+        {value}
+      </div>
+      <div style={muted}>{caption}</div>
+    </div>
+  );
+}
+
+/**
+ * The lifecycle bar and its four counts. Each segment's label sits in the tile
+ * below it, so the bar's colours are never the only way to tell them apart.
+ */
+function TestStatus({ stats, total }) {
+  return (
+    <section style={card} aria-label="Test status">
+      <div style={cardTitle}>Test Status</div>
+      <div style={{ ...muted, marginBottom: 12 }}>Authoring status across {total} tests</div>
+      <div
+        role="img"
+        aria-label={stats.map((s) => `${s.label} ${s.count}`).join(", ")}
+        style={{ display: "flex", gap: 2, height: 8, borderRadius: 4, overflow: "hidden", background: "var(--tr-track)" }}
+      >
+        {stats
+          .filter((s) => s.count)
+          .map((s) => (
+            <div key={s.value} style={{ flex: s.count, background: s.color }} title={`${s.label}: ${s.count}`} />
+          ))}
+      </div>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
+          gap: 10,
+          marginTop: 12,
+        }}
+      >
+        {stats.map((s) => (
+          <div key={s.value} style={{ border: "1px solid var(--tr-border)", borderRadius: 8, padding: "8px 12px" }}>
+            <div style={{ ...muted, display: "flex", alignItems: "center", gap: 6 }}>
+              <span style={{ width: 8, height: 8, borderRadius: 4, background: s.color }} />
+              {s.label}
+            </div>
+            <div style={{ fontSize: 18, fontWeight: 800, color: "var(--tr-text)" }}>
+              {s.count} <span style={{ ...muted, fontWeight: 400 }}>{pct(s.count, total)}%</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * A smooth SVG path through `pts`, by monotone cubic interpolation
+ * (Fritsch–Carlson).
+ *
+ * Monotone rather than a plain spline because a plain spline overshoots: between
+ * a run of 10 and a run of 1 it dips below 1, and between two zero runs next to
+ * a busy one it dips below zero, drawing results that never happened. This
+ * curve never leaves the range of the two points it joins.
+ *
+ * @param {{x: number, y: number}[]} pts at least two points, x ascending.
+ * @returns {string} an SVG path `d`, starting with M.
+ */
+function monotonePath(pts) {
+  const n = pts.length;
+  const dx = [];
+  const m = [];
+  for (let i = 0; i < n - 1; i += 1) {
+    dx.push(pts[i + 1].x - pts[i].x);
+    m.push((pts[i + 1].y - pts[i].y) / dx[i]);
+  }
+  const t = pts.map((_, i) => {
+    if (i === 0) return m[0];
+    if (i === n - 1) return m[n - 2];
+    return m[i - 1] * m[i] <= 0 ? 0 : (m[i - 1] + m[i]) / 2;
+  });
+  for (let i = 0; i < n - 1; i += 1) {
+    if (m[i] === 0) {
+      t[i] = 0;
+      t[i + 1] = 0;
+    } else {
+      const a = t[i] / m[i];
+      const b = t[i + 1] / m[i];
+      const h = a * a + b * b;
+      if (h > 9) {
+        const k = 3 / Math.sqrt(h);
+        t[i] = k * a * m[i];
+        t[i + 1] = k * b * m[i];
+      }
+    }
+  }
+  let d = `M${pts[0].x},${pts[0].y}`;
+  for (let i = 0; i < n - 1; i += 1) {
+    const h = dx[i] / 3;
+    d += ` C${pts[i].x + h},${pts[i].y + t[i] * h} ${pts[i + 1].x - h},${pts[i + 1].y - t[i + 1] * h} ${pts[i + 1].x},${pts[i + 1].y}`;
+  }
+  return d;
+}
+
+/**
+ * Passed and failed counts across the last executions, as smooth areas.
+ *
+ * One execution per point (#1 is the oldest shown), the same executions the
+ * Recent Executions table lists. The red area is the execution's total, and the
+ * green area its passes, painted over it, so the red band showing above green
+ * is the failures. Pass rate is in the hover readout rather than a second axis:
+ * a percentage line over a count scale reads as if the two could be compared.
+ */
+function ExecutionTrend({ executions }) {
+  const [hover, setHover] = useState(null);
+  const W = 520;
+  const H = 190;
+  const pad = { l: 28, r: 10, t: 10, b: 24 };
+  const n = executions.length;
+  const step = Math.max(1, Math.ceil(Math.max(1, ...executions.map((e) => e.passed + e.failed)) / 4));
+  const top = step * 4;
+  const x = (i) => (n === 1 ? (pad.l + W - pad.r) / 2 : pad.l + (i * (W - pad.l - pad.r)) / (n - 1));
+  const y = (v) => pad.t + (H - pad.t - pad.b) * (1 - v / top);
+  const base = y(0);
+  const totals = executions.map((e, i) => ({ x: x(i), y: y(e.passed + e.failed) }));
+  const passes = executions.map((e, i) => ({ x: x(i), y: y(e.passed) }));
+  const area = (pts) => `${monotonePath(pts)} L${pts[n - 1].x},${base} L${pts[0].x},${base} Z`;
+  const shown = hover == null ? null : executions[hover];
+  const every = n > 12 ? 2 : 1;
+
+  return (
+    <section style={card} aria-label="Execution trend">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+        <div style={cardTitle}>Execution Trend</div>
+        <div style={{ ...muted, display: "flex", gap: 12 }}>
+          <span><Swatch color="var(--tr-pass)" /> Passed</span>
+          <span><Swatch color="var(--tr-rec)" /> Failed</span>
+        </div>
+      </div>
+      <div style={{ ...muted, marginBottom: 8, minHeight: 15, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        {shown
+          ? `#${hover + 1} · ${shown.label} · ${shown.passed} passed, ${shown.failed} failed · ${pct(shown.passed, shown.passed + shown.failed)}% pass rate`
+          : n
+            ? `Last ${n} execution${n === 1 ? "" : "s"}, oldest first. Hover for details.`
+            : "Nothing has run yet."}
+      </div>
+      {n > 0 && (
+        <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`Passed and failed tests across the last ${n} executions`}>
+          {[0, 1, 2, 3, 4].map((k) => (
+            <g key={k}>
+              <line
+                x1={pad.l}
+                x2={W - pad.r}
+                y1={y(k * step)}
+                y2={y(k * step)}
+                stroke="var(--tr-border)"
+                strokeWidth="1"
+                strokeDasharray={k ? "3 3" : undefined}
+              />
+              <text x={pad.l - 6} y={y(k * step) + 3} textAnchor="end" fontSize="10" fill="var(--tr-dim)">
+                {k * step}
+              </text>
+            </g>
+          ))}
+          {n > 1 && (
+            <>
+              <path d={area(totals)} fill="var(--tr-rec)" fillOpacity="0.28" />
+              <path d={monotonePath(totals)} fill="none" stroke="var(--tr-rec)" strokeWidth="1.5" />
+              {/* Panel first, so the red underneath does not tint the green. */}
+              <path d={area(passes)} fill="var(--tr-panel)" />
+              <path d={area(passes)} fill="var(--tr-pass)" fillOpacity="0.28" />
+              <path d={monotonePath(passes)} fill="none" stroke="var(--tr-pass)" strokeWidth="1.5" />
+            </>
+          )}
+          {executions.map((e, i) =>
+            i % every === (n - 1) % every ? (
+              <text key={e.id} x={x(i)} y={H - 6} textAnchor="middle" fontSize="10" fill="var(--tr-dim)">
+                #{i + 1}
+              </text>
+            ) : null,
+          )}
+          {(hover != null || n === 1) &&
+            (() => {
+              const i = hover == null ? 0 : hover;
+              return (
+                <g pointerEvents="none">
+                  <line x1={x(i)} x2={x(i)} y1={pad.t} y2={base} stroke="var(--tr-border-strong)" strokeWidth="1" />
+                  <circle cx={x(i)} cy={totals[i].y} r="4" fill="var(--tr-rec)" stroke="var(--tr-panel)" strokeWidth="2" />
+                  <circle cx={x(i)} cy={passes[i].y} r="4" fill="var(--tr-pass)" stroke="var(--tr-panel)" strokeWidth="2" />
+                </g>
+              );
+            })()}
+          {/* Hit targets: a full-height column per execution, wider than the point. */}
+          {executions.map((e, i) => {
+            const half = n === 1 ? (W - pad.l - pad.r) / 2 : (W - pad.l - pad.r) / (n - 1) / 2;
+            return (
+              <rect
+                key={e.id}
+                x={x(i) - half}
+                y={pad.t}
+                width={half * 2}
+                height={base - pad.t}
+                fill="transparent"
+                onMouseEnter={() => setHover(i)}
+                onMouseLeave={() => setHover(null)}
+              />
+            );
+          })}
+        </svg>
+      )}
+    </section>
+  );
+}
+
+function Swatch({ color }) {
+  return <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: color, marginRight: 4 }} />;
+}
+
+/** Each suite's latest-run pass rate, worst first: the release checklist order. */
+function SuitePassRates({ rows, onViewAll }) {
+  return (
+    <section style={card} aria-label="Pass rate by suite">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+        <div style={cardTitle}>Pass rate by suite</div>
+        <button type="button" style={linkBtn} onClick={onViewAll}>View all →</button>
+      </div>
+      <div style={{ ...muted, marginBottom: 12 }}>Latest run · lowest first</div>
+      {!rows.length && <div style={muted}>No suite has run yet.</div>}
+      {rows.slice(0, 6).map((r) => (
+        <div key={r.suite} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 2fr auto", gap: 12, alignItems: "center", marginBottom: 10 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, color: "var(--tr-text-2)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.suite}>
+              {r.suite}
+            </div>
+            <div style={muted}>{r.ran} of {r.total} run</div>
+          </div>
+          <div style={{ height: 6, borderRadius: 3, background: "var(--tr-track)", overflow: "hidden" }}>
+            <div style={{ width: `${pct(r.passed, r.ran)}%`, height: "100%", background: r.rate < 1 ? "var(--tr-rec)" : "var(--tr-pass)" }} />
+          </div>
+          <div style={{ textAlign: "right" }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: "var(--tr-text)" }}>{pct(r.passed, r.ran)}%</div>
+            <div style={muted}>{r.passed} / {r.ran}</div>
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+const STATUS_STYLE = {
+  passed: { label: "✓ Passed", color: "var(--tr-pass)" },
+  failed: { label: "✕ Failed", color: "var(--tr-rec)" },
+  stopped: { label: "■ Stopped", color: "var(--tr-warn)" },
+  running: { label: "● Running", color: "var(--tr-info)" },
+};
+
+/** The last few executions, a batch per row, as a table. */
+function RecentExecutions({ rows, now, onViewAll }) {
+  const th = { ...muted, textAlign: "left", fontWeight: 600, padding: "6px 8px", textTransform: "uppercase", letterSpacing: 0.3 };
+  const td = { fontSize: 12, color: "var(--tr-text-2)", padding: "8px", borderTop: "1px solid var(--tr-border)", whiteSpace: "nowrap" };
+  return (
+    <section style={card} aria-label="Recent executions">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+        <div style={cardTitle}>Recent Executions</div>
+        <button type="button" style={linkBtn} onClick={onViewAll}>View all →</button>
+      </div>
+      <div style={{ ...muted, marginBottom: 8 }}>Last {RECENT_LIMIT} executions with per-run breakdown</div>
+      {!rows.length ? (
+        <div style={muted}>Nothing has run yet.</div>
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <thead>
+              <tr>
+                {["Run", "Passed", "Failed", "Skipped", "Total", "Pass rate", "Duration", "When", "Source", "Status"].map((h) => (
+                  <th key={h} style={th}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => {
+                const st = STATUS_STYLE[r.status];
+                return (
+                  <tr key={r.id}>
+                    <td style={{ ...td, fontWeight: 600, maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis" }} title={r.label}>{r.label}</td>
+                    <td style={td}>{r.passed}</td>
+                    <td style={{ ...td, color: r.failed ? "var(--tr-rec)" : td.color }}>{r.failed}</td>
+                    <td style={td}>{r.skipped}</td>
+                    <td style={td}>{r.total}</td>
+                    <td style={td}>{pct(r.passed, r.passed + r.failed)}%</td>
+                    <td style={td}>{fmtDuration(r.durationMs)}</td>
+                    <td style={td} title={new Date(r.startedAt).toLocaleString()}>{fmtAgo(r.startedAt, now)}</td>
+                    <td style={td}>{r.source}</td>
+                    <td style={{ ...td, color: st.color, fontWeight: 700 }}>{st.label}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The dashboard itself.
+ *
+ * @param {object} props
+ * @param {object[]} props.tests the recorded tests.
+ * @param {Object<string, object[]>} props.runs run history per test id.
+ * @param {(suiteId: string) => string} props.suiteNameOf a suite's display name.
+ * @param {number} props.projectCount how many projects the workspace has.
+ * @param {number} props.suiteCount how many suites the workspace has.
+ * @param {string|null} props.activeBatchId the batch run in progress, if any.
+ * @param {() => void} props.onOpenReports opens the full Reports view.
+ */
+export default function Dashboard({ tests, runs, suiteNameOf, projectCount, suiteCount, activeBatchId, onOpenReports }) {
+  // Read once per render rather than ticking: the figures only change when a
+  // run lands, and that re-renders this anyway.
+  const now = Date.now();
+  const verdict = useMemo(() => verdictStats(tests, runs), [tests, runs]);
+  const lifecycle = useMemo(() => lifecycleStats(tests), [tests]);
+  const suites = useMemo(() => suitePassRates(tests, runs, suiteNameOf), [tests, runs, suiteNameOf]);
+  // One list for both the trend and the table, so they always agree.
+  const executions = useMemo(
+    () => recentExecutions(runs, tests, activeBatchId, TREND_LIMIT),
+    [runs, tests, activeBatchId],
+  );
+  const trend = useMemo(() => [...executions].reverse(), [executions]);
+  const recent = executions.slice(0, RECENT_LIMIT);
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <div>
+        <div style={{ fontSize: 20, fontWeight: 800, color: "var(--tr-text)" }}>Automation Dashboard</div>
+        <div style={{ fontSize: 13, color: "var(--tr-dim)", marginTop: 2 }}>
+          {plural(verdict.total, "test")} · {plural(suiteCount, "suite")} · {plural(projectCount, "project")}
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12 }}>
+        <StatTile label="Total Tests" value={verdict.total} caption={`${verdict.never} never run`} />
+        <StatTile label="Passing" value={verdict.passing} caption={`${pct(verdict.passing, verdict.total)}% of catalog`} color="var(--tr-pass)" />
+        <StatTile
+          label="Failing"
+          value={verdict.failing}
+          caption={verdict.failing ? `${pct(verdict.failing, verdict.total)}% of catalog` : "No failing tests"}
+          color={verdict.failing ? "var(--tr-rec)" : undefined}
+        />
+        <StatTile label="No Run" value={verdict.never} caption={`${pct(verdict.never, verdict.total)}% of catalog`} color="var(--tr-warn)" />
+      </div>
+
+      <TestStatus stats={lifecycle} total={verdict.total} />
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 12 }}>
+        <ExecutionTrend executions={trend} />
+        <SuitePassRates rows={suites} onViewAll={onOpenReports} />
+      </div>
+
+      <RecentExecutions rows={recent} now={now} onViewAll={onOpenReports} />
+    </div>
+  );
+}

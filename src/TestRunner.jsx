@@ -5,6 +5,10 @@ import TestExpressMark from "./TestExpressMark";
 // kept in this browser. Defaults are the ones this screen always showed.
 import { useBranding } from "./appBranding";
 import { useAuth } from "./context/AuthContext";
+import { updateMyProfile } from "./api/auth";
+import { closeBrowserSession, getLlmInfo, listBrowserSessions } from "./api/runnerInfo";
+import { ageLabel, loadConnectors, useLoaded } from "./settingsFeeds";
+import { fileToAvatarDataUrl } from "./avatarImage";
 import useSwitchBack from "./useSwitchBack";
 // Asked rather than hardcoded: the same table the router guards /SuperAdmin
 // with decides whether this menu offers it, so the entry can never appear for
@@ -32,6 +36,8 @@ import {
   removeTeamMember,
   revokeToken,
 } from "./api/corporate";
+// User story -> test, written server-side against the real page.
+import { generateTestFromStory, startPageOf } from "./api/storyTest";
 // The theme, now that the copy that used to live in this file has moved there —
 // the tidy-up the old comment said was due. Both screens read one key, and only
 // that module knows that "auto" has to keep re-resolving against the clock.
@@ -96,6 +102,9 @@ import { toReportHtml } from "./testrunner/reportDoc";
 // component steps through one recorded action at a time. See its own file for
 // why, and Backend/routes/jmeter.js for how it runs.
 import PerformanceModal from "./testrunner/PerformanceModal";
+import Dashboard from "./testrunner/Dashboard.jsx";
+import SideNav from "./testrunner/SideNav.jsx";
+import { LIFECYCLE, lifecycleOf } from "./testrunner/dashboardStats";
 // Self-healing locators: what to try once every recorded selector has gone
 // stale. Shared with the backend engine, which requires it straight from Node,
 // so the module is CommonJS — and the bundler will only hand out its default
@@ -2107,7 +2116,7 @@ function RemotePane({
   );
 }
 
-function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, selfHeal, autoPlay, onAutoDone, headless, browser, onBrowser, device, onDevice, suiteId, suitePath, dataSet, onDefineVar, initialEngine, initialApp, initialUdid, initialApiOnly, refusal }) {
+function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, selfHeal, autoPlay, onAutoDone, headless, browser, onBrowser, device, onDevice, suiteId, suitePath, dataSet, onDefineVar, initialEngine, initialApp, initialUdid, initialApiOnly, initialSideView, refusal }) {
   // No useBranding here: the palette's mark is drawn and its name is fixed, so
   // the recorder no longer subscribes to the branding store. The top bar still
   // does — see TestRunner below.
@@ -2328,7 +2337,9 @@ function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, s
   // ---- the generated test --------------------------------------------------
   // Which half of the right-hand panel is showing: the recorded steps, or the
   // test code they generate.
-  const [sideView, setSideView] = useState("steps");
+  // Opens on the code for a test generated from a story, whose page objects
+  // are what there is to review; on the steps everywhere else.
+  const [sideView, setSideView] = useState(initialSideView || "steps");
 
   // The recording as it stands right now, in the shape the generators take. Not
   // saved and not persisted — this is the draft in the recorder, so the code
@@ -4796,6 +4807,12 @@ export default function TestRunner() {
   // against — a mobile test needs a device and an installed app first.
   const [newTest, setNewTest] = useState(null); // { suiteId } | null
   const [selectedId, setSelectedId] = useState(() => loadRecorded()[0]?.id || null);
+  // Which main view the left nav has on show. The dashboard is the landing
+  // view; the explorer is the Project › Suite tree beside the selected test.
+  const [view, setView] = useState("dashboard"); // dashboard | explorer
+  // Lifted out of UserMenu so the nav's Settings link can open the same modal.
+  // false when closed, otherwise the section to open on ("account" for Profile).
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [runs, setRuns] = useState(loadRuns); // testId -> playback reports, newest first
   const [runIdx, setRunIdx] = useState(0); // which run of the selected test is on show
   const [notice, setNotice] = useState(null); // storage / import-export feedback
@@ -4806,6 +4823,11 @@ export default function TestRunner() {
   const [browser, setBrowser] = useState(loadBrowser); // real-browser engine only
   const [device, setDevice] = useState(loadDevice); // real-browser engine only
   const [queue, setQueue] = useState([]); // test ids waiting to run in a suite pass
+  // The suite pass `queue` belongs to: { id, label, size, source }. Stamped on
+  // each report the pass produces, so the dashboard can show the pass as one
+  // execution. Kept after the queue drains, because the last test is still
+  // running then; the next pass replaces it.
+  const [batch, setBatch] = useState(null);
   // `themeChoice` is what the settings control shows selected -- possibly
   // "auto" -- and `theme` is what the runner paints.
   const { choice: themeChoice, theme, setTheme: applyTheme } = useAppTheme();
@@ -5030,6 +5052,10 @@ export default function TestRunner() {
     return at ? `${at.project.name} › ${at.suite.name}` : null;
   };
 
+  // Memoised so the dashboard's per-suite figures are not recounted on every render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const suiteNameOf = useCallback((suiteId) => suitePathOf(suiteId) || "Unfiled", [suiteIndex]);
+
   const testsInSuite = (suiteId) => recorded.filter((t) => t.suiteId === suiteId);
   const testsInProject = (p) => p.suites.flatMap((s) => testsInSuite(s.id));
   const isUnfiled = (t) => !t.suiteId || !suiteIndex.has(t.suiteId);
@@ -5230,9 +5256,11 @@ export default function TestRunner() {
     saveProjects(list);
   };
 
-  // Run a set of tests through the existing suite queue, in listed order.
-  const runTests = (tests) => {
+  // Run a set of tests through the existing suite queue, in listed order, as
+  // one batch named `label`.
+  const runTests = (tests, label, source = "Manual") => {
     if (!tests.length || recorder || queue.length) return;
+    setBatch({ id: `batch-${Date.now()}`, label, size: tests.length, source });
     setQueue(tests.map((t) => t.id));
   };
 
@@ -5380,7 +5408,7 @@ export default function TestRunner() {
       // the next window is measured from the start of the run, not the end.
       const all = schedules[ALL_TESTS_ID];
       if (all?.enabled && all.nextRunAt && all.nextRunAt <= now && recorded.length) {
-        setQueue(recorded.map((t) => t.id));
+        runTests(recorded, "All tests", "Scheduled");
         saveSchedules({ ...schedules, [ALL_TESTS_ID]: { ...all, nextRunAt: computeNextRun(all) } });
         return;
       }
@@ -5614,6 +5642,8 @@ export default function TestRunner() {
     setNotice(persistRecorded(next));
     setRecorded(next);
     setSelectedId(t.id);
+    // A test just saved is what you want to look at, even from the dashboard.
+    setView("explorer");
     revealTest(next, t);
     setRecorder(null);
   };
@@ -5625,8 +5655,12 @@ export default function TestRunner() {
   // Owner is deliberately untouched here. Tagging somebody else's test is not
   // taking it over, and saveRecordedTest's rule (an existing owner always wins)
   // would say the same thing.
-  const setTestTags = (id, tags) => {
-    const next = recorded.map((r) => (r.id === id ? { ...r, tags } : r));
+  const setTestTags = (id, tags) => updateTest(id, { tags });
+  // Lifecycle status is metadata in the same sense as tags, so it is written
+  // straight through the same way.
+  const setTestLifecycle = (id, lifecycle) => updateTest(id, { lifecycle });
+  const updateTest = (id, patch) => {
+    const next = recorded.map((r) => (r.id === id ? { ...r, ...patch } : r));
     setNotice(persistRecorded(next));
     setRecorded(next);
   };
@@ -5704,7 +5738,10 @@ export default function TestRunner() {
   };
 
   const deleteRecordedTest = (id) => deleteRecordedTests([id]);
-  const recordRun = (testId, report, shots) => {
+  const recordRun = (testId, rawReport, shots) => {
+    // Only a run the suite queue launched belongs to the batch; a test opened
+    // and played by hand mid-way is its own execution.
+    const report = recorder && recorder.queued && batch ? { ...rawReport, batch } : rawReport;
     setRuns((prev) => {
       // Newest first, oldest evicted. Prepending rather than appending keeps
       // "the last run" at a fixed index no matter how deep the history is.
@@ -5996,7 +6033,7 @@ export default function TestRunner() {
           style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon, display: "none" }}
           onClick={() => setNavOpen((o) => !o)}
           aria-expanded={navOpen}
-          aria-controls="tr-actions"
+          aria-controls="tr-sidenav"
           aria-label={navOpen ? "Close menu" : "Open menu"}
         >
           <Icon size={18}>
@@ -6056,7 +6093,7 @@ export default function TestRunner() {
           >
             <span style={S.recDotSm} /> + New Test
           </button> */}
-          {current && (
+          {view === "explorer" && current && (
             <>
               {/* <button
                 style={{ ...S.btn, ...S.btnRun }}
@@ -6074,76 +6111,6 @@ export default function TestRunner() {
               </button>
             </>
           )}
-          {/* Appearance and headed/headless are preferences, not actions — they
-              live in User Settings (the account menu) rather than taking up top
-              bar beside the things you do to a test. */}
-          {/* Beside the things you do to a test rather than in User Settings:
-              test data is an input to a run, not a preference about the runner. */}
-          {/* Beside TDM because the two are the same kind of thing: what goes
-              into a run, and what came out of one. The count is the headline —
-              a number in red here is the reason you would open it. */}
-          {/* Corporate only. Not disabled-with-a-reason like the plan-gated
-              controls: this is not a feature an individual account is missing,
-              it is a view of an organisation that does not exist for them —
-              and a permanently greyed "Team" would imply otherwise. */}
-          {corporate && (
-            <button
-              style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon, ...S.btnCorporate }}
-              onClick={() => setTeamOpen(true)}
-              title="Your team: the seats, what they have recorded, and what they have been doing"
-            >
-              <UsersIcon size={14} /> Team
-            </button>
-          )}
-          <button
-            style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon, opacity: recorded.length ? 1 : 0.4 }}
-            disabled={!recorded.length}
-            onClick={() => setReportsOpen(true)}
-            title="Run history across every test — what is failing, what is flaky, what has never run"
-          >
-            <ChartIcon size={14} /> Reports
-            {failingCount > 0 && (
-              <span style={{ color: "var(--tr-rec)", fontWeight: 800 }}>{failingCount}</span>
-            )}
-          </button>
-          <button
-            style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon }}
-            onClick={() => setPerfOpen(true)}
-            title="Load-test a URL with JMeter — threads, ramp-up and loops, no code"
-          >
-            <Icon size={14}><path d="M3 17l6-6 4 4 8-8" /><path d="M17 7h4v4" /></Icon> Performance
-          </button>
-          <button
-            style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon, opacity: refusal("data") ? 0.4 : 1 }}
-            disabled={!!refusal("data")}
-            onClick={() => setDataOpen(true)}
-            title={
-              refusal("data") ||
-              "Named values your tests use instead of hard-coded text — logins, emails, dates"
-            }
-          >
-            <DatabaseIcon size={14} /> TDM
-            {testData.sets.length > 0 && (
-              <span style={{ color: "var(--tr-muted)", fontWeight: 700 }}>
-                {setFor(testData, {})?.name}
-              </span>
-            )}
-          </button>
-          <button
-            style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon, opacity: recorded.length ? 1 : 0.4 }}
-            disabled={!recorded.length}
-            onClick={exportTests}
-            title="Save all projects, suites and recorded tests to a JSON file"
-          >
-            <DownloadIcon size={14} /> Export
-          </button>
-          <button
-            style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon }}
-            onClick={() => importRef.current && importRef.current.click()}
-            title="Load tests from a previously exported JSON file"
-          >
-            <UploadIcon size={14} /> Import
-          </button>
           <input
             ref={importRef}
             type="file"
@@ -6182,6 +6149,8 @@ export default function TestRunner() {
             device={device}
             onDevice={applyDevice}
             onCicd={() => setCicdOpen(true)}
+            settingsOpen={settingsOpen}
+            onSettingsOpen={setSettingsOpen}
           />
       </header>
 
@@ -6197,11 +6166,136 @@ export default function TestRunner() {
       )}
 
       <div className="tr-body" style={S.body}>
+        <SideNav
+          open={navOpen}
+          onNavigate={() => setNavOpen(false)}
+          groups={[
+            {
+              title: "Test Automation",
+              items: [
+                {
+                  key: "dashboard",
+                  label: "Dashboard",
+                  icon: <Icon size={15}><rect x="3" y="3" width="7" height="9" /><rect x="14" y="3" width="7" height="5" /><rect x="14" y="12" width="7" height="9" /><rect x="3" y="16" width="7" height="5" /></Icon>,
+                  active: view === "dashboard",
+                  hint: "The workspace at a glance: pass/fail, test status, trend and recent executions",
+                  onClick: () => setView("dashboard"),
+                },
+                {
+                  key: "explorer",
+                  label: "Test Explorer",
+                  icon: <LayersIcon size={15} />,
+                  active: view === "explorer",
+                  hint: "Projects, suites and test cases, and the selected test's steps and runs",
+                  onClick: () => setView("explorer"),
+                },
+                {
+                  key: "cicd",
+                  label: "CI/CD Pipelines",
+                  icon: <PipelineIcon size={15} />,
+                  hint: "Generate a pipeline that runs your suite in CI, or schedule it here",
+                  onClick: () => setCicdOpen(true),
+                },
+                {
+                  key: "results",
+                  label: "Results",
+                  icon: <ChartIcon size={15} />,
+                  disabled: !recorded.length,
+                  hint: "Run history across every test: what is failing, what is flaky, what has never run",
+                  badge: failingCount > 0 ? <span style={{ color: "var(--tr-rec)", fontWeight: 800 }}>{failingCount}</span> : null,
+                  onClick: () => setReportsOpen(true),
+                },
+                {
+                  key: "performance",
+                  label: "Performance",
+                  icon: <Icon size={15}><path d="M3 17l6-6 4 4 8-8" /><path d="M17 7h4v4" /></Icon>,
+                  hint: "Load-test a URL with JMeter: threads, ramp-up and loops, no code",
+                  onClick: () => setPerfOpen(true),
+                },
+              ],
+            },
+            {
+              title: "Test Management",
+              items: [
+                {
+                  key: "data",
+                  label: "Test Data",
+                  icon: <DatabaseIcon size={15} />,
+                  disabled: !!refusal("data"),
+                  hint: refusal("data") || "Named values your tests use instead of hard-coded text: logins, emails, dates",
+                  onClick: () => setDataOpen(true),
+                },
+              ],
+            },
+            {
+              title: "Agents",
+              items: [
+                {
+                  key: "aigen",
+                  label: "AI Test Gen",
+                  icon: <WandIcon size={15} />,
+                  hint: "Generate a test case from a user story",
+                  // Into the suite you are looking at, else Unfiled.
+                  onClick: () =>
+                    setNewTest({
+                      suiteId: current && suiteIndex.has(current.suiteId) ? current.suiteId : null,
+                      how: "story",
+                    }),
+                },
+              ],
+            },
+            {
+              title: "Project",
+              items: [
+                {
+                  key: "export",
+                  label: "Export",
+                  icon: <DownloadIcon size={15} />,
+                  disabled: !recorded.length,
+                  hint: "Save all projects, suites and recorded tests to a JSON file",
+                  onClick: exportTests,
+                },
+                {
+                  key: "import",
+                  label: "Import",
+                  icon: <UploadIcon size={15} />,
+                  hint: "Load tests from a previously exported JSON file",
+                  onClick: () => importRef.current && importRef.current.click(),
+                },
+                // Corporate only, and absent rather than disabled otherwise: it is
+                // a view of an organisation that does not exist for an individual.
+                ...(corporate
+                  ? [
+                      {
+                        key: "team",
+                        label: "Team",
+                        icon: <UsersIcon size={15} />,
+                        hint: "Your team: the seats, what they have recorded, and what they have been doing",
+                        onClick: () => setTeamOpen(true),
+                      },
+                    ]
+                  : []),
+              ],
+            },
+            {
+              title: "Viewer",
+              items: [
+                {
+                  key: "settings",
+                  label: "Settings",
+                  icon: <GearIcon size={15} />,
+                  hint: "Appearance, headed or headless runs, self-healing, browser",
+                  onClick: () => setSettingsOpen("preferences"),
+                },
+              ],
+            },
+          ]}
+        />
         {/* Sidebar: the Project › Suite › Test case tree. Collapsible, so a
             wide report can have the window. Hidden rather than unmounted:
             re-opening should put you back where you were in a long tree, and
             an unmounted <aside> loses its scroll position. */}
-        {!railOpen && (
+        {view === "explorer" && !railOpen && (
           <RailStub
             projects={projects.length}
             tests={recorded.length}
@@ -6210,7 +6304,7 @@ export default function TestRunner() {
         )}
         <aside
           className="tr-sidebar"
-          style={{ ...S.sidebar, display: railOpen ? "block" : "none" }}
+          style={{ ...S.sidebar, display: view === "explorer" && railOpen ? "block" : "none" }}
           // Leaving the rail entirely drops the insertion marker. Rows keep
           // re-asserting it on dragover, so this only fires when there is
           // genuinely nothing under the pointer any more.
@@ -6321,7 +6415,7 @@ export default function TestRunner() {
                     disabled={!projectTests.length || !!recorder || queue.length > 0}
                     onClick={(e) => {
                       e.stopPropagation();
-                      runTests(projectTests);
+                      runTests(projectTests, project.name);
                     }}
                     title={`Run every test case in "${project.name}"`}
                     aria-label={`Run every test case in project ${project.name}`}
@@ -6424,7 +6518,7 @@ export default function TestRunner() {
                               disabled={!suiteTests.length || !!recorder || queue.length > 0}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                runTests(suiteTests);
+                                runTests(suiteTests, suitePathOf(suite.id) || suite.name);
                               }}
                               title={`Run every test case in "${suite.name}"`}
                               aria-label={`Run every test case in suite ${suite.name}`}
@@ -6488,7 +6582,7 @@ export default function TestRunner() {
                   disabled={!!recorder || queue.length > 0}
                   onClick={(e) => {
                     e.stopPropagation();
-                    runTests(unfiled);
+                    runTests(unfiled, "Unfiled");
                   }}
                   title="Run every unfiled test case"
                   aria-label="Run every unfiled test case"
@@ -6506,7 +6600,17 @@ export default function TestRunner() {
 
         {/* Center: the selected test's steps */}
         <main className={`tr-main${detailOpen ? "" : " is-collapsed"}`} style={S.main}>
-          {!recorded.length ? (
+          {view === "dashboard" ? (
+            <Dashboard
+              tests={recorded}
+              runs={runs}
+              suiteNameOf={suiteNameOf}
+              projectCount={projects.length}
+              suiteCount={projects.reduce((n, p) => n + p.suites.length, 0)}
+              activeBatchId={batch && (queue.length || (recorder && recorder.queued)) ? batch.id : null}
+              onOpenReports={() => setReportsOpen(true)}
+            />
+          ) : !recorded.length ? (
             <StorageDiagnostics onRecover={recoverTests} />
           ) : !current ? (
             <div style={S.emptyState}>
@@ -6575,6 +6679,31 @@ export default function TestRunner() {
                   className="tr-collapsible"
                   style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}
                 >
+                  <label
+                    style={S.dataSetPill}
+                    title="Where this test is in its life: Active, In Review, Draft or Deprecated"
+                  >
+                    <span
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: 4,
+                        background: LIFECYCLE.find((l) => l.value === lifecycleOf(current)).color,
+                      }}
+                    />
+                    <select
+                      value={lifecycleOf(current)}
+                      onChange={(e) => setTestLifecycle(current.id, e.target.value)}
+                      style={S.dataSetSelect}
+                      aria-label="Lifecycle status of this test case"
+                    >
+                      {LIFECYCLE.map((l) => (
+                        <option key={l.value} value={l.value}>
+                          {l.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <TagEditor
                     tags={tagsOf(current)}
                     onChange={(next) => setTestTags(current.id, next)}
@@ -6622,6 +6751,7 @@ export default function TestRunner() {
           mobileBlocked={refusal("android")}
           apiBlocked={refusal("apitesting")}
           suitePath={suitePathOf(newTest.suiteId)}
+          initialHow={newTest.how}
           onCancel={() => setNewTest(null)}
           onStart={({ engine, app, udid, apiOnly }) => {
             setNewTest(null);
@@ -6634,6 +6764,26 @@ export default function TestRunner() {
               udid,
               apiOnly,
             });
+          }}
+          // A generated test is filed straight away, like a saved recording,
+          // then opened in the recorder on its code view: the page objects it
+          // exports are the first thing worth reading, and running it is one
+          // click from there.
+          onGenerated={(draft) => {
+            const test = {
+              id: `rec-${Date.now()}`,
+              name: draft.name,
+              tags: draft.tags,
+              steps: draft.steps,
+              startUrl: draft.startUrl,
+              // A mobile test says so, as a recorded one does: export and replay
+              // both choose their engine from it.
+              ...(draft.engine ? { engine: draft.engine, platform: draft.platform } : {}),
+              suiteId: newTest.suiteId || null,
+            };
+            setNewTest(null);
+            saveRecordedTest(test);
+            setRecorder({ mode: "record", test, sideView: "code", udid: draft.udid || null });
           }}
         />
       )}
@@ -6648,6 +6798,7 @@ export default function TestRunner() {
           initialApp={recorder.app}
           initialUdid={recorder.udid}
           initialApiOnly={recorder.apiOnly}
+          initialSideView={recorder.sideView}
           suitePath={suitePathOf(recorder.test ? recorder.test.suiteId : recorder.suiteId)}
           onSave={saveRecordedTest}
           onRunComplete={recordRun}
@@ -6687,7 +6838,7 @@ export default function TestRunner() {
           blocked={refusal("extent")}
           // The tree already knows how to name a suite; the modal borrows it
           // rather than walking projects a second time and disagreeing.
-          suiteNameOf={(suiteId) => suitePathOf(suiteId) || "Unfiled"}
+          suiteNameOf={suiteNameOf}
           onOpenTest={setSelectedId}
           onClose={() => setReportsOpen(false)}
         />
@@ -6705,7 +6856,7 @@ export default function TestRunner() {
             schedule: schedules[ALL_TESTS_ID],
             onPreset: (presetId) => setSchedule(ALL_TESTS_ID, presetId),
             onTime: (time) => setScheduleTime(ALL_TESTS_ID, time),
-            onRunAll: () => setQueue(recorded.map((t) => t.id)),
+            onRunAll: () => runTests(recorded, "All tests"),
             onStop: () => setQueue([]),
             total: recorded.length,
             remaining: queue.length,
@@ -7229,8 +7380,355 @@ function DeviceStarter({ caps, onStarted }) {
   );
 }
 
-function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart }) {
+// ---- user story -> test ---------------------------------------------------
+// The fourth way to start a test: describe it instead of recording it.
+//
+// The server opens the start page in a real browser first and lets Claude use
+// only elements that are actually there, by the recorder's own selectors, so a
+// generated step is indistinguishable from a recorded one. The result is shown
+// here before anything is saved, because a generated test is a draft: what it
+// guessed, what it left out and what it does not cover are things to read
+// before it lands in a suite, not discover on its first red run.
+const STORY_FIELD = {
+  width: "100%",
+  boxSizing: "border-box",
+  background: "var(--tr-sunken)",
+  color: "var(--tr-text)",
+  border: "1px solid var(--tr-border-strong)",
+  borderRadius: 8,
+  padding: "8px 10px",
+  fontSize: 13,
+  fontFamily: "inherit",
+  lineHeight: 1.5,
+};
+
+// What differs between the three kinds of generated test, as far as the panel
+// is concerned: what grounds it and what to call the thing that can be guessed.
+// One table rather than a branch per kind in the markup, so a fourth kind is a
+// row, not a hunt through the JSX.
+const STORY_KIND = {
+  web: {
+    placeholder:
+      "As a registered user, I want to sign in with my email and password so that I land on my dashboard.\n\n" +
+      "Acceptance criteria:\n- A correct email and password opens the dashboard\n- The dashboard greets me by name",
+    grounded: (r) => `Selectors taken from ${r.inventorySize} elements found on the start page.`,
+    ungrounded: "Not checked against a live page",
+    noun: "selector",
+    guessed: "Guessed, on pages after the first",
+    exported: "page objects plus a spec",
+  },
+  api: {
+    placeholder:
+      "As an API client, I want to sign in and fetch my orders so that I can show them.\n\n" +
+      "Acceptance criteria:\n- POST /auth/login with valid credentials returns a token\n- GET /orders with that token returns my orders",
+    grounded: (r) => `Endpoints checked against ${r.specPaths} paths in the OpenAPI document.`,
+    ungrounded: "Not checked against an OpenAPI document",
+    noun: "endpoint",
+    guessed: "Not in the OpenAPI document",
+    exported: "Playwright request calls",
+  },
+  mobile: {
+    placeholder:
+      "As a user, I want to turn on Wi-Fi from Settings so that I can get online.\n\n" +
+      "Acceptance criteria:\n- Network & internet opens\n- The Wi-Fi switch can be turned on",
+    grounded: (r) => `Locators taken from ${r.inventorySize} elements on the app's first screen.`,
+    ungrounded: "Not checked against the app",
+    noun: "locator",
+    guessed: "Guessed, on screens after the first",
+    exported: "screen objects plus a spec",
+  },
+};
+
+/**
+ * The story form, the generated draft, and the button that files it.
+ *
+ * @param {"web"|"api"|"mobile"} kind what the test is for; chooses the fields.
+ * @param {{app: string, udid: string|null}} mobileTarget the device and app
+ *   chosen above, for a mobile test. Generating needs the app; the device is
+ *   what lets its first screen be read.
+ * @param {(stage: string|null) => void} onBusy tells the dialog a request is in
+ *   flight, so Escape and a backdrop click do not throw away a paid-for answer.
+ * @param {() => void} onCancel closes the dialog.
+ * @param {(draft: object) => void} onOpen saves the draft as a test and opens it
+ *   in the recorder.
+ */
+function StoryTestPanel({ kind, mobileTarget, onBusy, onCancel, onOpen }) {
+  const cfg = STORY_KIND[kind];
+  const [story, setStory] = useState("");
+  const [start, setStart] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [specUrl, setSpecUrl] = useState("");
+  const [specFile, setSpecFile] = useState(null); // { name, text }
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const [result, setResult] = useState(null);
+
+  // Same StrictMode-safe guard as the dialog: a generation can take a while,
+  // and the dialog may be gone by the time it answers.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  // A draft belongs to the kind it was written for; switching kind must not
+  // offer to save a web test as a mobile one.
+  useEffect(() => {
+    setResult(null);
+    setErr(null);
+  }, [kind]);
+
+  const page = startPageOf(start, window.location.origin);
+  const badStart = kind === "web" && !!start.trim() && !page;
+  const needsApp = kind === "mobile" && !(mobileTarget && mobileTarget.app);
+  const canGenerate = !!story.trim() && !busy && !badStart && !needsApp;
+
+  // Read in the browser and sent as text: the server never sees a path on this
+  // machine, and a YAML or JSON document is text either way.
+  const pickSpec = (file) => {
+    if (!file) return setSpecFile(null);
+    const reader = new FileReader();
+    reader.onload = () => setSpecFile({ name: file.name, text: String(reader.result || "") });
+    reader.onerror = () => setErr(`Could not read ${file.name}.`);
+    reader.readAsText(file);
+  };
+
+  const inputFor = () => {
+    if (kind === "api") {
+      return {
+        story,
+        baseUrl: baseUrl.trim(),
+        ...(specFile ? { specText: specFile.text } : specUrl.trim() ? { specUrl: specUrl.trim() } : {}),
+      };
+    }
+    if (kind === "mobile") return { story, app: mobileTarget.app, udid: mobileTarget.udid };
+    return { story, ...(page || {}) };
+  };
+
+  const generate = async () => {
+    setBusy(true);
+    setErr(null);
+    setResult(null);
+    onBusy("Writing the test…");
+    try {
+      const r = await generateTestFromStory(kind, inputFor());
+      if (!alive.current) return;
+      if (!r.steps || !r.steps.length) {
+        throw new Error("No runnable steps came back. Say what is done and what is expected in the story, and try again.");
+      }
+      setResult(r);
+    } catch (e) {
+      if (alive.current) setErr(e.message);
+    } finally {
+      if (alive.current) {
+        setBusy(false);
+        onBusy(null);
+      }
+    }
+  };
+
+  // What the saved test needs beyond its steps, per kind: where it starts, and
+  // for mobile the engine and device it was written against.
+  const draftOf = (r) => {
+    const base = { name: r.name, tags: r.tags, steps: r.steps };
+    if (kind === "mobile") {
+      return { ...base, startUrl: mobileTarget.app, engine: "mobile", platform: "Android", udid: mobileTarget.udid };
+    }
+    if (kind === "api") return { ...base, startUrl: "" };
+    return { ...base, startUrl: page ? page.startPath : "" };
+  };
+
+  const guessed = result ? result.steps.filter((st) => st.unverified).map((st) => st.label) : [];
+  const hint = { fontSize: 11, color: "var(--tr-dim)", lineHeight: 1.5 };
+  const field = (label, control, help) => (
+    <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <span style={REC.tagBarLabel}>{label}</span>
+      {control}
+      {help && <span style={hint}>{help}</span>}
+    </label>
+  );
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {field(
+        "USER STORY",
+        <textarea
+          value={story}
+          onChange={(e) => setStory(e.target.value)}
+          disabled={busy}
+          rows={7}
+          placeholder={cfg.placeholder}
+          style={{ ...STORY_FIELD, resize: "vertical" }}
+        />,
+      )}
+
+      {kind === "web" &&
+        field(
+          "START PAGE",
+          <input
+            value={start}
+            onChange={(e) => setStart(e.target.value)}
+            disabled={busy}
+            placeholder="/login   or   https://staging.example.com/login"
+            style={STORY_FIELD}
+          />,
+          "Opened in a real browser first, so every step on this page uses an element that is actually there. Leave it empty and every selector is written from the story alone.",
+        )}
+
+      {kind === "api" && (
+        <>
+          {field(
+            "OPENAPI / SWAGGER",
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <input
+                value={specUrl}
+                onChange={(e) => setSpecUrl(e.target.value)}
+                disabled={busy || !!specFile}
+                placeholder="https://api.example.com/openapi.json"
+                style={STORY_FIELD}
+              />
+              <input
+                className="tr-file"
+                type="file"
+                accept=".json,.yaml,.yml,application/json,application/yaml,text/yaml"
+                disabled={busy}
+                onChange={(e) => pickSpec(e.target.files && e.target.files[0])}
+                style={{ fontSize: 12.5, color: "var(--tr-text-2)", maxWidth: "100%" }}
+              />
+            </div>,
+            specFile
+              ? `Using ${specFile.name}. Requests are checked against the paths it declares.`
+              : "A URL or a file (JSON or YAML). Requests are checked against the paths it declares; without one every endpoint is a guess.",
+          )}
+          {field(
+            "BASE URL",
+            <input
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              disabled={busy}
+              placeholder="https://api.example.com   (empty: this app's own server)"
+              style={STORY_FIELD}
+            />,
+          )}
+        </>
+      )}
+
+      {kind === "mobile" && (
+        <span style={hint}>
+          {needsApp
+            ? "Choose a device and an app above first: the test is written for that app."
+            : mobileTarget.udid
+              ? `The app opens on the chosen device first, so every step on its first screen uses an element that is actually there.`
+              : "No device is attached, so every locator is written from the story alone."}
+        </span>
+      )}
+
+      {badStart && (
+        <div style={{ ...S.dataWarn, margin: 0 }}>
+          <span>⚠</span>
+          <span>That start page is not an address that can be opened.</span>
+        </div>
+      )}
+      {busy && (
+        <div style={{ fontSize: 12, color: "var(--tr-info)", fontWeight: 700 }}>
+          ⏳ {kind === "api" ? "Reading the spec" : kind === "mobile" ? "Reading the app's screen" : "Reading the page"} and
+          writing the test — this can take a minute.
+        </div>
+      )}
+      {err && (
+        <div style={{ ...S.dataWarn, margin: 0, whiteSpace: "pre-wrap", alignItems: "flex-start" }}>
+          <span>⚠</span>
+          <span>{err}</span>
+        </div>
+      )}
+
+      {result && (
+        <div
+          style={{
+            border: "1px solid var(--tr-accent-line)",
+            background: "var(--tr-accent-bg)",
+            borderRadius: 10,
+            padding: "10px 12px",
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+            fontSize: 12.5,
+            lineHeight: 1.5,
+          }}
+        >
+          <div style={{ fontWeight: 800 }}>✓ {result.name}</div>
+          <div style={{ color: "var(--tr-soft)" }}>
+            {result.steps.length} step{result.steps.length === 1 ? "" : "s"}
+            {result.tags.length ? ` · ${result.tags.map(tagLabel).join(" ")}` : ""}
+            {` · exported as ${cfg.exported}`}
+          </div>
+          <div style={{ fontWeight: 600, color: result.grounded ? "var(--tr-accent)" : "var(--tr-rec)" }}>
+            {result.grounded
+              ? cfg.grounded(result)
+              : `${cfg.ungrounded}${result.groundNote ? ` (${result.groundNote})` : ""}. Every ${cfg.noun} is a guess.`}
+          </div>
+          {guessed.length > 0 && result.grounded && (
+            <div style={{ color: "var(--tr-soft)" }}>
+              {cfg.guessed}: {guessed.join(", ")}. Run the test and fix these
+              {kind === "api" ? "." : ", or let self-healing repair them."}
+            </div>
+          )}
+          {result.dropped.length > 0 && (
+            <div style={{ color: "var(--tr-soft)" }}>Left out: {result.dropped.join("; ")}.</div>
+          )}
+          {result.coverageNotes && (
+            <details>
+              <summary style={{ cursor: "pointer", fontWeight: 700 }}>Not covered by this test</summary>
+              <div style={{ whiteSpace: "pre-wrap", color: "var(--tr-soft)", marginTop: 4 }}>
+                {result.coverageNotes}
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4, flexWrap: "wrap" }}>
+        <button type="button" style={{ ...S.btn, ...S.btnGhost }} onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
+        {result && (
+          <button type="button" style={{ ...S.btn, ...S.btnGhost }} onClick={generate} disabled={!canGenerate}>
+            ↻ Regenerate
+          </button>
+        )}
+        <button
+          type="button"
+          style={{
+            ...S.btn,
+            ...S.btnAccent,
+            opacity: result || canGenerate ? 1 : 0.45,
+            cursor: result || canGenerate ? "pointer" : "not-allowed",
+          }}
+          disabled={result ? busy : !canGenerate}
+          onClick={() => (result ? onOpen(draftOf(result)) : generate())}
+          title={
+            result
+              ? "Save this test in the suite and open it in the Studio"
+              : needsApp
+                ? "Choose a device and an app first"
+                : "Write a test from this story"
+          }
+        >
+          {result ? "Save & open in Studio" : busy ? "Generating…" : "✨ Generate test"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart, onGenerated, initialHow }) {
   const [kind, setKind] = useState("web");
+  // How the test is created, a separate question from what it tests: record it
+  // by hand, or describe it and have it written. Kept per dialog, not per kind,
+  // so switching kinds does not silently flip it back.
+  const [how, setHow] = useState(initialHow || "record");
   const [caps, setCaps] = useState(null); // null until the backend answers
   const [udid, setUdid] = useState(null);
   // "upload" installs an APK from this machine; "installed" picks one already on
@@ -7323,10 +7821,11 @@ function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart
   const mobileReady = kind === "mobile" && caps && caps.available && !!pkg && !busy;
   const canStart = kind === "mobile" ? mobileReady : true;
 
-  // Order the three kinds cycle through and are focused in — matches the
-  // radios' visual order below.
+  // Order the kinds cycle through and are focused in — matches the radios'
+  // visual order below.
   const KIND_ORDER = ["web", "api", "mobile"];
   const kindBlocked = { web: null, api: apiBlocked, mobile: mobileBlocked };
+  const fromStory = how === "story";
 
   const start = () => {
     if (kind === "mobile") return onStart({ engine: "mobile", app: pkg, udid });
@@ -7362,8 +7861,8 @@ function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart
           <div
             role="radiogroup"
             aria-label="What are you testing?"
-            // Three options now: skip a blocked one rather than land the
-            // arrow key on a radio nobody can pick.
+            // Skip a blocked option rather than land the arrow key on a
+            // radio nobody can pick.
             onKeyDown={(e) => {
               if (!/^Arrow(Up|Down|Left|Right)$/.test(e.key)) return;
               e.preventDefault();
@@ -7410,6 +7909,29 @@ function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart
               onPick={setKind}
             />
           </div>
+
+          <div>
+            <div style={REC.tagBarLabel}>HOW</div>
+            <div role="radiogroup" aria-label="How to create the test" style={{ ...REC.pace, marginTop: 6 }}>
+              {[
+                { id: "record", label: "● Record" },
+                { id: "story", label: "✨ From a user story" },
+              ].map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={how === o.id}
+                  disabled={!!busy}
+                  onClick={() => setHow(o.id)}
+                  style={{ ...REC.paceBtn, ...(how === o.id ? REC.paceBtnActive : {}) }}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
 
           {kind === "mobile" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -7560,6 +8082,19 @@ function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart
             </div>
           )}
 
+          {/* After the mobile section, so a mobile story is written for the device
+              and app chosen there. It has its own footer: its main button changes
+              from Generate to Save as the draft arrives. */}
+          {fromStory && (
+            <StoryTestPanel
+              kind={kind}
+              mobileTarget={{ app: pkg, udid }}
+              onBusy={setBusy}
+              onCancel={onCancel}
+              onOpen={onGenerated}
+            />
+          )}
+          {!fromStory && (
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
             <button type="button" style={{ ...S.btn, ...S.btnGhost }} onClick={onCancel}>
               Cancel
@@ -7585,6 +8120,7 @@ function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart
               <span style={S.recDotSm} /> Start recording
             </button>
           </div>
+          )}
         </div>
       </div>
     </div>
@@ -9531,6 +10067,460 @@ function ActivityPanel({ blocked }) {
   );
 }
 
+/** A small status chip: green for ready, amber for needs attention. */
+function StatusPill({ ok, children }) {
+  return <span style={{ ...S.roleChip, ...(ok ? {} : S.pillWarn) }}>{children}</span>;
+}
+
+/** A panel's loading or error line, or null once there is data to show. */
+function loadState({ loading, error, data }) {
+  if (error) return <div style={{ ...S.dataWarn, margin: 0 }}><span>⚠</span><span>{error}</span></div>;
+  if (loading && !data) return <div style={S.setRowHint}>Loading…</div>;
+  return null;
+}
+
+/** LLM: which model generates tests, and whether the server can call it. */
+function LlmPanel() {
+  const info = useLoaded(getLlmInfo);
+  const d = info.data;
+  return (
+    loadState(info) || (
+      <div style={S.setGroup}>
+        <SettingRow name="Provider" hint="Who runs the model.">
+          <span style={S.setValue}>{d.provider}</span>
+        </SettingRow>
+        <SettingRow name="Model" hint="Used for every story-to-test generation.">
+          <span style={S.setValue}>{d.model}</span>
+        </SettingRow>
+        <SettingRow name="Reasoning effort" hint="Higher effort picks elements and endpoints more carefully, and takes longer.">
+          <span style={S.setValue}>{d.effort}</span>
+        </SettingRow>
+        <SettingRow
+          name="API key"
+          hint={d.configured ? "Set on the server. The key itself is never sent to the browser." : <>Set <code>ANTHROPIC_API_KEY</code> on the backend to turn on AI test generation.</>}
+        >
+          <StatusPill ok={d.configured}>{d.configured ? "Configured" : "Not configured"}</StatusPill>
+        </SettingRow>
+        <SettingRow name="Used for" hint={d.usedFor.join(". ") + "."} />
+      </div>
+    )
+  );
+}
+
+/** Connectors: each outside service, whether it is set up, and what it is for. */
+function ConnectorsPanel() {
+  const info = useLoaded(loadConnectors);
+  const d = info.data;
+  // Unknown (the status call failed) is shown as such, not as "not configured".
+  const pill = (ok) =>
+    ok == null ? <StatusPill ok={false}>Unavailable</StatusPill> : <StatusPill ok={ok}>{ok ? "Connected" : "Not configured"}</StatusPill>;
+  return (
+    loadState(info) || (
+      <div style={S.setGroup}>
+        <SettingRow name="Anthropic Claude" hint="Writes test cases and runnable tests from user stories. See LLM.">
+          {pill(d.claude)}
+        </SettingRow>
+        <SettingRow name="Qase" hint={<>Pushes generated test cases into your Qase projects. Needs <code>QASE_API_TOKEN</code> on the server.</>}>
+          {pill(d.qase)}
+        </SettingRow>
+        <SettingRow name="Google Sheets" hint="Syncs the app's collections to a spreadsheet, both ways.">
+          {pill(d.sheets)}
+        </SettingRow>
+      </div>
+    )
+  );
+}
+
+/**
+ * Config: the runner settings this browser holds, with export and import so
+ * the same setup can be carried to another browser or machine.
+ *
+ * Import goes through the same setters as the Preferences controls, so an
+ * imported value is validated and persisted exactly as a click would be.
+ */
+function ConfigPanel({ settings, apply, locked }) {
+  const [note, setNote] = useState(null);
+  const fileRef = useRef(null);
+  // No REACT_APP_API_URL means requests go to this site, which proxies them on.
+  const api = process.env.REACT_APP_API_URL || `Same site (${window.location.origin})`;
+  const label = { theme: "Theme", headless: "Playback window", selfHeal: "Self-healing", parallel: "Suite execution", browser: "Browser" };
+  const show = (k, v) =>
+    k === "headless" ? (v ? "Headless" : "Headed") : k === "selfHeal" ? (v ? "Heal" : "Strict") : k === "parallel" ? (v ? "Parallel" : "Sequential") : String(v);
+  const valid = {
+    theme: (v) => ["light", "dark", "auto"].includes(v),
+    headless: (v) => typeof v === "boolean",
+    selfHeal: (v) => typeof v === "boolean",
+    parallel: (v) => typeof v === "boolean",
+    browser: (v) => BROWSER_IDS.includes(v),
+  };
+
+  const exportConfig = () => {
+    const blob = new Blob([JSON.stringify({ kind: "testexpress-runner-config", version: 1, settings }, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "testexpress-config.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const importConfig = async (file) => {
+    try {
+      const parsed = JSON.parse(await file.text());
+      if (!parsed || parsed.kind !== "testexpress-runner-config" || typeof parsed.settings !== "object") {
+        throw new Error("This is not a TestExpress config file.");
+      }
+      // Unknown or out-of-range values are skipped rather than applied, so a
+      // hand-edited file cannot put the runner into a state its controls cannot show.
+      const present = Object.keys(valid).filter((k) => k in parsed.settings && valid[k](parsed.settings[k]));
+      // A setting the plan locks in Preferences stays locked here: importing a
+      // file must not be a way round the plan.
+      const blocked = present.filter((k) => locked[k] && parsed.settings[k] !== settings[k]);
+      const applied = present.filter((k) => !blocked.includes(k));
+      applied.forEach((k) => apply[k](parsed.settings[k]));
+      const skipped = blocked.length ? ` Skipped ${blocked.map((k) => label[k]).join(", ")}: not on your plan.` : "";
+      setNote({
+        ok: !blocked.length,
+        text: (applied.length ? `Imported ${applied.length} setting${applied.length === 1 ? "" : "s"}.` : "Nothing was imported.") + skipped,
+      });
+    } catch (err) {
+      setNote({ ok: false, text: err instanceof SyntaxError ? "That file is not valid JSON." : err.message });
+    }
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div style={S.setGroup}>
+        <SettingRow name="Backend" hint="Where this runner sends recordings, runs and AI requests.">
+          <span style={S.setValue}>{api}</span>
+        </SettingRow>
+        {Object.keys(label).map((k) => (
+          <SettingRow key={k} name={label[k]} hint="Change it in Preferences.">
+            <span style={S.setValue}>{show(k, settings[k])}</span>
+          </SettingRow>
+        ))}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, justifyContent: "flex-end" }}>
+        {note && (
+          <span role="status" style={{ fontSize: 12.5, fontWeight: 600, marginRight: "auto", color: note.ok ? "var(--tr-pass)" : "var(--tr-rec)" }}>
+            {note.text}
+          </span>
+        )}
+        <button type="button" style={{ ...S.btn, ...S.btnGhost }} onClick={() => fileRef.current && fileRef.current.click()}>
+          Import config
+        </button>
+        <button type="button" style={{ ...S.btn, ...S.btnAccent }} onClick={exportConfig}>
+          Export config
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="application/json,.json"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const f = e.target.files && e.target.files[0];
+            e.target.value = "";
+            if (f) importConfig(f);
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Browser Sessions: the live backend browsers, with a way to close one. */
+function SessionsPanel() {
+  const info = useLoaded(listBrowserSessions);
+  const [closing, setClosing] = useState(null);
+  const [error, setError] = useState(null);
+
+  const close = async (id) => {
+    setClosing(id);
+    setError(null);
+    try {
+      await closeBrowserSession(id);
+      info.reload();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setClosing(null);
+    }
+  };
+
+  const list = info.data ? info.data.sessions : [];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <span style={{ ...S.setRowHint, marginTop: 0, flex: 1 }}>
+          {info.data
+            ? `${list.length} open. Idle sessions close on their own after ${Math.round(info.data.idleTimeoutMs / 60_000)} minutes.`
+            : ""}
+        </span>
+        <button type="button" style={{ ...S.btn, ...S.btnGhost }} onClick={info.reload} disabled={info.loading}>
+          {info.loading ? "Refreshing…" : "Refresh"}
+        </button>
+      </div>
+      {loadState(info) ||
+        (list.length === 0 ? (
+          <div style={{ ...S.setGroup, ...S.setGroupPad }}>
+            <div style={S.setRowHint}>No browser sessions are open. One starts when you record or play a test.</div>
+          </div>
+        ) : (
+          <div style={S.setGroup}>
+            {list.map((x) => (
+              <SettingRow
+                key={x.id}
+                name={
+                  <span style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    {browserLabel(x.browser)}
+                    {x.deviceName && <span style={{ color: "var(--tr-dim)", fontWeight: 500 }}>· {x.deviceName}</span>}
+                    {x.recording && <StatusPill ok>Recording</StatusPill>}
+                    {x.headless && <span style={S.roleChip}>Headless</span>}
+                  </span>
+                }
+                hint={
+                  <>
+                    <span style={{ fontFamily: mono, wordBreak: "break-all" }}>{x.href || x.baseUrl}</span>
+                    <br />
+                    Started {ageLabel(Date.now() - x.createdAt)} ago · idle {ageLabel(x.idleMs)}
+                    {x.owner ? ` · ${x.owner}` : ""}
+                  </>
+                }
+              >
+                <button
+                  type="button"
+                  style={{ ...S.btn, ...S.btnGhost, color: "var(--tr-rec)", opacity: closing === x.id ? 0.5 : 1 }}
+                  disabled={closing === x.id}
+                  onClick={() => close(x.id)}
+                >
+                  {closing === x.id ? "Closing…" : "Close"}
+                </button>
+              </SettingRow>
+            ))}
+          </div>
+        ))}
+      {error && <div style={{ ...S.dataWarn, margin: 0 }}><span>⚠</span><span>{error}</span></div>}
+    </div>
+  );
+}
+
+/**
+ * The signed-in user's own details, editable: picture, name, phone and zip,
+ * plus an optional password change.
+ *
+ * Saved through PATCH /api/auth/me, which only ever touches the caller's own
+ * account. Email, role and plan are shown but not editable: email is the
+ * sign-in identity, role is an administrator's call, and the plan changes
+ * through checkout in Plan & billing.
+ *
+ * @param {{user: object|null}} props the signed-in user.
+ */
+function ProfileSection({ user }) {
+  const auth = useAuth() || {};
+  const fromUser = (u) => ({
+    firstName: u?.firstName || "",
+    lastName: u?.lastName || "",
+    phoneNumber: u?.phoneNumber || "",
+    zipCode: u?.zipCode || "",
+    profilePicture: u?.profilePicture || "",
+  });
+  const [form, setForm] = useState(() => fromUser(user));
+  const [pw, setPw] = useState({ currentPassword: "", newPassword: "", confirm: "" });
+  const [status, setStatus] = useState(null); // { ok: boolean, text: string }
+  const [saving, setSaving] = useState(false);
+
+  if (!user) return <div style={S.setRowHint}>Sign in to edit your profile.</div>;
+
+  const initial = fromUser(user);
+  const dirty =
+    Object.keys(initial).some((k) => initial[k] !== form[k]) || !!(pw.newPassword || pw.confirm || pw.currentPassword);
+  const field = (name) => ({
+    value: form[name],
+    onChange: (e) => {
+      const value = name === "phoneNumber" ? e.target.value.replace(/\D/g, "").slice(0, 10) : e.target.value;
+      setForm((f) => ({ ...f, [name]: value }));
+      setStatus(null);
+    },
+  });
+  const pwField = (name) => ({
+    type: "password",
+    value: pw[name],
+    autoComplete: name === "currentPassword" ? "current-password" : "new-password",
+    onChange: (e) => {
+      setPw((p) => ({ ...p, [name]: e.target.value }));
+      setStatus(null);
+    },
+  });
+
+  const pickPicture = (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    fileToAvatarDataUrl(file)
+      .then((profilePicture) => setForm((f) => ({ ...f, profilePicture })))
+      .catch(() => setStatus({ ok: false, text: "That file could not be read as an image." }));
+  };
+
+  const save = async (e) => {
+    e.preventDefault();
+    // The server validates all of this too; checking here only saves a round trip.
+    if (!form.firstName.trim() || !form.lastName.trim()) {
+      setStatus({ ok: false, text: "First and last name are required." });
+      return;
+    }
+    if (!/^[0-9]{10}$/.test(form.phoneNumber)) {
+      setStatus({ ok: false, text: "Phone number must be exactly 10 digits." });
+      return;
+    }
+    if (pw.newPassword || pw.confirm) {
+      if (pw.newPassword !== pw.confirm) {
+        setStatus({ ok: false, text: "The new passwords do not match." });
+        return;
+      }
+      if (user.authProvider !== "google" && !pw.currentPassword) {
+        setStatus({ ok: false, text: "Enter your current password to set a new one." });
+        return;
+      }
+    }
+    setSaving(true);
+    try {
+      const changes = {};
+      Object.keys(initial).forEach((k) => {
+        if (initial[k] !== form[k]) changes[k] = form[k];
+      });
+      if (pw.newPassword) Object.assign(changes, { currentPassword: pw.currentPassword, newPassword: pw.newPassword });
+      const saved = await updateMyProfile(changes);
+      if (auth.updateUser) auth.updateUser(saved);
+      setForm(fromUser(saved));
+      setPw({ currentPassword: "", newPassword: "", confirm: "" });
+      setStatus({ ok: true, text: "Profile saved." });
+    } catch (err) {
+      setStatus({ ok: false, text: err.message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const preview = { ...user, ...form };
+  return (
+    <form onSubmit={save} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div style={S.setGroup}>
+        <div style={{ ...S.setGroupRow, justifyContent: "flex-start", gap: 16 }}>
+          <span style={{ ...S.avatar, ...S.avatarKnown, cursor: "default", width: 64, height: 64 }}>
+            <AvatarFace user={preview} size={64} />
+          </span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 15, fontWeight: 700, color: "var(--tr-text)" }}>
+              {`${form.firstName} ${form.lastName}`.trim() || "Your name"}
+            </div>
+            <div style={{ fontSize: 12.5, color: "var(--tr-dim)", marginTop: 2 }}>{user.email}</div>
+            <div style={{ marginTop: 8, display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {user.role && <span style={S.roleChip}>{user.role}</span>}
+              {user.payment && <span style={S.roleChip}>{user.payment}</span>}
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <label style={{ ...S.btn, ...S.btnGhost, cursor: "pointer" }}>
+              Change photo
+              <input type="file" accept="image/*" onChange={pickPicture} style={{ display: "none" }} />
+            </label>
+            {form.profilePicture && (
+              <button type="button" style={{ ...S.btn, ...S.btnGhost }} onClick={() => setForm((f) => ({ ...f, profilePicture: "" }))}>
+                Remove
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ ...S.setGroup, ...S.setGroupPad }}>
+        <div style={S.setGroupTitle}>Personal details</div>
+        <div style={S.setFormGrid}>
+          <label style={S.setField}>
+            <span style={S.setLabel}>First name</span>
+            <input style={S.setInput} autoComplete="given-name" {...field("firstName")} />
+          </label>
+          <label style={S.setField}>
+            <span style={S.setLabel}>Last name</span>
+            <input style={S.setInput} autoComplete="family-name" {...field("lastName")} />
+          </label>
+          {/* The hint sits outside the label so the field is announced as "Email", with the hint as its description. */}
+          <div style={S.setField}>
+            <label htmlFor="tr-profile-email" style={S.setLabel}>Email</label>
+            <input
+              id="tr-profile-email"
+              style={{ ...S.setInput, ...S.setInputLocked }}
+              value={user.email || ""}
+              readOnly
+              aria-readonly="true"
+              aria-describedby="tr-profile-email-hint"
+            />
+            <span id="tr-profile-email-hint" style={S.setRowHint}>Your sign-in. Ask an administrator to change it.</span>
+          </div>
+          <label style={S.setField}>
+            <span style={S.setLabel}>Phone number</span>
+            <input style={S.setInput} inputMode="numeric" autoComplete="tel" maxLength={10} {...field("phoneNumber")} />
+          </label>
+          <label style={S.setField}>
+            <span style={S.setLabel}>Zip code</span>
+            <input style={S.setInput} autoComplete="postal-code" {...field("zipCode")} />
+          </label>
+        </div>
+      </div>
+
+      <div style={{ ...S.setGroup, ...S.setGroupPad }}>
+        <div style={S.setGroupTitle}>Change password</div>
+        <div style={{ ...S.setRowHint, marginTop: -6 }}>Leave these empty to keep your current password.</div>
+        <div style={S.setFormGrid}>
+          {user.authProvider !== "google" && (
+            <label style={S.setField}>
+              <span style={S.setLabel}>Current password</span>
+              <input style={S.setInput} {...pwField("currentPassword")} />
+            </label>
+          )}
+          <label style={S.setField}>
+            <span style={S.setLabel}>New password</span>
+            <input style={S.setInput} {...pwField("newPassword")} />
+          </label>
+          <label style={S.setField}>
+            <span style={S.setLabel}>Confirm new password</span>
+            <input style={S.setInput} {...pwField("confirm")} />
+          </label>
+        </div>
+      </div>
+
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 12 }}>
+        {status && (
+          <span role="status" style={{ fontSize: 12.5, fontWeight: 600, color: status.ok ? "var(--tr-pass)" : "var(--tr-rec)", marginRight: "auto" }}>
+            {status.text}
+          </span>
+        )}
+        <button
+          type="button"
+          style={{ ...S.btn, ...S.btnGhost, opacity: dirty && !saving ? 1 : 0.5 }}
+          disabled={!dirty || saving}
+          onClick={() => {
+            setForm(initial);
+            setPw({ currentPassword: "", newPassword: "", confirm: "" });
+            setStatus(null);
+          }}
+        >
+          Discard
+        </button>
+        <button
+          type="submit"
+          style={{ ...S.btn, ...S.btnAccent, opacity: dirty && !saving ? 1 : 0.5 }}
+          disabled={!dirty || saving}
+        >
+          {saving ? "Saving…" : "Save changes"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 /**
  * What this account is on, and how to change it.
  *
@@ -9590,9 +10580,7 @@ function PlanSection({ user }) {
             <span style={{ ...S.avatarPlan, marginLeft: 8 }}>{priceLabel(current)}</span>
           </div>
           <div style={S.setRowHint}>
-            The plan decides which capabilities this account may use — a control it does not
-            include is disabled rather than hidden, and says which plan carries it. Changing plan
-            takes effect as soon as the payment settles; there is nothing to sign out for.
+            Features outside your plan are shown disabled, with the plan that includes them.
           </div>
         </div>
       </div>
@@ -9657,11 +10645,13 @@ function UserSettingsModal({
   browser,
   onBrowser,
   onClose,
+  initialTab,
 }) {
   // Measured once per open. It only changes when tests are saved or deleted,
   // neither of which can happen while this is the front-most thing on screen.
   const bytes = useMemo(runnerBytes, []);
   const origin = useMemo(originStorage, []);
+  const [tab, setTab] = useState(initialTab || "account");
 
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
@@ -9687,11 +10677,249 @@ function UserSettingsModal({
           }}
           aria-pressed={active === o.value}
         >
-          <o.Glyph size={12} /> {o.label}
+          <o.Glyph size={o.glyphSize || 12} /> {o.label}
         </button>
       ))}
     </div>
   );
+
+  // One entry per tab: the rail lists them, the pane shows the picked one.
+  // Plan-gated sections stay listed and explain the refusal inside, so nobody
+  // is left unable to find out a feature exists.
+  const sections = [
+    {
+      id: "account",
+      label: "Account",
+      Glyph: UserIcon,
+      description: "Your details. Your name and email are stamped on every test you record.",
+      body: <ProfileSection user={user} />,
+    },
+    {
+      id: "preferences",
+      label: "Preferences",
+      Glyph: GearIcon,
+      description: "How the runner looks and how tests are played back. Saved in this browser.",
+      body: (
+        <div style={S.setGroup}>
+          <SettingRow
+            name="Theme"
+            hint={`Auto is dark from ${hourLabel(DARK_FROM_HOUR)} to ${hourLabel(DARK_UNTIL_HOUR)}${
+              themeChoice === "auto" ? `, ${theme} right now` : ""
+            }. The app under test keeps its own styling.`}
+          >
+            {segments(
+              [
+                { value: "light", label: "Light", Glyph: SunIcon },
+                { value: "dark", label: "Dark", Glyph: MoonIcon },
+                { value: "auto", label: "Auto", Glyph: ClockIcon },
+              ],
+              themeChoice,
+              onTheme,
+            )}
+          </SettingRow>
+          <SettingRow
+            name="Playback window"
+            hint="Headless hides the app frame and shows only a progress panel, useful for scheduled runs. Recording is always headed."
+          >
+            {segments(
+              [
+                { value: false, label: "Headed", Glyph: MonitorIcon },
+                { value: true, label: "Headless", Glyph: EyeOffIcon },
+              ],
+              headless,
+              onHeadless,
+            )}
+          </SettingRow>
+          <SettingRow
+            name="Self-healing locators"
+            hint="When no recorded selector matches, act on the one element a looser selector finds and save the repair to the test. Use Strict where locator changes must be reviewed."
+          >
+            {segments(
+              [
+                { value: true, label: "Heal", Glyph: WandIcon },
+                { value: false, label: "Strict", Glyph: LockIcon },
+              ],
+              selfHeal,
+              onSelfHeal,
+              refusal("heal"),
+            )}
+          </SettingRow>
+          <SettingRow
+            name="Browser"
+            hint={
+              <>
+                The engine the real-browser runner records and replays in. Add a missing one on the
+                backend with <code>npx playwright install</code>.
+              </>
+            }
+          >
+            {segments(
+              BROWSER_IDS.map((id) => ({
+                value: id,
+                label: browserLabel(id),
+                Glyph: browserIconFor(id),
+                // Logos carry detail a 12px line icon does not; at 12 they blur.
+                glyphSize: 18,
+              })),
+              browser,
+              onBrowser,
+              refusal("browsers"),
+            )}
+          </SettingRow>
+          <SettingRow
+            name="Suite execution"
+            hint={
+              // Said plainly: it sits beside preferences that DO change what
+              // Play does, and a reasonable person would assume this one does too.
+              <>
+                How generated CI pipelines run the exported specs. Choose Sequential when tests pass
+                alone but fail together. Play and Run here are always one test at a time.
+              </>
+            }
+          >
+            {segments(
+              [
+                { value: true, label: "Parallel", Glyph: ParallelIcon },
+                { value: false, label: "Sequential", Glyph: SequentialIcon },
+              ],
+              parallel,
+              onParallel,
+              refusal("cicd"),
+            )}
+          </SettingRow>
+        </div>
+      ),
+    },
+    {
+      id: "llm",
+      label: "LLM",
+      Glyph: WandIcon,
+      description: "The model that writes tests from user stories. Set on the server; shown here for reference.",
+      body: <LlmPanel />,
+    },
+    {
+      id: "skills",
+      label: "Skills",
+      Glyph: BeakerIcon,
+      description: "Reusable abilities the AI can apply when it generates and maintains tests.",
+      body: (
+        <div style={{ ...S.setGroup, ...S.setGroupPad, alignItems: "flex-start" }}>
+          <span style={{ ...S.roleChip, ...S.pillWarn }}>Coming soon</span>
+          <div style={S.setRowHint}>
+            Skills are not available yet. When they are, you will manage them here.
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "connectors",
+      label: "Connectors",
+      Glyph: GlobeIcon,
+      description: "Outside services the runner can talk to. Credentials live on the server, never in the browser.",
+      body: <ConnectorsPanel />,
+    },
+    {
+      id: "config",
+      label: "Config",
+      Glyph: FileCodeIcon,
+      description: "This browser's runner configuration, and a way to copy it to another browser.",
+      body: (
+        <ConfigPanel
+          settings={{ theme: themeChoice, headless, selfHeal, parallel, browser }}
+          apply={{ theme: onTheme, headless: onHeadless, selfHeal: onSelfHeal, parallel: onParallel, browser: onBrowser }}
+          locked={{ selfHeal: refusal("heal"), parallel: refusal("cicd"), browser: refusal("browsers") }}
+        />
+      ),
+    },
+    {
+      id: "sessions",
+      label: "Browser Sessions",
+      Glyph: MonitorIcon,
+      description: "Browsers the backend has open for your recordings and playbacks.",
+      body: <SessionsPanel />,
+    },
+    {
+      id: "plan",
+      label: "Plan & billing",
+      Glyph: LayersIcon,
+      description: "Your plan decides which features this account can use. Upgrades apply as soon as payment settles.",
+      body: (
+        <div style={{ ...S.setGroup, ...S.setGroupPad }}>
+          <PlanSection user={user} />
+        </div>
+      ),
+    },
+    {
+      id: "team",
+      label: "Team",
+      Glyph: UsersIcon,
+      description: "The people sharing this workspace.",
+      body: (
+        <div style={{ ...S.setGroup, ...S.setGroupPad }}>
+          <TeamPanel blocked={refusal("team")} />
+        </div>
+      ),
+    },
+    {
+      id: "tokens",
+      label: "API tokens",
+      Glyph: LockIcon,
+      description: "Tokens that let scripts and CI call TestExpress on your behalf.",
+      body: (
+        <div style={{ ...S.setGroup, ...S.setGroupPad }}>
+          <TokensPanel blocked={refusal("apitokens")} />
+        </div>
+      ),
+    },
+    {
+      id: "activity",
+      label: "Activity",
+      Glyph: HistoryIcon,
+      description: "What this account and its team have done, newest first.",
+      body: (
+        <div style={{ ...S.setGroup, ...S.setGroupPad }}>
+          <ActivityPanel blocked={refusal("audit")} />
+        </div>
+      ),
+    },
+    {
+      id: "storage",
+      label: "Storage",
+      Glyph: DatabaseIcon,
+      description: "Tests, projects, reports and schedules live in this browser. Export them to move or back them up.",
+      body: (
+        <div style={S.setGroup}>
+          <SettingRow
+            name="Runner data"
+            hint="Failure screenshots are stored separately and not counted here."
+          >
+            <span style={S.setValue}>{fmtBytes(bytes)}</span>
+          </SettingRow>
+          {/* The quota belongs to the whole origin, so what stops a recording
+              saving is often something else entirely. Naming the largest entry
+              turns "storage is full" from a dead end into something to act on. */}
+          {origin && (
+            <SettingRow
+              name="This site, in total"
+              hint={
+                origin.biggest ? (
+                  <>
+                    Of roughly 5 MB. Largest entry: <code style={{ fontFamily: mono }}>{origin.biggest.key}</code> at{" "}
+                    {fmtBytes(origin.biggest.bytes)}.
+                  </>
+                ) : (
+                  "Of roughly 5 MB."
+                )
+              }
+            >
+              <span style={S.setValue}>{fmtBytes(origin.total)}</span>
+            </SettingRow>
+          )}
+        </div>
+      ),
+    },
+  ];
+  const active = sections.find((x) => x.id === tab) || sections[0];
 
   return (
     <div
@@ -9700,216 +10928,63 @@ function UserSettingsModal({
       // backdrop counts.
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div style={S.setCard} role="dialog" aria-modal="true" aria-label="User settings">
-        <div style={S.setHead}>
-          <GearIcon size={15} />
-          <span style={S.setTitle}>User Settings</span>
+      <div style={S.setCardWide} role="dialog" aria-modal="true" aria-label="User settings">
+        <div style={{ ...S.setHead, padding: "16px 20px", borderBottom: "1px solid var(--tr-border)" }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={S.setTitle}>Settings</div>
+            <div style={{ fontSize: 12, color: "var(--tr-dim)", marginTop: 2 }}>
+              Manage your account, preferences and plan
+            </div>
+          </div>
           <button onClick={onClose} style={S.setClose} title="Close" aria-label="Close settings" autoFocus>
             <XIcon size={13} />
           </button>
         </div>
 
-        <div style={S.setBody}>
-          <section style={S.setSection}>
-            <div style={S.setSectionLabel}>Account</div>
-            <div style={S.setIdentity}>
-              <span style={{ ...S.avatar, ...(user ? S.avatarKnown : S.avatarAnon), cursor: "default", width: 60, height: 60 }}>
-                <AvatarFace user={user} size={60} />
-              </span>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ ...S.menuName, fontSize: 14 }}>{name || "Not signed in"}</div>
-                {user?.email && <div style={{ ...S.menuSub, fontSize: 12 }}>{user.email}</div>}
-                {(user?.role || user?.practiceName) && (
-                  <div style={{ marginTop: 6, display: "flex", gap: 5, flexWrap: "wrap" }}>
-                    {user.role && <span style={S.roleChip}>{user.role}</span>}
-                    {user.practiceName && <span style={S.roleChip}>{user.practiceName}</span>}
-                  </div>
-                )}
-                <div style={{ ...S.setRowHint, marginTop: 7 }}>
-                  Your picture, name and email come from your sign-in; the name and email are
-                  stamped on every test you record. Change them where you manage your account.
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section style={S.setSection}>
-            <div style={S.setSectionLabel}>Preferences</div>
-            <div style={S.setRow}>
-              <div style={S.setRowText}>
-                <div style={S.setRowName}>Theme</div>
-                <div style={S.setRowHint}>
-                  Light, dark, or on the clock: Auto is dark from {hourLabel(DARK_FROM_HOUR)} to{" "}
-                  {hourLabel(DARK_UNTIL_HOUR)} and switches while the runner is open
-                  {themeChoice === "auto" ? " — right now it is " + theme + "." : "."} Remembered on
-                  this browser and shared with the rest of the app; the app under test keeps its own
-                  styling.
-                </div>
-              </div>
-              {segments(
-                [
-                  { value: "light", label: "Light", Glyph: SunIcon },
-                  { value: "dark", label: "Dark", Glyph: MoonIcon },
-                  { value: "auto", label: "Auto", Glyph: ClockIcon },
-                ],
-                themeChoice,
-                onTheme,
-              )}
-            </div>
-            <div style={S.setRow}>
-              <div style={S.setRowText}>
-                <div style={S.setRowName}>Playback window</div>
-                <div style={S.setRowHint}>
-                  Headless keeps the app frame offscreen and shows only a small progress panel —
-                  useful for scheduled runs. Recording is always headed.
-                </div>
-              </div>
-              {segments(
-                [
-                  { value: false, label: "Headed", Glyph: MonitorIcon },
-                  { value: true, label: "Headless", Glyph: EyeOffIcon },
-                ],
-                headless,
-                onHeadless,
-              )}
-            </div>
-            <div style={S.setRow}>
-              <div style={S.setRowText}>
-                <div style={S.setRowName}>Self-healing locators</div>
-                <div style={S.setRowHint}>
-                  When no recorded selector matches, loosen them — drop the tag, drop the
-                  path, keep the identifying attribute — and act on the element that answers,
-                  provided exactly one does. The repair is saved to the test and shown on the
-                  step. Turn it off where a locator changing itself is a change that has to be
-                  reviewed.
-                </div>
-              </div>
-              {segments(
-                [
-                  { value: true, label: "Heal", Glyph: WandIcon },
-                  { value: false, label: "Strict", Glyph: LockIcon },
-                ],
-                selfHeal,
-                onSelfHeal,
-                refusal("heal"),
-              )}
-            </div>
-            <div style={S.setRow}>
-              <div style={S.setRowText}>
-                <div style={S.setRowName}>Browser</div>
-                <div style={S.setRowHint}>
-                  Which rendering engine the real-browser engine records and replays in. The
-                   engine is always this browser. A browser that is not installed on the
-                  backend can be added with <code>npx playwright install</code>.
-                </div>
-              </div>
-              {segments(
-                BROWSER_IDS.map((id) => ({
-                  value: id,
-                  label: browserLabel(id),
-                  Glyph: browserIconFor(id),
-                })),
-                browser,
-                onBrowser,
-                refusal("browsers"),
-              )}
-            </div>
-            <div style={S.setRow}>
-              <div style={S.setRowText}>
-                <div style={S.setRowName}>Suite execution</div>
-                <div style={S.setRowHint}>
-                  How a generated pipeline runs the exported specs: Parallel gives each job
-                  every core the runner has, Sequential one worker at a time. Parallel is
-                  several times faster and is the right default; Sequential is what to reach
-                  for when a suite passes one test at a time and fails together, which means
-                  the recordings are sharing state rather than the app being broken.
-                  {/* Said plainly, because the control is in the same list as four
-                      preferences that DO change what happens when you press play, and a
-                      reasonable person would assume this one does too. It cannot: replay
-                      drives the recorder's frame and there is exactly one of those. */}
-                  <br />
-                  This does not change ▶ Play or Run — the player here is always one test at
-                  a time. It is written into the file <b>CI/CD</b> generates, and into{" "}
-                  <code>npm run test:e2e</code>.
-                </div>
-              </div>
-              {segments(
-                [
-                  { value: true, label: "Parallel", Glyph: ParallelIcon },
-                  { value: false, label: "Sequential", Glyph: SequentialIcon },
-                ],
-                parallel,
-                onParallel,
-                refusal("cicd"),
-              )}
-            </div>
-          </section>
-
-          <section style={S.setSection}>
-            <div style={S.setSectionLabel}>Plan</div>
-            <PlanSection user={user} />
-          </section>
-
-          {/* The Corporate features. Shown to everyone, refused with a reason
-              for a plan that does not include them — a section that vanished
-              would leave nobody able to find out it exists. */}
-          <section style={S.setSection}>
-            <div style={S.setSectionLabel}>Team</div>
-            <TeamPanel blocked={refusal("team")} />
-          </section>
-
-          <section style={S.setSection}>
-            <div style={S.setSectionLabel}>API tokens</div>
-            <TokensPanel blocked={refusal("apitokens")} />
-          </section>
-
-          <section style={S.setSection}>
-            <div style={S.setSectionLabel}>Activity</div>
-            <ActivityPanel blocked={refusal("audit")} />
-          </section>
-
-          <section style={S.setSection}>
-            <div style={S.setSectionLabel}>Storage</div>
-            <div style={S.setRow}>
-              <div style={S.setRowText}>
-                <div style={S.setRowName}>Browser storage in use</div>
-                <div style={S.setRowHint}>
-                  Tests, projects, reports and schedules are kept in this browser, not on a
-                  server — export them to move or back them up. Failure screenshots are stored
-                  separately and are not counted here.
-                  {/* The quota belongs to the whole origin, so what stops a
-                      recording saving is often something else entirely. Naming
-                      the largest entry is what turns "storage is full" from a
-                      dead end into something to act on. */}
-                  {origin && (
-                    <>
-                      <br />
-                      This origin is using <b>{fmtBytes(origin.total)}</b> altogether, of roughly
-                      5 MB.
-                      {origin.biggest && (
-                        <>
-                          {" "}
-                          The largest entry is <code style={{ fontFamily: mono }}>
-                            {origin.biggest.key}
-                          </code>{" "}
-                          at {fmtBytes(origin.biggest.bytes)}.
-                        </>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-              <span style={S.setValue}>{fmtBytes(bytes)}</span>
-            </div>
-          </section>
+        <div className="tr-settings-body" style={{ display: "flex", flex: 1, minHeight: 0 }}>
+          <nav className="tr-settings-tabs" style={S.setTabs} aria-label="Settings sections">
+            {sections.map((x) => (
+              <button
+                key={x.id}
+                type="button"
+                onClick={() => setTab(x.id)}
+                aria-current={x.id === active.id ? "page" : undefined}
+                style={{ ...S.setTab, ...(x.id === active.id ? S.setTabActive : {}) }}
+              >
+                <x.Glyph size={14} />
+                {x.label}
+              </button>
+            ))}
+          </nav>
+          <div style={S.setPane}>
+            <h2 style={S.setPaneTitle}>{active.label}</h2>
+            <p style={S.setPaneDesc}>{active.description}</p>
+            {active.body}
+          </div>
         </div>
 
-        <div style={S.setFoot}>
-          <button style={{ ...S.btn, ...S.btnGhost }} onClick={onClose}>
+        <div style={{ ...S.setFoot, borderTop: "1px solid var(--tr-border)" }}>
+          <button style={{ ...S.btn, ...S.btnAccent }} onClick={onClose}>
             Done
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * One setting inside a settings group: its name and a short hint on the left,
+ * its control on the right. Rows after the first are ruled off by the group.
+ */
+function SettingRow({ name, hint, children }) {
+  return (
+    <div className="tr-setrow" style={S.setGroupRow}>
+      <div style={{ flex: "1 1 280px", minWidth: 0, maxWidth: 520 }}>
+        <div style={S.setRowName}>{name}</div>
+        {hint && <div style={S.setRowHint}>{hint}</div>}
+      </div>
+      {children && <div style={{ flexShrink: 0 }}>{children}</div>}
     </div>
   );
 }
@@ -10822,7 +11897,7 @@ function CicdModal({ testData, tests, suite, parallel, onClose }) {
   );
 }
 
-function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal, onSelfHeal, parallel, onParallel, browser, onBrowser, onCicd, refusal }) {
+function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal, onSelfHeal, parallel, onParallel, browser, onBrowser, onCicd, refusal, settingsOpen, onSettingsOpen: setSettingsOpen }) {
   const navigate = useNavigate();
   // Tolerate being rendered outside the provider rather than crashing the whole
   // runner over a decoration.
@@ -10831,7 +11906,6 @@ function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal,
   // Set only while a Super Admin is logged in as this user.
   const { impersonator, switchBack } = useSwitchBack();
   const [open, setOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const boxRef = useRef(null);
 
   useEffect(() => {
@@ -10926,7 +12000,7 @@ function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal,
                 style={S.menuItem}
                 onClick={() => {
                   setOpen(false);
-                  navigate("/NewRegistration");
+                  setSettingsOpen("account");
                 }}
               >
                 <UserIcon size={13} /> Profile
@@ -10936,7 +12010,7 @@ function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal,
                 style={S.menuItem}
                 onClick={() => {
                   setOpen(false);
-                  setSettingsOpen(true);
+                  setSettingsOpen("preferences");
                 }}
               >
                 <GearIcon size={13} /> User Settings
@@ -11045,6 +12119,7 @@ function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal,
           onParallel={onParallel}
           browser={browser}
           onBrowser={onBrowser}
+          initialTab={settingsOpen}
           onClose={() => setSettingsOpen(false)}
         />
       )}
@@ -11421,49 +12496,91 @@ function SunIcon(props) {
 }
 
 // ---- browser engines -----------------------------------------------------
-// Drawn in the same line-art style as every other icon here — one stroke
-// weight, currentColor — rather than pasted brand logos. That is deliberate:
-// these sit inside segmented controls that recolour on selection, and a
-// full-colour logo would be the only thing in the UI ignoring the theme. Each
-// is the *silhouette* the mark is known by, which is what has to survive at
-// 12px; the label beside it carries the name.
+// In colour, unlike every other icon here: they used to be one-colour line art
+// that followed the theme, and at 12px three grey rings were hard to tell
+// apart. A segmented control's selection still shows through its background,
+// so the marks keeping their own colours costs nothing there. Simplified
+// versions of each mark, not the official artwork; the label carries the name.
 
-// Chrome/Chromium: a ring, a hub, and the three seams between its sectors —
-// down, upper-left, upper-right, as on the real mark.
+/**
+ * A full-colour browser mark. Unlike Icon it is filled and keeps its own
+ * colours, because a browser is recognised by its logo's colours as much as
+ * its shape; `currentColor` would turn all three into the same grey ring.
+ */
+const BrowserMark = ({ size = 13, children, ...rest }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    aria-hidden="true"
+    style={{ flexShrink: 0, display: "block" }}
+    {...rest}
+  >
+    {children}
+  </svg>
+);
+
+// Chromium: the three-segment wheel in Chromium's blues, round a white ring
+// and a blue hub.
 function ChromiumIcon(props) {
   return (
-    <Icon {...props}>
-      <circle cx="12" cy="12" r="9" />
-      <circle cx="12" cy="12" r="3.2" />
-      {/* Seams inset at both ends rather than run wall to wall: at 12px a spoke
-          that touches both the hub and the ring closes the gap and the whole
-          mark fills in as a disc. */}
-      <path d="M12 17.1v3.2" />
-      <path d="M16.4 9.4 19.1 7.8" />
-      <path d="M7.6 9.4 4.9 7.8" />
-    </Icon>
+    <BrowserMark {...props}>
+      {/* Three clearly separate blues: closer shades blur into one disc at icon size. */}
+      <path d="M12 12 3.34 7A10 10 0 0 1 20.66 7Z" fill="#0B57D0" />
+      <path d="M12 12 20.66 7A10 10 0 0 1 12 22Z" fill="#A8C7FA" />
+      <path d="M12 12 12 22A10 10 0 0 1 3.34 7Z" fill="#4C8DF6" />
+      <circle cx="12" cy="12" r="5" fill="#fff" />
+      <circle cx="12" cy="12" r="3.7" fill="#0B57D0" />
+    </BrowserMark>
   );
 }
 
-// Firefox: the flame. The fox curled round a globe is unreadable at this size,
-// where the flame outline still is.
+// Firefox: the warm orange-to-purple globe with the fox's flame wrapping it,
+// simplified to what still reads at 12px.
 function FirefoxIcon(props) {
   return (
-    <Icon {...props}>
-      <path d="M12 2.8c.9 2.3 2.3 3.6 3.6 4.9 1.5 1.6 2.6 3.3 2.6 5.5A6.2 6.2 0 0 1 12 19.4a6.2 6.2 0 0 1-6.2-6.2c0-1.9.8-3.2 1.9-4.5.5.9 1.2 1.4 2.1 1.7-.4-2.6.8-5.4 2.2-7.6z" />
-      <path d="M12 19.4a3 3 0 0 0 1.6-5.6c-.5 1-1.3 1.5-2.3 1.8-.9.3-1.6.9-1.6 1.9A2 2 0 0 0 12 19.4z" />
-    </Icon>
+    <BrowserMark {...props}>
+      <defs>
+        {/* Shared ids: every Firefox mark is identical, so one definition serves them all. */}
+        <linearGradient id="trFirefoxFox" x1="0.8" y1="0.05" x2="0.2" y2="0.95">
+          <stop offset="0" stopColor="#FFF44F" />
+          <stop offset="0.3" stopColor="#FF980E" />
+          <stop offset="0.65" stopColor="#FF3647" />
+          <stop offset="1" stopColor="#E31587" />
+        </linearGradient>
+        <radialGradient id="trFirefoxGlobe" cx="0.4" cy="0.35" r="0.75">
+          <stop offset="0" stopColor="#9059FF" />
+          <stop offset="1" stopColor="#3A1C9C" />
+        </radialGradient>
+      </defs>
+      {/* The globe, then the fox wrapped round it from the top right, tail sweeping under. */}
+      <circle cx="12" cy="12.6" r="7.4" fill="url(#trFirefoxGlobe)" />
+      <path
+        d="M19.6 6.4c1.6 2 2.4 4.3 2.4 6.6A10 10 0 0 1 2.5 15.6C3.6 18.8 7 21 11.4 20.8c4.3-.2 7.4-3.4 7.5-7.4.1-2.6-1.3-4.9-3.4-6.2 1.6 1.7 1.9 4 .9 6-1 2-3.2 3.1-5.4 2.8-2.7-.4-4.5-2.8-4.3-5.4.1-1.4.8-2.6 1.8-3.4-.4-1.1-.3-2.3.2-3.3.7 1 1.8 1.6 3 1.8 0-1.5.7-2.9 1.8-3.8-1.6.1-3.2.6-4.5 1.5C10.5 2.5 15.9 2 19.6 6.4Z"
+        fill="url(#trFirefoxFox)"
+      />
+    </BrowserMark>
   );
 }
 
-// WebKit: Safari's compass, which is how the engine is recognised — the needle
-// in a ring, with the cardinal ticks left off as noise at this size.
+// WebKit: Safari's compass, which is how the engine is recognised: a blue dial
+// with the red-and-white needle.
 function WebKitIcon(props) {
   return (
-    <Icon {...props}>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M15.8 8.2 10.9 10.9 8.2 15.8 13.1 13.1z" />
-    </Icon>
+    <BrowserMark {...props}>
+      <defs>
+        <linearGradient id="trSafariDial" x1="0.5" y1="0" x2="0.5" y2="1">
+          <stop offset="0" stopColor="#19D7FF" />
+          <stop offset="1" stopColor="#1E64F0" />
+        </linearGradient>
+      </defs>
+      <circle cx="12" cy="12" r="10.5" fill="#fff" />
+      <circle cx="12" cy="12" r="9.6" fill="url(#trSafariDial)" />
+      {/* The four cardinal ticks, which are what make it read as a compass. */}
+      <path d="M12 3.6v2M12 18.4v2M3.6 12h2M18.4 12h2" stroke="#fff" strokeWidth="1.2" strokeLinecap="round" />
+      <path d="M18.3 5.7 13.4 13.4 10.6 10.6Z" fill="#FF3B30" />
+      <path d="M5.7 18.3 10.6 10.6 13.4 13.4Z" fill="#fff" />
+    </BrowserMark>
   );
 }
 
@@ -11907,6 +13024,90 @@ const S = {
   setRowName: { fontSize: 12.5, fontWeight: 700, color: "var(--tr-text-2)" },
   setRowHint: { fontSize: 11, lineHeight: 1.45, color: "var(--tr-dim)", marginTop: 3 },
   setValue: { fontFamily: mono, fontSize: 12, fontWeight: 700, color: "var(--tr-soft)", flexShrink: 0 },
+  // ---- the settings dialog -------------------------------------------
+  // Fixed height, so switching tabs does not make the dialog jump.
+  setCardWide: {
+    width: 960,
+    maxWidth: "96vw",
+    height: "min(720px, 88vh)",
+    background: "var(--tr-bg)",
+    border: "1px solid var(--tr-border-strong)",
+    borderRadius: 14,
+    boxShadow: "0 30px 80px rgba(0,0,0,0.45)",
+    display: "flex",
+    flexDirection: "column",
+    overflow: "hidden",
+    textAlign: "left",
+    cursor: "default",
+  },
+  setTabs: {
+    width: 200,
+    flexShrink: 0,
+    padding: 12,
+    borderRight: "1px solid var(--tr-border)",
+    background: "var(--tr-panel)",
+    display: "flex",
+    flexDirection: "column",
+    gap: 2,
+    overflowY: "auto",
+  },
+  setTab: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    padding: "8px 10px",
+    borderRadius: 7,
+    border: "none",
+    background: "transparent",
+    color: "var(--tr-soft)",
+    font: "inherit",
+    fontSize: 13,
+    fontWeight: 500,
+    textAlign: "left",
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+  },
+  setTabActive: { background: "var(--tr-hover-2)", color: "var(--tr-text)", fontWeight: 650 },
+  setPane: { flex: 1, minWidth: 0, overflowY: "auto", padding: "22px 28px 28px" },
+  setPaneTitle: { margin: 0, fontSize: 17, fontWeight: 750, color: "var(--tr-text)", letterSpacing: "-0.01em" },
+  setPaneDesc: { margin: "4px 0 18px", fontSize: 12.5, lineHeight: 1.5, color: "var(--tr-dim)", maxWidth: 600 },
+  setGroup: {
+    background: "var(--tr-panel)",
+    border: "1px solid var(--tr-border)",
+    borderRadius: 10,
+    overflow: "hidden",
+  },
+  setGroupPad: { padding: 16, display: "flex", flexDirection: "column", gap: 12 },
+  setGroupTitle: { fontSize: 13, fontWeight: 700, color: "var(--tr-text)" },
+  setFormGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 },
+  setField: { display: "flex", flexDirection: "column", gap: 5, minWidth: 0 },
+  setLabel: { fontSize: 12, fontWeight: 600, color: "var(--tr-text-2)" },
+  setInput: {
+    background: "var(--tr-bg)",
+    border: "1px solid var(--tr-border-strong)",
+    borderRadius: 8,
+    padding: "8px 11px",
+    color: "var(--tr-text)",
+    fontSize: 13,
+    fontFamily: "inherit",
+    outline: "none",
+    minWidth: 0,
+  },
+  setInputLocked: { color: "var(--tr-dim)", background: "var(--tr-panel-2)", cursor: "default" },
+  // The amber variant of roleChip, for "not configured" and "coming soon".
+  pillWarn: {
+    color: "var(--tr-warn)",
+    background: "color-mix(in srgb, var(--tr-warn) 10%, transparent)",
+    border: "1px solid color-mix(in srgb, var(--tr-warn) 35%, transparent)",
+  },
+  setGroupRow: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 24,
+    flexWrap: "wrap",
+    padding: "14px 16px",
+  },
 
   // ---- test data -------------------------------------------------------
   // The strip under a step's value box.
@@ -13191,16 +14392,22 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
     "@media (max-width:760px){" +
     ".tr-topbar{padding:10px 12px!important;gap:10px!important;flex-wrap:nowrap!important}" +
     ".tr-navtoggle{display:inline-flex!important;padding:8px!important;flex-shrink:0}" +
-    ".tr-actions{position:fixed;top:0;left:0;bottom:0;z-index:95;width:260px;max-width:82vw;" +
-    "flex-direction:column;align-items:stretch!important;gap:6px!important;margin:0!important;" +
-    "padding:16px 12px;overflow-y:auto;background:var(--tr-panel);" +
-    "border-right:1px solid var(--tr-border);box-shadow:0 18px 44px rgba(0,0,0,0.35);" +
+    // The left nav becomes a drawer behind the menu button. Always full width
+    // there: the desktop's icon-only collapse would leave a phone with icons
+    // and no words, so the collapse control is hidden too.
+    ".tr-sidenav{position:fixed;top:0;left:0;bottom:0;z-index:95;width:260px!important;max-width:82vw;" +
+    "padding:16px 12px!important;box-shadow:0 18px 44px rgba(0,0,0,0.35);" +
     "transform:translateX(-100%);visibility:hidden;" +
     "transition:transform .2s ease,visibility 0s linear .2s}" +
-    // visibility as well as the transform, so a closed drawer's buttons are
+    // visibility as well as the transform, so a closed drawer's links are
     // out of the tab order and the accessibility tree, not just offscreen.
-    ".tr-actions.is-open{transform:none;visibility:visible;transition:transform .2s ease}" +
-    ".tr-actions>button{justify-content:flex-start;padding:11px 12px!important;font-size:13.5px!important}" +
+    ".tr-sidenav.is-open{transform:none;visibility:visible;transition:transform .2s ease}" +
+    ".tr-sidenav button{justify-content:flex-start!important;padding:11px 12px!important;font-size:13.5px!important}" +
+    ".tr-sidenav-collapse{display:none!important}" +
+    // Settings: the section rail becomes a scrolling strip above the pane.
+    ".tr-settings-body{flex-direction:column!important}" +
+    ".tr-settings-tabs{width:auto!important;flex-direction:row!important;overflow-x:auto;" +
+    "border-right:none!important;border-bottom:1px solid var(--tr-border)}" +
     ".tr-topbar-divider{display:none!important}" +
     ".tr-navbackdrop{position:fixed;inset:0;z-index:94;background:rgba(2,6,23,0.45)}" +
     // The account button shrinks to its avatar: name, address and badges are
@@ -13255,6 +14462,8 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
     ".tr-suite:hover,.tr-test:hover{background:var(--tr-hover)}" +
     // The selected test case. A left bar as well as a fill, so it stays
     // identifiable while the pointer sits on some other row.
+    // Settings rows are ruled off from the one above, not boxed one by one.
+    ".tr-setrow+.tr-setrow{border-top:1px solid var(--tr-border)}" +
     ".tr-test.is-selected{background:var(--tr-hover-2);" +
     "box-shadow:inset 2px 0 0 0 var(--tr-accent)}" +
     // Footer social links: transparent until pointed at, same as the account

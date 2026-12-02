@@ -342,7 +342,14 @@ function planPom(test, opts) {
     // the endpoint — an ApiAuthLoginPage with no locators, imported by the spec
     // and instantiated by nothing — and would file the UI steps that follow
     // under it, scattering one screen's locators across two classes.
-    if (st.url && st.action !== 'api') currentUrl = st.url;
+    //
+    // `pagePath` is where a step generated from a user story is believed to
+    // happen. It is a separate field because `url` is not just a label: both
+    // replay engines navigate to a step's url when the page differs, so a
+    // guessed one would break a working flow. Grouping is the only thing a
+    // guess is safe for, and this is the only reader.
+    const where = st.url || st.pagePath;
+    if (where && st.action !== 'api') currentUrl = where;
     const page = pageFor(currentUrl);
 
     if (st.action === 'navigate' || st.action === 'launchApp') {

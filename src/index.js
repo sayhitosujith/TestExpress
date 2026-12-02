@@ -33,6 +33,7 @@ import { restoreStash } from './impersonation';
 import ImpersonationBanner from './ImpersonationBanner';
 // Publishes the Super Admin's theme colour to every route -- see the component.
 import ThemeColorRoot from './ThemeColorRoot';
+import FaviconRoot from './FaviconRoot';
 import SuperAdmin from './SuperAdmin';
 import TestRunner from './TestRunner';
 import Healer from './Healer';
@@ -181,6 +182,7 @@ const renderApp = () =>
         <AuthProvider>
           <TreatmentsProvider>
             <ThemeColorRoot />
+            <FaviconRoot />
             <ImpersonationBanner />
             <RouterProvider router={router} />
           </TreatmentsProvider>

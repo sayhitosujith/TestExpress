@@ -30,6 +30,10 @@ const {
 const appiumServer = require('../testrunner/appiumServer');
 const emulator = require('../testrunner/emulator');
 const { runStep, stepForTap } = require('../testrunner/mobileReplay');
+const storyMobile = require('../storyGen/mobile');
+const { requireClaude, sendGenerationError } = require('../storyGen/claude');
+const { authenticate } = require('../requireRole');
+const { requirePlan } = require('../requirePlan');
 
 const router = express.Router();
 
@@ -585,6 +589,60 @@ router.get('/session/:id/source', async (req, res) => {
     res.send(await s.driver.source());
   } catch (err) {
     res.status(503).json({ error: err.message });
+  }
+});
+
+// ---- user story -> test --------------------------------------------------
+
+/**
+ * The first screen of `app` on `udid`, as an element inventory.
+ *
+ * A session of its own, closed whatever happens: holding the device for longer
+ * than one page-source read would block the recorder the user opens next.
+ *
+ * @returns {Promise<{inventory: object|null, note: string|null}>} `note` says
+ *   why there is no inventory, for the UI to pass on.
+ */
+async function readFirstScreen({ app, udid }) {
+  let driver = null;
+  try {
+    driver = await MobileDriver.open({ udid, app });
+    const inventory = storyMobile.screenInventory(await driver.source());
+    if (!inventory.elements.length) return { inventory: null, note: 'nothing identifiable was found on the first screen' };
+    return { inventory, note: null };
+  } catch (err) {
+    return { inventory: null, note: String(err.message).split('\n')[0] };
+  } finally {
+    if (driver) await driver.close();
+  }
+}
+
+// POST /api/mobile/story  { story, app, udid }
+//
+// Signed in and on the plan that carries Android, unlike the rest of this
+// router: every call spends the server's Anthropic key. Without a device the
+// story is still written, every locator marked unverified.
+router.post('/story', authenticate, requirePlan('android'), requireClaude, async (req, res) => {
+  const { story, app, udid } = req.body || {};
+  if (!story || !String(story).trim()) {
+    res.status(400).json({ error: 'Describe the user story first.' });
+    return;
+  }
+  if (!app) {
+    res.status(400).json({ error: 'Choose the app the test is for.' });
+    return;
+  }
+  const screen = await readFirstScreen({ app, udid });
+  try {
+    const result = await storyMobile.generateMobileTest({ story: String(story), app, inventory: screen.inventory });
+    res.json({
+      ...result,
+      grounded: !!screen.inventory,
+      groundNote: screen.note,
+      inventorySize: screen.inventory ? screen.inventory.elements.length : 0,
+    });
+  } catch (err) {
+    sendGenerationError(res, err);
   }
 });
 

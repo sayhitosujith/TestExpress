@@ -6,6 +6,7 @@ import {
   ArrowRightStartOnRectangleIcon,
   ArrowUturnLeftIcon,
   BanknotesIcon,
+  BeakerIcon,
   ChartBarIcon,
   Bars3Icon,
   CheckCircleIcon,
@@ -13,15 +14,19 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   ClockIcon,
+  ComputerDesktopIcon,
   Cog6ToothIcon,
   EnvelopeIcon,
   ExclamationTriangleIcon,
+  GlobeAltIcon,
   KeyIcon,
   MagnifyingGlassIcon,
   MoonIcon,
   PencilIcon,
+  SparklesIcon,
   Squares2X2Icon,
   SunIcon,
+  SwatchIcon,
   TrashIcon,
   UserCircleIcon,
   XMarkIcon,
@@ -94,6 +99,11 @@ import ImpersonationLogModal from "./ImpersonationLogModal";
 // The page's landing view -- see the component.
 import SuperAdminDashboard from "./SuperAdminDashboard";
 import { fullName } from "./accountName";
+// The Settings dialog's cards and its system tabs, shared in content with the
+// Test Runner's Settings -- see ./SuperAdminSystemTabs.
+import { ConnectorsTab, GroupRow, LlmTab, SessionsTab, SettingsGroup, SkillsTab } from "./SuperAdminSystemTabs";
+// Connecting apps from a catalog (Jira, Slack, GitHub, TestRail).
+import ConnectedApps from "./SuperAdminConnectors";
 
 // Account administration.
 //
@@ -557,18 +567,6 @@ const THEME_OPTIONS = [
 // the same THEME_OPTIONS. Removed rather than left as an unreachable second
 // copy of that control; it is in git if the top bar ever wants one.
 
-/** A named setting with its explanation, and whatever control changes it. */
-function SettingRow({ name, hint, children }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-4">
-      <div className="min-w-[240px] flex-1">
-        <div className="text-sm font-semibold text-gray-700 dark:text-gray-200">{name}</div>
-        <p className="mt-0.5 text-xs leading-relaxed text-gray-500 dark:text-gray-400">{hint}</p>
-      </div>
-      {children}
-    </div>
-  );
-}
 
 /**
  * The left rail: which accounts the table is showing.
@@ -920,149 +918,118 @@ function UserSettingsModal({
     "rounded-md border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 " +
     "hover:bg-gray-100 dark:hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50";
 
-  return (
-    <div
-      // Only a hit on the backdrop itself closes it; a click that started on
-      // the sheet must not, or dragging to select text throws the panel away.
-      onClick={(e) => e.target === e.currentTarget && onClose()}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="User settings"
-        className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-xl bg-white dark:bg-gray-800 shadow-xl"
-      >
-        <div className="flex items-center gap-2 border-b border-gray-200 dark:border-gray-700 px-6 py-4">
-          <Cog6ToothIcon className="h-5 w-5 text-gray-500 dark:text-gray-400" />
-          <h3 className="flex-1 text-lg font-semibold text-gray-900 dark:text-gray-100">User Settings</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close settings"
-            className="rounded-md border border-gray-300 dark:border-gray-600 px-2 py-1 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700"
-          >
-            ✕
-          </button>
-        </div>
+  const [tab, setTab] = useState("preferences");
 
-        <div className="flex-1 space-y-7 overflow-y-auto px-6 py-5">
-          <section className="space-y-3">
-            <h4 className="text-[11px] font-bold uppercase tracking-widest text-gray-400 dark:text-gray-500">
-              Account
-            </h4>
-            <div className="flex items-start gap-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 p-3">
-              <Avatar account={shown} />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-semibold text-gray-900 dark:text-gray-100">
-                  {fullName(shown) || shown.email || "Signed in"}
-                </div>
-                {shown.email && (
-                  <div className="truncate text-xs text-gray-500 dark:text-gray-400">{shown.email}</div>
-                )}
-                {shown.role && (
-                  <span className="mt-1 inline-block rounded-full bg-green-100 dark:bg-green-900/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-green-800 dark:text-green-300">
-                    {shown.role}
-                  </span>
-                )}
-                <p className="mt-2 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
-                  Read from the database, not from your session — so this is what other
-                  administrators see. Your role is the one control you cannot change here.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={!!accountBlocked}
-                    title={accountBlocked || "Edit your name, email, photo and details"}
-                    onClick={onProfile}
-                    className={secondary}
-                  >
-                    Edit profile
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!!accountBlocked}
-                    title={accountBlocked || "Set a new password for your own account"}
-                    onClick={onPassword}
-                    className={secondary}
-                  >
-                    Change password
-                  </button>
-                </div>
+  // One entry per tab: the rail lists them and the pane shows the picked one.
+  // Settings opens on Preferences, which is what the account menu's Settings
+  // item is for; Profile has its own dialog.
+  const sections = [
+    {
+      id: "account",
+      label: "Account",
+      Glyph: UserCircleIcon,
+      description: "Read from the database, not from your session, so this is what other administrators see.",
+      body: (
+        <SettingsGroup>
+          <div className="flex flex-wrap items-center gap-4 px-4 py-4">
+            <Avatar account={shown} />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-base font-semibold text-gray-900 dark:text-gray-100">
+                {fullName(shown) || shown.email || "Signed in"}
               </div>
+              {shown.email && <div className="truncate text-sm text-gray-500 dark:text-gray-400">{shown.email}</div>}
+              {shown.role && (
+                <span className="mt-1.5 inline-block rounded-full bg-green-100 dark:bg-green-900/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-green-800 dark:text-green-300">
+                  {shown.role}
+                </span>
+              )}
             </div>
-          </section>
-
-          <section className="space-y-4">
-            <h4 className="text-[11px] font-bold uppercase tracking-widest text-gray-400 dark:text-gray-500">
-              Preferences
-            </h4>
-            <SettingRow
-              name="Theme"
-              hint={
-                "Light, dark, or on the clock: Auto is dark from " +
-                hourLabel(DARK_FROM_HOUR) +
-                " to " +
-                hourLabel(DARK_UNTIL_HOUR) +
-                " and switches while the page is open" +
-                (themeChoice === "auto" ? " — right now it is " + theme + "." : ".") +
-                " Shared with the test runner — one choice for the app rather than one per" +
-                " screen — and remembered in this browser."
-              }
-            >
-              <Segmented
-                label="Theme"
-                value={themeChoice}
-                options={THEME_OPTIONS.map(({ value, name }) => ({
-                  value,
-                  name,
-                  label: name,
-                }))}
-                onChange={onTheme}
-              />
-            </SettingRow>
-            <SettingRow
-              name="Sort order"
-              hint="Accounts that cannot sign in are the ones needing attention, so they lead by default. Alphabetical is easier when you know who you are looking for."
-            >
-              <Segmented
-                label="Sort order"
-                value={settings.sort}
-                options={SORT_ORDERS}
-                onChange={(sort) => onChange({ sort })}
-              />
-            </SettingRow>
-            <SettingRow
-              name="Auto-refresh"
-              hint="Re-reads the table on a timer, so another administrator's change appears without pressing Refresh. Paused while an account dialog is open or a row is saving. The analytics panel follows the same cadence, and both show the time of their last read."
-            >
-              <Segmented
-                label="Auto-refresh"
-                value={settings.refreshMs}
-                options={REFRESH_CHOICES}
-                onChange={(refreshMs) => onChange({ refreshMs })}
-              />
-            </SettingRow>
-            <p className="text-xs leading-relaxed text-gray-400 dark:text-gray-500">
-              Both are remembered in this browser only — they say how you want to read the
-              table, not anything about your account.
-            </p>
-          </section>
-
-          <section className="space-y-4">
-            <h4 className="text-[11px] font-bold uppercase tracking-widest text-gray-400 dark:text-gray-500">
-              Branding
-            </h4>
-            {/* Said once for the whole section rather than in each hint: all
-                three controls answer the same two questions -- where does this
-                show, and who sees it. */}
-            <SettingRow
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={!!accountBlocked}
+                title={accountBlocked || "Edit your name, email, photo and details"}
+                onClick={onProfile}
+                className={secondary}
+              >
+                Edit profile
+              </button>
+              <button
+                type="button"
+                disabled={!!accountBlocked}
+                title={accountBlocked || "Set a new password for your own account"}
+                onClick={onPassword}
+                className={secondary}
+              >
+                Change password
+              </button>
+            </div>
+          </div>
+          <p className="px-4 py-3 text-xs text-gray-500 dark:text-gray-400">
+            Your role is the one thing you cannot change here.
+          </p>
+        </SettingsGroup>
+      ),
+    },
+    {
+      id: "preferences",
+      label: "Preferences",
+      Glyph: Cog6ToothIcon,
+      description: "How you read the accounts table. Remembered in this browser only.",
+      body: (
+        <SettingsGroup>
+          <GroupRow
+            name="Theme"
+            hint={
+              "Auto is dark from " +
+              hourLabel(DARK_FROM_HOUR) +
+              " to " +
+              hourLabel(DARK_UNTIL_HOUR) +
+              (themeChoice === "auto" ? ", " + theme + " right now" : "") +
+              ". Shared with the test runner."
+            }
+          >
+            <Segmented
+              label="Theme"
+              value={themeChoice}
+              options={THEME_OPTIONS.map(({ value, name }) => ({ value, name, label: name }))}
+              onChange={onTheme}
+            />
+          </GroupRow>
+          <GroupRow
+            name="Sort order"
+            hint="Accounts that cannot sign in lead by default. Alphabetical is easier when you know who you are looking for."
+          >
+            <Segmented label="Sort order" value={settings.sort} options={SORT_ORDERS} onChange={(sort) => onChange({ sort })} />
+          </GroupRow>
+          <GroupRow
+            name="Auto-refresh"
+            hint="Re-reads the table and analytics on a timer, so another administrator's change appears without pressing Refresh. Paused while an account dialog is open."
+          >
+            <Segmented
+              label="Auto-refresh"
+              value={settings.refreshMs}
+              options={REFRESH_CHOICES}
+              onChange={(refreshMs) => onChange({ refreshMs })}
+            />
+          </GroupRow>
+        </SettingsGroup>
+      ),
+    },
+    {
+      id: "branding",
+      label: "Branding",
+      Glyph: SwatchIcon,
+      description: "Stored in the database, so it is what everyone sees across the whole app.",
+      body: (
+        <div className="space-y-4">
+          <SettingsGroup>
+            <GroupRow
               name="App logo"
               hint={
                 "A square PNG or SVG under " +
                 Math.round(LOGO_MAX_BYTES / 1024) +
-                " KB reads best. Anything that is not square is fitted inside the space" +
-                " rather than cropped."
+                " KB reads best. Anything not square is fitted, not cropped."
               }
             >
               <div className="flex items-center gap-3">
@@ -1074,20 +1041,11 @@ function UserSettingsModal({
                     label for free, and it stays keyboard-reachable. */}
                 <label className={secondary + " cursor-pointer"}>
                   {branding.logo ? "Replace…" : "Upload…"}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleLogoFile}
-                    className="sr-only"
-                    aria-label="Upload an app logo"
-                  />
+                  <input type="file" accept="image/*" onChange={handleLogoFile} className="sr-only" aria-label="Upload an app logo" />
                 </label>
               </div>
-            </SettingRow>
-            <SettingRow
-              name="App name"
-              hint={'The wordmark beside the logo. Leave it empty for "' + DEFAULT_NAME + '".'}
-            >
+            </GroupRow>
+            <GroupRow name="App name" hint={'The wordmark beside the logo. Leave it empty for "' + DEFAULT_NAME + '".'}>
               <input
                 type="text"
                 value={nameDraft}
@@ -1097,11 +1055,8 @@ function UserSettingsModal({
                 aria-label="App name"
                 className={field}
               />
-            </SettingRow>
-            <SettingRow
-              name="Sub text"
-              hint={'The line under the name. Leave it empty for "' + DEFAULT_TAGLINE + '".'}
-            >
+            </GroupRow>
+            <GroupRow name="Sub text" hint={'The line under the name. Leave it empty for "' + DEFAULT_TAGLINE + '".'}>
               <input
                 type="text"
                 value={taglineDraft}
@@ -1111,11 +1066,14 @@ function UserSettingsModal({
                 aria-label="Sub text"
                 className={field}
               />
-            </SettingRow>
-            <SettingRow
-              name="Theme colour"
-              hint="The colour scheme of the whole app: landing page, Studio, admin and sign-in. One click applies it for everyone."
-            >
+            </GroupRow>
+            <div className="space-y-3 px-4 py-3.5">
+              <div>
+                <div className="text-sm font-semibold text-gray-800 dark:text-gray-100">Theme colour</div>
+                <div className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                  The colour scheme of the whole app: landing page, Studio, admin and sign-in.
+                </div>
+              </div>
               <div role="radiogroup" aria-label="Theme colour" className="flex flex-wrap gap-2">
                 {THEME_COLORS.map((theme) => {
                   const active = branding.color === theme.id;
@@ -1139,9 +1097,7 @@ function UserSettingsModal({
                       <span
                         aria-hidden="true"
                         className="h-4 w-4 rounded-full ring-1 ring-black/10"
-                        style={{
-                          background: `linear-gradient(135deg, ${theme.palette[500]} 50%, ${theme.palette.navy} 50%)`,
-                        }}
+                        style={{ background: `linear-gradient(135deg, ${theme.palette[500]} 50%, ${theme.palette.navy} 50%)` }}
                       />
                       {theme.label}
                     </button>
@@ -1149,8 +1105,7 @@ function UserSettingsModal({
                 })}
                 {/* A label wrapping a hidden native colour input, so the chip
                     opens the browser's own picker. It saves on every change:
-                    saveBranding coalesces and debounces what it sends, so
-                    dragging across the picker is one request, not hundreds. */}
+                    saveBranding coalesces and debounces what it sends. */}
                 <label
                   title="Pick any colour"
                   className={
@@ -1184,47 +1139,140 @@ function UserSettingsModal({
               {/* Said out loud, because otherwise the page shows a different
                   colour from the one just picked and it looks like a bug. */}
               {customColor && activePalette[500] !== branding.color && (
-                <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
-                  Buttons use {activePalette[500]}, a darker shade of your colour, so their white text
-                  stays readable.
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Buttons use {activePalette[500]}, a darker shade of your colour, so their white text stays readable.
                 </p>
-              )}
-            </SettingRow>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                disabled={!custom}
-                title={custom ? "Go back to the built-in branding" : "Already the built-in branding"}
-                onClick={resetAll}
-                className={secondary}
-              >
-                Reset branding
-              </button>
-              {/* Two failures with one slot, in the order they matter: a file
-                  this browser rejected was never sent, so reporting that it
-                  also did not reach the database would be describing the same
-                  event twice. */}
-              {(brandingError || brandingSync.error) && (
-                <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
-                  {brandingError || brandingSync.error}
-                </p>
-              )}
-              {!brandingError && !brandingSync.error && brandingSync.saving && (
-                <p className="text-xs font-medium text-gray-500 dark:text-gray-400">Saving…</p>
               )}
             </div>
-            <p className="text-xs leading-relaxed text-gray-400 dark:text-gray-500">
-              Branding is stored in the database, so it is what everyone sees — unlike the
-              preferences above, which are yours and this browser's.
-            </p>
-          </section>
+          </SettingsGroup>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              disabled={!custom}
+              title={custom ? "Go back to the built-in branding" : "Already the built-in branding"}
+              onClick={resetAll}
+              className={secondary}
+            >
+              Reset branding
+            </button>
+            {/* Two failures with one slot, in the order they matter: a file
+                this browser rejected was never sent, so reporting that it
+                also did not reach the database would describe one event twice. */}
+            {(brandingError || brandingSync.error) && (
+              <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+                {brandingError || brandingSync.error}
+              </p>
+            )}
+            {!brandingError && !brandingSync.error && brandingSync.saving && (
+              <p className="text-xs font-medium text-gray-500 dark:text-gray-400">Saving…</p>
+            )}
+          </div>
         </div>
+      ),
+    },
+    {
+      id: "llm",
+      label: "LLM",
+      Glyph: SparklesIcon,
+      description: "The model that writes tests from user stories. Set on the server; shown here for reference.",
+      body: <LlmTab />,
+    },
+    {
+      id: "skills",
+      label: "Skills",
+      Glyph: BeakerIcon,
+      description: "Reusable abilities the AI can apply when it generates and maintains tests.",
+      body: <SkillsTab />,
+    },
+    {
+      id: "connectors",
+      label: "Connectors",
+      Glyph: GlobeAltIcon,
+      description: "Outside services the app can talk to. Credentials live on the server, never in the browser.",
+      body: (
+        <div className="space-y-6">
+          <div className="space-y-2">
+            <div className="text-sm font-semibold text-gray-900 dark:text-gray-100">Built in</div>
+            <ConnectorsTab />
+          </div>
+          <ConnectedApps />
+        </div>
+      ),
+    },
+    {
+      id: "sessions",
+      label: "Browser Sessions",
+      Glyph: ComputerDesktopIcon,
+      description: "Browsers the backend has open for recordings and playbacks, for every account.",
+      body: <SessionsTab />,
+    },
+  ];
+  const active = sections.find((x) => x.id === tab) || sections[0];
 
-        <div className="flex justify-end border-t border-gray-200 dark:border-gray-700 px-6 py-4">
+  return (
+    <div
+      // Only a hit on the backdrop itself closes it; a click that started on
+      // the sheet must not, or dragging to select text throws the panel away.
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="User settings"
+        // Fixed height, so switching tabs does not make the dialog jump.
+        className="flex h-[min(720px,88vh)] w-full max-w-[960px] flex-col overflow-hidden rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 shadow-xl"
+      >
+        <div className="flex items-center gap-3 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-6 py-4">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Settings</h3>
+            <p className="text-xs text-gray-500 dark:text-gray-400">Manage your account, preferences, branding and system</p>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-gray-300 dark:border-gray-600 px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700"
+            aria-label="Close settings"
+            className="rounded-md border border-gray-300 dark:border-gray-600 px-2 py-1 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+          <nav
+            aria-label="Settings sections"
+            className="flex flex-shrink-0 gap-1 overflow-x-auto border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3 sm:w-52 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:border-r"
+          >
+            {sections.map((x) => (
+              <button
+                key={x.id}
+                type="button"
+                onClick={() => setTab(x.id)}
+                aria-current={x.id === active.id ? "page" : undefined}
+                className={
+                  "flex items-center gap-2.5 whitespace-nowrap rounded-md px-3 py-2 text-left text-sm transition " +
+                  (x.id === active.id
+                    ? "bg-gray-100 dark:bg-gray-700 font-semibold text-gray-900 dark:text-gray-100"
+                    : "text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700/50")
+                }
+              >
+                <x.Glyph className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
+                {x.label}
+              </button>
+            ))}
+          </nav>
+          <div className="min-w-0 flex-1 overflow-y-auto px-7 py-6">
+            <h4 className="text-lg font-semibold text-gray-900 dark:text-gray-100">{active.label}</h4>
+            <p className="mb-5 mt-1 max-w-2xl text-sm text-gray-500 dark:text-gray-400">{active.description}</p>
+            {active.body}
+          </div>
+        </div>
+
+        <div className="flex justify-end border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-6 py-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:bg-green-700"
           >
             Done
           </button>

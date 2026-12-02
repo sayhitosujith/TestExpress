@@ -49,6 +49,8 @@ const appointmentHistoryRouter = require('./routes/appointmentHistory');
 const patientsOnlineRouter = require('./routes/patientsOnline');
 const testRunnerOnlineRouter = require('./routes/testRunnerOnline');
 const qaseRouter = require('./routes/qase');
+// Connected apps (Jira, Slack, GitHub, TestRail), Super Admin only.
+const connectorsRouter = require('./routes/connectors');
 const settingsRouter = require('./routes/settings');
 const contactRouter = require('./routes/contact');
 
@@ -150,6 +152,7 @@ app.use('/api/online/testrunner', testRunnerOnlineRouter);
 // token, neither of which can live in the bundle. Answers 501 with setup steps
 // per credential, so half a configuration still gets you the half that works.
 app.use('/api/qase', qaseRouter);
+app.use('/api/connectors', connectorsRouter);
 // App-wide branding -- the logo, name and sub text every screen wears. The read
 // is deliberately open, because the sign-in screen renders the branding before
 // anyone has a session; the write needs a Super Admin. See routes/settings.js.

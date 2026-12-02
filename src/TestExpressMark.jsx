@@ -1,4 +1,5 @@
 import { useBranding } from "./appBranding";
+import { MARK_PATH, MARK_RADIUS } from "./brandMark";
 
 /**
  * The TestExpress logo mark.
@@ -60,8 +61,8 @@ function TestExpressMark({ size = 36 }) {
           <stop offset="100%" style={{ stopColor: "var(--theme-500)" }} />
         </linearGradient>
       </defs>
-      <rect width="100" height="100" rx="22" fill="#000" />
-      <path d="M20 24 H80 V45 H62 V80 H38 V45 H20 Z" fill="url(#txMark)" />
+      <rect width="100" height="100" rx={MARK_RADIUS} fill="#000" />
+      <path d={MARK_PATH} fill="url(#txMark)" />
     </svg>
   );
 }

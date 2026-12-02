@@ -16,6 +16,14 @@ const crypto = require('crypto');
 const fs = require('fs');
 const { installRecorder } = require('../testrunner/recorder');
 const { runStep, resolveUrl } = require('../testrunner/replay');
+const { inventoryPage } = require('../testrunner/pageInventory');
+const storyWeb = require('../storyGen/web');
+const storyApi = require('../storyGen/api');
+const { requireClaude, sendGenerationError, MODEL: STORY_MODEL } = require('../storyGen/claude');
+const { isConfigured: claudeConfigured } = require('../storyToCases');
+const { authenticate, identify } = require('../requireRole');
+const { isPrivilegedRole } = require('../accounts');
+const { requirePlan } = require('../requirePlan');
 
 const router = express.Router();
 
@@ -242,7 +250,7 @@ function stepUrl(s, payload) {
   return payload.href || payload.path;
 }
 
-async function createSession({ url, headless, browser, device }) {
+async function createSession({ url, headless, browser, device, ownerEmail }) {
   const target = resolveUrl(url || '/', 'http://localhost:3000/');
   const type = browserId(browser);
   const dev = deviceById(device);
@@ -271,6 +279,10 @@ async function createSession({ url, headless, browser, device }) {
     headless: !!headless,
     lastSeen: Date.now(),
     lastError: null,
+    // Who opened it, so the Settings list shows people their own sessions
+    // and not the URLs everyone else is testing. Empty when opened signed out.
+    ownerEmail: ownerEmail || '',
+    createdAt: Date.now(),
   };
 
   // The binding is what the injected recorder talks through, and both must be in
@@ -412,18 +424,55 @@ router.get('/capabilities', (req, res) => {
   }
 });
 
-router.post('/session', async (req, res) => {
+router.post('/session', identify, async (req, res) => {
   try {
     const s = await createSession({
       url: req.body?.url,
       headless: req.body?.headless,
       browser: req.body?.browser,
       device: req.body?.device,
+      ownerEmail: req.account ? String(req.account.email || '').toLowerCase() : '',
     });
     res.json(state(s));
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
+});
+
+/**
+ * GET /api/testrunner/sessions: the live browser sessions the caller owns.
+ *
+ * A Super Admin sees every session, since they are the one who would close a
+ * runaway; everyone else sees only their own.
+ */
+router.get('/sessions', authenticate, (req, res) => {
+  const me = String(req.account.email || '').toLowerCase();
+  const all = isPrivilegedRole(req.account.role);
+  const now = Date.now();
+  const list = [...sessions.values()]
+    .filter((s) => !s.closed && (all || (s.ownerEmail && s.ownerEmail === me)))
+    .map((s) => ({
+      ...state(s),
+      owner: all ? s.ownerEmail || null : undefined,
+      createdAt: s.createdAt,
+      idleMs: now - s.lastSeen,
+    }))
+    .sort((a, b) => b.createdAt - a.createdAt);
+  res.json({ sessions: list, idleTimeoutMs: IDLE_TIMEOUT_MS });
+});
+
+/**
+ * GET /api/testrunner/llm: which model writes tests from user stories, and
+ * whether the server has a key for it. Never the key itself.
+ */
+router.get('/llm', (req, res) => {
+  res.json({
+    provider: 'Anthropic',
+    model: STORY_MODEL,
+    effort: 'high',
+    configured: claudeConfigured(),
+    usedFor: ['Web, API and mobile tests generated from a user story'],
+  });
 });
 
 router.get('/session/:id', (req, res) => {
@@ -609,6 +658,164 @@ router.post('/session/:id/pick', async (req, res) => {
     res.json({ ...hit, url: s.curUrl });
   } catch (err) {
     res.status(400).json({ error: err.message });
+  }
+});
+
+// ---- user story -> test --------------------------------------------------
+
+// How long the crawl may take before the story is written without it. A page
+// that has not settled by then is not one a generated test could rely on
+// anyway, and a slow site should cost the user a weaker test, not an error.
+const CRAWL_TIMEOUT_MS = 20000;
+
+/**
+ * Opens `url` headless and lists what can be acted on there.
+ *
+ * Its own context, with the recorder installed behind a no-op binding: the
+ * recorder needs __trEvent to exist before it installs __trLocator, and this
+ * session must not record anything. Closed whatever happens, because a leaked
+ * context is a leaked Chromium tab.
+ *
+ * @param {string} url absolute address of the start page.
+ * @returns {Promise<{inventory: object|null, note: string|null}>} `note` says
+ *   why there is no inventory, for the UI to pass on.
+ */
+async function crawlStartPage(url) {
+  let context = null;
+  try {
+    const br = await getBrowser(DEFAULT_BROWSER, true);
+    context = await br.newContext(contextOptions(DEFAULT_BROWSER, DEFAULT_DEVICE).options);
+    await context.exposeBinding('__trEvent', () => {});
+    await context.addInitScript(installRecorder);
+    const page = await context.newPage();
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: CRAWL_TIMEOUT_MS });
+    // Client-rendered forms appear after DOMContentLoaded; give them a moment,
+    // but never fail on a page that keeps a socket open forever.
+    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+    const inventory = await inventoryPage(page);
+    if (!inventory || !inventory.elements.length) {
+      return { inventory: null, note: `nothing to act on was found at ${url}` };
+    }
+    return { inventory, note: null };
+  } catch (err) {
+    return { inventory: null, note: `could not open ${url}: ${err.message.split('\n')[0]}` };
+  } finally {
+    if (context) await context.close().catch(() => {});
+  }
+}
+
+// POST /api/testrunner/story  { story, startUrl, startPath }
+//
+// Signed in and on a plan that records, unlike the rest of this router: every
+// call spends the server's Anthropic key, and an open endpoint that does that is
+// a bill anyone can run up. Nothing is saved here -- the browser files the test,
+// the same way a recording reaches the store.
+//
+// `startUrl` is absolute, for the crawl; `startPath` is the portable form the
+// steps are filed under (a path on the app's own origin), chosen by the browser
+// because only it knows which origin is its own.
+router.post('/story', authenticate, requirePlan('record'), requireClaude, async (req, res) => {
+  const { story, startUrl, startPath } = req.body || {};
+  if (!story || !String(story).trim()) {
+    res.status(400).json({ error: 'Describe the user story first.' });
+    return;
+  }
+
+  let target = null;
+  try {
+    target = startUrl ? new URL(startUrl).href : null;
+  } catch {
+    res.status(400).json({ error: `"${startUrl}" is not a URL that can be opened.` });
+    return;
+  }
+
+  // The crawl is the difference between real selectors and guessed ones, but it
+  // is an improvement, not a requirement: without a browser, or with a page that
+  // will not load, the story is still written -- every step marked unverified.
+  let crawl = { inventory: null, note: target ? null : 'no start page was given' };
+  if (target) {
+    try {
+      getPlaywright();
+      crawl = await crawlStartPage(target);
+    } catch (err) {
+      crawl = { inventory: null, note: err.message.split('\n')[0] };
+    }
+  }
+
+  try {
+    const result = await storyWeb.generateWebTest({
+      story: String(story),
+      startUrl: target || startPath || '/',
+      startPath: startPath || (crawl.inventory && crawl.inventory.path) || '/',
+      inventory: crawl.inventory,
+    });
+    res.json({
+      ...result,
+      grounded: !!crawl.inventory,
+      groundNote: crawl.note,
+      inventorySize: crawl.inventory ? crawl.inventory.elements.length : 0,
+    });
+  } catch (err) {
+    sendGenerationError(res, err);
+  }
+});
+
+// How long fetching an OpenAPI document may take before the story is written
+// without it.
+const SPEC_FETCH_TIMEOUT_MS = 15000;
+
+/**
+ * The OpenAPI document's text, from the upload or the URL.
+ *
+ * @returns {Promise<{text: string|null, note: string|null, tooLarge?: boolean}>}
+ *   `note` says why there is no document, for the UI to pass on. An oversized
+ *   one is refused rather than cut: half a spec reads as a whole one with
+ *   endpoints missing, which is worse than none.
+ */
+async function loadSpec({ specText, specUrl }) {
+  let text = specText ? String(specText) : null;
+  let note = null;
+  if (!text && specUrl) {
+    try {
+      const r = await fetch(new URL(specUrl).href, { signal: AbortSignal.timeout(SPEC_FETCH_TIMEOUT_MS) });
+      if (!r.ok) note = `the OpenAPI URL answered ${r.status}`;
+      else text = await r.text();
+    } catch (err) {
+      note = `could not fetch the OpenAPI URL: ${err.message.split('\n')[0]}`;
+    }
+  }
+  if (!text && !note) note = 'no OpenAPI document was given';
+  if (text && text.length > storyApi.MAX_SPEC_CHARS) {
+    return { text: null, note: null, tooLarge: true };
+  }
+  return { text, note };
+}
+
+// POST /api/testrunner/story/api  { story, baseUrl, specUrl | specText }
+//
+// The API flavour of the route above. On the same plan gate as API steps
+// themselves: generating a test of a kind the plan cannot run would be selling
+// something the Studio then refuses to play.
+router.post('/story/api', authenticate, requirePlan('apitesting'), requireClaude, async (req, res) => {
+  const { story, baseUrl, specUrl, specText } = req.body || {};
+  if (!story || !String(story).trim()) {
+    res.status(400).json({ error: 'Describe the user story first.' });
+    return;
+  }
+  const spec = await loadSpec({ specText, specUrl });
+  if (spec.tooLarge) {
+    res.status(413).json({
+      error: `That OpenAPI document is over ${Math.round(storyApi.MAX_SPEC_CHARS / 1000)}k characters. Trim it to the endpoints this story uses and try again`,
+    });
+    return;
+  }
+  try {
+    const result = await storyApi.generateApiTest({ story: String(story), baseUrl: baseUrl || '', specText: spec.text });
+    // `grounded` means some path could be checked: a document with no
+    // recognisable paths in it grounded nothing, whatever was uploaded.
+    res.json({ ...result, grounded: result.specPaths > 0, groundNote: spec.note || (result.specPaths ? null : 'no paths were found in the OpenAPI document') });
+  } catch (err) {
+    sendGenerationError(res, err);
   }
 });
 

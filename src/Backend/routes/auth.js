@@ -35,7 +35,7 @@ const checkouts = require('../checkoutsDb');
 // Registration is public but writes the role, so it needs to know whether the
 // caller happens to be a Super Admin. `identify` attaches one if the request
 // carries a token and shrugs if it does not.
-const { identify } = require('../requireRole');
+const { identify, authenticate, refuseWhileImpersonating } = require('../requireRole');
 // Account lookups and the what-may-leave-the-server allow-list are shared
 // with the Super Admin route -- see the note at the top of ../accounts.
 const {
@@ -530,6 +530,111 @@ router.post('/google', requireConfig, async (req, res) => {
     res.json({ user: publicUser(user), token, expiresAt, created: !existing });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+// ---- the signed-in user's own profile ---------------------------------------
+
+/** The fields a person may change about themselves. Everything else is refused. */
+const SELF_EDITABLE = ['firstName', 'lastName', 'phoneNumber', 'zipCode', 'profilePicture'];
+
+/** A stored avatar is a downscaled data URL (see src/avatarImage.js); this is generous for one. */
+const PICTURE_MAX_CHARS = 400 * 1024;
+
+/**
+ * Why a self-service profile change cannot be saved, or null when it can.
+ *
+ * Validated here rather than trusted from the screen, because this route
+ * writes the record every sign-in reads.
+ *
+ * @param {object} changes the editable fields that were sent.
+ * @returns {string|null}
+ */
+function profileRejection(changes) {
+  if ('firstName' in changes && !String(changes.firstName || '').trim()) return 'First name is required.';
+  if ('lastName' in changes && !String(changes.lastName || '').trim()) return 'Last name is required.';
+  if ('phoneNumber' in changes && !/^[0-9]{10}$/.test(String(changes.phoneNumber || ''))) {
+    return 'Phone number must be exactly 10 digits.';
+  }
+  if ('zipCode' in changes && !String(changes.zipCode || '').trim()) return 'Zip code is required.';
+  if ('profilePicture' in changes) {
+    const pic = String(changes.profilePicture || '');
+    // Empty removes it; a data URL is an upload; an https URL is the photo a
+    // Google sign-in supplied, sent back unchanged.
+    const ok = !pic || /^data:image\//.test(pic) || /^https:\/\//.test(pic);
+    if (!ok) return 'Profile picture must be an image.';
+    if (pic.length > PICTURE_MAX_CHARS) return 'That picture is too large. Choose a smaller one.';
+  }
+  return null;
+}
+
+/**
+ * PATCH /api/auth/me: the signed-in user updates their own profile.
+ *
+ * Separate from /register, which is public and keyed by whatever the body
+ * names: this route can only ever touch the account the session belongs to,
+ * and only the SELF_EDITABLE fields. Email (the sign-in identity), role and
+ * plan are not editable here; the Super Admin screen and checkout own those.
+ *
+ * A password change needs the current password, so a browser left signed in
+ * cannot be used to take the account over. Refused during "log in as": a Super
+ * Admin has their own editor, and must not set someone's password as them.
+ */
+router.patch('/me', requireConfig, authenticate, refuseWhileImpersonating, async (req, res) => {
+  const body = req.body || {};
+  const changes = {};
+  SELF_EDITABLE.forEach((f) => {
+    if (f in body) changes[f] = typeof body[f] === 'string' ? body[f].trim() : body[f];
+  });
+  try {
+    const reason = profileRejection(changes);
+    if (reason) {
+      res.status(400).json({ error: reason });
+      return;
+    }
+
+    const stored = req.account;
+    const key = registrationKey(stored);
+
+    if (changes.phoneNumber && changes.phoneNumber !== stored.phoneNumber) {
+      const others = await store.list({ limit: 5000 });
+      if (others.some((u) => u.phoneNumber === changes.phoneNumber && registrationKey(u) !== key)) {
+        res.status(409).json({ error: 'That phone number is already registered to another account.' });
+        return;
+      }
+    }
+
+    let password;
+    if (body.newPassword) {
+      if (String(body.newPassword).length < 6) {
+        res.status(400).json({ error: 'The new password must be at least 6 characters.' });
+        return;
+      }
+      // An account with no hash (created through Google) has no current
+      // password to prove; the session already says who this is.
+      if (stored.passwordHash && !(await verifyPassword(body.currentPassword, stored.passwordHash))) {
+        res.status(403).json({ error: 'Your current password is not correct.' });
+        return;
+      }
+      password = String(body.newPassword);
+    }
+
+    // The key must not move. An account keyed by its phone number (no id)
+    // would otherwise become a second account the moment the number changed,
+    // so it is pinned to its current key as its id first.
+    const next = {
+      ...stored,
+      ...changes,
+      ...(stored.id ? {} : { id: key }),
+      // A typed password wins over the stored hash in the sanitizer (see
+      // hashRegistrationPassword), which re-hashes it.
+      ...(password ? { password } : {}),
+    };
+    await store.upsert(next);
+    const saved = await findByKey(key);
+    res.json({ user: publicUser(saved || next) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 
