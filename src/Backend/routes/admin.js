@@ -58,7 +58,7 @@ router.use(requireConfig, authenticate, requireRole(...PRIVILEGED_ROLES));
 // and an arbitrary string is how you grant yourself one.
 // Must stay in step with ALL_ROLES in src/routeAccess.js, which is the copy the
 // registration form and the Super Admin table render.
-const ROLES = ['Super Admin', 'User'];
+const ROLES = ['Super Admin', 'Tester'];
 
 // The same list the registration form renders, read from the file both halves
 // share. Validated here as well as chosen there: the form is not the only way
@@ -475,7 +475,7 @@ router.post('/accounts/:key/restore', requireConfig, async (req, res) => {
  * Only an active User: never another Super Admin (that would let one admin act
  * as another), and never an account that cannot sign in itself -- the same
  * `canSignIn` the table shows, so the button and the server agree. No chaining
- * either: the token speaks for a User, and a User cannot reach this router.
+ * either: the token speaks for a Tester, and a Tester cannot reach this router.
  *
  * The audit row is written before the token exists and a failure to write it
  * refuses the request; see impersonationsDb.record.
@@ -493,8 +493,8 @@ router.post('/accounts/:key/impersonate', requireConfig, async (req, res) => {
       res.status(400).json({ error: 'You are already signed in as this account.' });
       return;
     }
-    if (!roleMatches(['User'], target.role)) {
-      res.status(403).json({ error: 'Only User accounts can be logged in as.' });
+    if (!roleMatches(['Tester'], target.role)) {
+      res.status(403).json({ error: 'Only Tester accounts can be logged in as.' });
       return;
     }
     if (!adminView(target, await planCycleFor(target)).canSignIn) {

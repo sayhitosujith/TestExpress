@@ -58,13 +58,35 @@ export function landingFor(role) {
  * trust what arrives.
  *
  * Doctor and Receptionist were removed: nothing in the app grants either any
- * access an ordinary User does not already have, so they were two extra answers
+ * access an ordinary Tester does not already have, so they were two extra answers
  * to "what is this person" that no rule anywhere read. An account still holding
  * one is not broken -- roleAllowed treats an unrecognised role as unprivileged,
  * which is what it always did -- and the Super Admin role select shows it as
  * "(none)" until somebody picks one of these two.
  */
-export const ALL_ROLES = ["Super Admin", "User"];
+export const ALL_ROLES = ["Super Admin", "Tester"];
+
+/**
+ * Roles renamed after accounts were stored with them, as folded old name →
+ * current name. "User" became "Tester": the stored records were left as they
+ * are rather than rewritten in production, so every comparison and every
+ * label reads the old name as the new one. The server keeps the same map in
+ * Backend/accounts.js.
+ */
+const RENAMED_ROLES = { user: "Tester" };
+
+const lower = (role) => String(role == null ? "" : role).trim().toLowerCase();
+
+/**
+ * The current name of `role`, for display and for selecting it in a role
+ * control: a stored "User" reads as "Tester". Any other role is returned as is.
+ *
+ * @param {string|null|undefined} role the stored role.
+ * @returns {string|null|undefined}
+ */
+export function roleName(role) {
+  return RENAMED_ROLES[lower(role)] || role;
+}
 
 /**
  * Roles that may only be handed out by someone who already holds one.
@@ -100,7 +122,7 @@ export function assignableRoles(byRole) {
  * being locked out of a page it owns, by a comparison that only ever saw the
  * exact string the registration form happens to emit today.
  */
-const fold = (role) => String(role == null ? "" : role).trim().toLowerCase();
+const fold = (role) => lower(roleName(role));
 
 /**
  * Whether one of `roles` is `role`.

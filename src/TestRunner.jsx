@@ -13,7 +13,7 @@ import useSwitchBack from "./useSwitchBack";
 // Asked rather than hardcoded: the same table the router guards /SuperAdmin
 // with decides whether this menu offers it, so the entry can never appear for
 // a role RoleRoute would turn away at the door.
-import { canVisit, PRIVILEGED_ROLES, roleAllowed } from "./routeAccess";
+import { canVisit, PRIVILEGED_ROLES, roleAllowed, roleName } from "./routeAccess";
 import { getConnectors, removeConnector, testConnector } from "./api/connectors";
 import { useConnectorForm } from "./useConnectorForm";
 import { upsertQaseFolders } from "./testrunner/qaseImport";
@@ -10766,7 +10766,7 @@ function ProfileSection({ user }) {
             </div>
             <div style={{ fontSize: 12.5, color: "var(--tr-dim)", marginTop: 2 }}>{user.email}</div>
             <div style={{ marginTop: 8, display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {user.role && <span style={S.roleChip}>{user.role}</span>}
+              {user.role && <span style={S.roleChip}>{roleName(user.role)}</span>}
               {user.payment && <span style={S.roleChip}>{user.payment}</span>}
             </div>
           </div>
@@ -12337,7 +12337,7 @@ function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal,
               engine is greyed out rather than only in Super Admin. */}
           {(user?.role || user) && (
             <span style={S.avatarTags}>
-              {user?.role && <span style={S.avatarRole}>{user.role}</span>}
+              {user?.role && <span style={S.avatarRole}>{roleName(user.role)}</span>}
               {user && (
                 <span
                   style={S.avatarPlan}

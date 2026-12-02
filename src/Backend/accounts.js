@@ -58,8 +58,17 @@ const normalisedEmail = (value) => String(value ?? '').trim().toLowerCase();
  */
 const PRIVILEGED_ROLES = ['Super Admin'];
 
+// Roles renamed after accounts were stored with them, folded old name -> folded
+// current name. "User" became "Tester" without rewriting the stored records, so
+// a stored "User" must keep matching every rule written for "Tester". Mirrors
+// RENAMED_ROLES in src/routeAccess.js.
+const RENAMED_ROLES = { user: 'tester' };
+
 /** A role folded to the form two spellings of the same role share. */
-const foldRole = (role) => String(role ?? '').trim().toLowerCase();
+const foldRole = (role) => {
+  const folded = String(role ?? '').trim().toLowerCase();
+  return RENAMED_ROLES[folded] || folded;
+};
 
 /**
  * Whether one of `roles` is `role`.

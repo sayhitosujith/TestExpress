@@ -99,7 +99,7 @@ describe("assignableRoles", () => {
   test("the roles that are not privileged stay on offer to everyone", () => {
     // User is the whole of that list now: Doctor and Receptionist were removed
     // from ALL_ROLES, having granted nothing a User did not already have.
-    expect(assignableRoles(undefined)).toEqual(["User"]);
+    expect(assignableRoles(undefined)).toEqual(["Tester"]);
   });
 
   test("every role offered to a visitor is one they could not use to reach /SuperAdmin", () => {

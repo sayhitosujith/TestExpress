@@ -511,7 +511,7 @@ router.post('/google', requireConfig, async (req, res) => {
         firstName: profile.givenName || profile.name || '',
         lastName: profile.familyName || '',
         email: profile.email,
-        role: 'User',
+        role: 'Tester',
         payment: 'Free',
         // Where this account came from, and what lets the admin table tell an
         // account with no password from one that cannot sign in at all.

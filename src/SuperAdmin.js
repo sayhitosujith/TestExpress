@@ -35,7 +35,7 @@ import { useAuth } from "./context/AuthContext";
 // The role list this table renders, shared with the registration form, and the
 // one role comparison the whole app uses, for the gate at the bottom of this
 // file, plus landingFor for where a "log in as" session should open.
-import { ALL_ROLES, PRIVILEGED_ROLES, landingFor, roleAllowed } from "./routeAccess";
+import { ALL_ROLES, PRIVILEGED_ROLES, landingFor, roleAllowed, roleName } from "./routeAccess";
 // This page asks for credentials itself rather than being redirected away from
 // -- see the note on the default export.
 import AdminSignIn from "./AdminSignIn";
@@ -453,7 +453,7 @@ function AccountMenu({ account, user, profileBlocked, onProfile, onSettings, onS
               )}
               {shown.role && (
                 <span className="mt-1 inline-block rounded-full bg-green-100 dark:bg-green-900/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-green-800 dark:text-green-300">
-                  {shown.role}
+                  {roleName(shown.role)}
                 </span>
               )}
             </div>
@@ -940,7 +940,7 @@ function UserSettingsModal({
               {shown.email && <div className="truncate text-sm text-gray-500 dark:text-gray-400">{shown.email}</div>}
               {shown.role && (
                 <span className="mt-1.5 inline-block rounded-full bg-green-100 dark:bg-green-900/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-green-800 dark:text-green-300">
-                  {shown.role}
+                  {roleName(shown.role)}
                 </span>
               )}
             </div>
@@ -1607,12 +1607,12 @@ function AccountRow({
 }) {
   // Mirrors the server's rule (routes/admin.js) so the button is only live when
   // the request would succeed; the server still decides.
-  const isUser = roleAllowed(["User"], account.role);
+  const isUser = roleAllowed(["Tester"], account.role);
   const canImpersonate = !isSelf && isUser && account.canSignIn;
   const impersonateTitle = isSelf
     ? "This is your own account"
     : !isUser
-      ? "Only User accounts can be logged in as"
+      ? "Only Tester accounts can be logged in as"
       : !account.canSignIn
         ? "This account cannot sign in, so it cannot be logged in as"
         : "Log in as this user to see the app as they do";
@@ -1699,7 +1699,7 @@ function AccountRow({
       </td>
       <td data-label={COL.role} className="px-4 py-3">
         <select
-          value={ROLES.includes(account.role) ? account.role : ""}
+          value={ROLES.includes(roleName(account.role)) ? roleName(account.role) : ""}
           disabled={isSelf || busy}
           onChange={(e) => onRole(account, e.target.value)}
           title={
@@ -1709,7 +1709,7 @@ function AccountRow({
           }
           className="rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 dark:text-gray-100 px-2 py-1 text-sm disabled:cursor-not-allowed disabled:bg-gray-100 dark:disabled:bg-gray-700 disabled:text-gray-500 dark:disabled:text-gray-400"
         >
-          {!ROLES.includes(account.role) && <option value="">(none)</option>}
+          {!ROLES.includes(roleName(account.role)) && <option value="">(none)</option>}
           {ROLES.map((r) => (
             <option key={r} value={r}>
               {r}
@@ -1894,12 +1894,12 @@ function EditFields({ draft, onChange, isSelf }) {
         <Field label="Role">
           <select
             className={INPUT + " disabled:cursor-not-allowed disabled:bg-gray-100 dark:disabled:bg-gray-700"}
-            value={ROLES.includes(draft.role) ? draft.role : ""}
+            value={ROLES.includes(roleName(draft.role)) ? roleName(draft.role) : ""}
             disabled={isSelf}
             title={isSelf ? "You cannot change your own role" : undefined}
             onChange={(e) => onChange("role", e.target.value)}
           >
-            {!ROLES.includes(draft.role) && <option value="">(none)</option>}
+            {!ROLES.includes(roleName(draft.role)) && <option value="">(none)</option>}
             {ROLES.map((r) => (
               <option key={r} value={r}>
                 {r}
@@ -2143,7 +2143,7 @@ function AccountsAdmin() {
     const inView = accounts.filter(filterFor(filter).match);
     const rows = q
       ? inView.filter((a) =>
-          [fullName(a), a.email, a.phoneNumber, a.payment, a.role]
+          [fullName(a), a.email, a.phoneNumber, a.payment, roleName(a.role)]
             .filter(Boolean)
             .some((v) => String(v).toLowerCase().includes(q)),
         )

@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { ExclamationTriangleIcon, LockClosedIcon } from "@heroicons/react/24/solid";
 import { useAuth } from "./context/AuthContext";
 import { login as authenticate } from "./api/auth";
-import { roleAllowed } from "./routeAccess";
+import { roleAllowed, roleName } from "./routeAccess";
 
 // Sign-in for a page that admits one role.
 //
@@ -73,7 +73,7 @@ export default function AdminSignIn({ roles, title = "Super Admin sign-in" }) {
       // correct; telling them it was not sends them to reset a password that
       // was never the problem.
       setError(
-        `That account is ${proven.user && proven.user.role ? `a ${proven.user.role}` : "not assigned a role"}. ` +
+        `That account is ${proven.user && proven.user.role ? `a ${roleName(proven.user.role)}` : "not assigned a role"}. ` +
           `This page needs the ${roles.join(" or ")} role.`,
       );
       return;
@@ -103,7 +103,7 @@ export default function AdminSignIn({ roles, title = "Super Admin sign-in" }) {
         {wrongAccount && (
           <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
             Signed in as <b>{user.email || user.name || "someone"}</b>
-            {user.role ? ` (${user.role})` : ""}, which cannot open this page. Sign in below as a{" "}
+            {user.role ? ` (${roleName(user.role)})` : ""}, which cannot open this page. Sign in below as a{" "}
             {roles.join(" or ")}, or{" "}
             <button
               type="button"

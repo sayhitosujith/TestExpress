@@ -23,7 +23,7 @@ import { register } from "./api/auth";
 // This screen is on a public route, so which roles it may hand out depends on
 // who is filling it in — see assignableRoles.
 import { useAuth } from "./context/AuthContext";
-import { assignableRoles, PRIVILEGED_ROLES, roleAllowed } from "./routeAccess";
+import { assignableRoles, PRIVILEGED_ROLES, roleAllowed, roleName } from "./routeAccess";
 import "slick-carousel/slick/slick.css";
 import "slick-carousel/slick/slick-theme.css";
 
@@ -510,7 +510,7 @@ function NewRegistration() {
             </select>
             <select
               name="role"
-              value={formData.role}
+              value={roleName(formData.role)}
               onChange={handleChange}
               className="border rounded-md p-2"
             >
@@ -527,7 +527,7 @@ function NewRegistration() {
                   keeps it: the control has to be able to show the value it is
                   editing, or saving an unrelated field would silently demote
                   them. It cannot be chosen for anyone who does not have it. */}
-              {formData.role && !offeredRoles.includes(formData.role) && (
+              {formData.role && !offeredRoles.includes(roleName(formData.role)) && (
                 <option value={formData.role}>{formData.role}</option>
               )}
             </select>
