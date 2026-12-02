@@ -28,7 +28,8 @@
 // Boot reads are deliberately narrow. sheetsSync claims that job whenever a sheet
 // is configured, and two engines writing the same keys would fight, so this module
 // only fills the gap: hydrateMissing() populates collections this browser has
-// nothing for, which cannot collide with anything. pullCollections() overwrites
+// never had (no baseline entry), which cannot collide with anything. A collection
+// it has synced and the user then emptied is a deletion, and is left empty. pullCollections() overwrites
 // wholesale and stays an explicit, opt-in restore.
 import {
   getRegistrationsStatus,
@@ -72,6 +73,13 @@ const inPositionOrder = (rows) =>
     .slice()
     .sort((a, b) => (a && a.position) - (b && b.position))
     .map(({ position, ...record }) => record);
+
+// The key the server stores a test-runner record under (keyOf in
+// Backend/testRunnerOnlineDb.js). Mirrored here, against the advice below about
+// key rules, for one job: a pull reports no keys, and without them a record that
+// arrived by hydration could never be deleted from the database. These two rules
+// are trivial and fixed; registrations, whose rules are not, declare none.
+const byId = (row) => String((row && row.id) ?? "").trim();
 
 export const COLLECTIONS = [
   {
@@ -128,6 +136,7 @@ export const COLLECTIONS = [
     name: "testrunner tests",
     key: RECORDED_KEY,
     slug: "testrunner/tests",
+    keyOf: byId,
     status: testRunnerTests.status,
     push: testRunnerTests.push,
     pull: testRunnerTests.pull,
@@ -140,6 +149,7 @@ export const COLLECTIONS = [
     name: "testrunner test cases",
     key: CASES_KEY,
     slug: "testrunner/cases",
+    keyOf: byId,
     status: testRunnerCases.status,
     push: testRunnerCases.push,
     pull: testRunnerCases.pull,
@@ -150,6 +160,7 @@ export const COLLECTIONS = [
     name: "testrunner projects",
     key: PROJECTS_KEY,
     slug: "testrunner/projects",
+    keyOf: byId,
     status: testRunnerProjects.status,
     push: testRunnerProjects.push,
     pull: testRunnerProjects.pull,
@@ -165,6 +176,7 @@ export const COLLECTIONS = [
     name: "testrunner schedules",
     key: SCHEDULES_KEY,
     slug: "testrunner/schedules",
+    keyOf: (row) => String((row && row.testId) ?? "").trim(),
     status: testRunnerSchedules.status,
     push: testRunnerSchedules.push,
     pull: testRunnerSchedules.pull,
@@ -194,6 +206,7 @@ export const COLLECTIONS = [
     name: "testrunner data sets",
     key: TESTDATA_KEY,
     slug: "testrunner/data-sets",
+    keyOf: byId,
     status: testRunnerDataSets.status,
     push: testRunnerDataSets.push,
     pull: testRunnerDataSets.pull,
@@ -324,7 +337,16 @@ export async function pushChanged() {
     const json = JSON.stringify(rows);
     const hash = hashOf(json);
     const previous = baseline.get(collection.key);
-    if (previous?.hash === hash) continue;
+    if (previous?.hash === hash) {
+      // Unchanged since a pull that recorded no keys (a baseline written before
+      // hydration learned them). Local rows are exactly what the database holds,
+      // so their keys are the ones a later deletion needs.
+      if (!previous.keys.length && collection.keyOf && rows.length) {
+        baseline.set(collection.key, { hash, keys: rows.map(collection.keyOf).filter(Boolean) });
+        baselineChanged = true;
+      }
+      continue;
+    }
 
     try {
       // The server reports the key it stored each record under, which is also how
@@ -381,10 +403,13 @@ export async function pullCollections() {
       if (!rows.length) continue;
       const json = JSON.stringify(rows);
       localStorage.setItem(collection.key, JSON.stringify(storedShape(collection, rows)));
-      // No server-reported keys from a pull, and inventing them from the records
-      // would mean guessing the key rules. An empty list simply means the next sync
-      // has nothing it is allowed to delete, which is the safe direction.
-      baseline.set(collection.key, { hash: hashOf(json), keys: [] });
+      // A pull reports no keys; collections with a keyOf derive them so a later
+      // deletion still reaches the database. The rest record none, which
+      // authorises no deletions -- the safe direction.
+      baseline.set(collection.key, {
+        hash: hashOf(json),
+        keys: collection.keyOf ? rows.map(collection.keyOf).filter(Boolean) : [],
+      });
       loaded.push({ collection: collection.name, count: rows.length });
     } catch (err) {
       console.warn(`[dbSync] pull ${collection.name} failed:`, err.message);
@@ -415,15 +440,24 @@ export async function hydrateMissing() {
   const loaded = [];
   for (const collection of COLLECTIONS) {
     if (readLocal(collection).length) continue;
+    // Empty, but this browser has synced it before: the user emptied it, and the
+    // deletion is still on its way to the database. Refilling it here is what
+    // brought every deleted test case back on refresh. Read-only collections are
+    // the exception -- the server owns them, and sign-in needs registrations.
+    if (!collection.readOnly && baseline.has(collection.key)) continue;
     try {
       const rows = await collection.pull();
       if (!rows.length) continue;
       const json = JSON.stringify(rows);
       localStorage.setItem(collection.key, JSON.stringify(storedShape(collection, rows)));
-      // Recorded so the first push does not re-upload what was just pulled. The
-      // key list stays empty because a pull reports no server-side keys, and an
-      // empty list is the safe direction: it authorises no deletions.
-      baseline.set(collection.key, { hash: hashOf(json), keys: [] });
+      // Recorded so the first push does not re-upload what was just pulled, with
+      // the server keys of what arrived so that deleting it later reaches the
+      // database. A collection with no keyOf records none: an empty list
+      // authorises no deletions, which is the safe direction.
+      baseline.set(collection.key, {
+        hash: hashOf(json),
+        keys: collection.keyOf ? rows.map(collection.keyOf).filter(Boolean) : [],
+      });
       loaded.push({ collection: collection.name, count: rows.length });
     } catch (err) {
       console.warn(`[dbSync] hydrate ${collection.name} failed:`, err.message);
