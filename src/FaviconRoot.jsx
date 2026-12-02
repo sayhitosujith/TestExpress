@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { DEFAULT_NAME, useBranding } from "./appBranding";
 import { markSvg } from "./brandMark";
+import { tabIconFromLogo } from "./tabIcon";
 import { themeColor } from "./themeColors";
 
 /**
@@ -39,26 +40,40 @@ export function tabTitle(name) {
 export default function FaviconRoot() {
   const { logo, color, name } = useBranding();
   useEffect(() => {
-    const href = faviconHref({ logo, color });
-    // Every icon link, not just rel="icon": index.html also declares
-    // rel="alternate icon" (favicon.ico), and a browser left with an untouched
-    // one may keep showing it instead of the uploaded logo.
-    const links = [...document.querySelectorAll('link[rel~="icon"]')];
-    if (!links.length) {
-      const link = document.createElement("link");
-      link.rel = "icon";
-      document.head.appendChild(link);
-      links.push(link);
-    }
-    links.forEach((link) => {
-      // The static file is image/svg+xml; an uploaded logo may be a PNG or JPEG,
-      // and a stale type attribute would make some browsers ignore it.
-      link.removeAttribute("type");
-      link.href = href;
-    });
+    let live = true;
+    const apply = (href) => {
+      if (live) setIcon(href);
+    };
+    apply(faviconHref({ logo, color }));
+    // An uploaded logo is first shown as it is, then swapped for a version
+    // with its background and margins removed, so the mark fills the tab.
+    if (logo) tabIconFromLogo(logo).then(apply, () => {});
+    return () => {
+      live = false;
+    };
   }, [logo, color]);
   useEffect(() => {
     document.title = tabTitle(name);
   }, [name]);
   return null;
+}
+
+/** Points every icon link at `href`. */
+function setIcon(href) {
+  // Every icon link, not just rel="icon": index.html also declares
+  // rel="alternate icon" (favicon.ico), and a browser left with an untouched
+  // one may keep showing it instead of the uploaded logo.
+  const links = [...document.querySelectorAll('link[rel~="icon"]')];
+  if (!links.length) {
+    const link = document.createElement("link");
+    link.rel = "icon";
+    document.head.appendChild(link);
+    links.push(link);
+  }
+  links.forEach((link) => {
+    // The static file is image/svg+xml; an uploaded logo may be a PNG or JPEG,
+    // and a stale type attribute would make some browsers ignore it.
+    link.removeAttribute("type");
+    link.href = href;
+  });
 }
