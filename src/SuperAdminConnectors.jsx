@@ -1,11 +1,13 @@
 import React, { useState } from "react";
-import { getConnectors, removeConnector, saveConnector, testConnector } from "./api/connectors";
+import { getConnectors, removeConnector, testConnector } from "./api/connectors";
 import { useLoaded } from "./settingsFeeds";
+import { useConnectorForm } from "./useConnectorForm";
 import { GroupRow, Pill, SettingsGroup } from "./SuperAdminSystemTabs";
 
 /**
- * Settings → Connectors → Connected apps: connect Jira, Slack, GitHub or
- * TestRail from a catalog, test the credentials, edit or disconnect.
+ * Settings → Connectors → Connected apps: connect Claude, Qase, Google Sheets,
+ * Jira, Slack, GitHub or TestRail from a catalog, test the credentials, edit or
+ * disconnect.
  *
  * Three views in one place (list, pick an app, the app's form) rather than a
  * second dialog on top of Settings, which already is one.
@@ -34,25 +36,7 @@ function TestResult({ result }) {
  * stored shown as such and kept when left blank.
  */
 function ConnectorForm({ entry, connection, onCancel, onSaved }) {
-  const [values, setValues] = useState(() => ({ ...(connection ? connection.values : {}) }));
-  const [busy, setBusy] = useState(null); // "test" | "save"
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState(null);
-  const isSet = (key) => !!(connection && connection.secretsSet[key]);
-
-  const run = async (kind) => {
-    setBusy(kind);
-    setError(null);
-    setResult(null);
-    try {
-      if (kind === "test") setResult(await testConnector(entry.id, values));
-      else onSaved(await saveConnector(entry.id, values));
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(null);
-    }
-  };
+  const { busy, result, error, run, inputProps } = useConnectorForm(entry, connection, onSaved);
 
   return (
     <form
@@ -76,17 +60,7 @@ function ConnectorForm({ entry, connection, onCancel, onSaved }) {
                 {f.label}
                 {!f.required && <span className="font-normal text-gray-400"> (optional)</span>}
               </span>
-              <input
-                className={input}
-                type={f.type === "secret" ? "password" : f.type === "url" ? "url" : "text"}
-                autoComplete={f.type === "secret" ? "new-password" : "off"}
-                placeholder={f.type === "secret" && isSet(f.key) ? "•••••••• saved. Leave blank to keep it." : f.placeholder || ""}
-                value={values[f.key] || ""}
-                onChange={(e) => {
-                  setValues((v) => ({ ...v, [f.key]: e.target.value }));
-                  setResult(null);
-                }}
-              />
+              <input className={input} {...inputProps(f)} />
               {f.help && <span className="block text-xs text-gray-500 dark:text-gray-400">{f.help}</span>}
             </label>
           ))}
@@ -251,7 +225,7 @@ export default function ConnectedApps() {
           type="button"
           className={primary}
           disabled={!encryptionReady}
-          title={encryptionReady ? "Connect Jira, Slack, GitHub or TestRail" : "Set CONNECTOR_SECRET_KEY on the server first"}
+          title={encryptionReady ? "Connect an outside service" : "Set CONNECTOR_SECRET_KEY on the server first"}
           onClick={() => setView({ kind: "pick" })}
         >
           + Add connector

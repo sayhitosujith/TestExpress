@@ -13,7 +13,9 @@ import useSwitchBack from "./useSwitchBack";
 // Asked rather than hardcoded: the same table the router guards /SuperAdmin
 // with decides whether this menu offers it, so the entry can never appear for
 // a role RoleRoute would turn away at the door.
-import { canVisit } from "./routeAccess";
+import { canVisit, PRIVILEGED_ROLES, roleAllowed } from "./routeAccess";
+import { getConnectors, removeConnector, testConnector } from "./api/connectors";
+import { useConnectorForm } from "./useConnectorForm";
 // What the signed-in account's plan includes. One module answers it for every
 // control here, so a capability cannot be enforced in one place and forgotten
 // in another — see ./plans for the tier rules and the Super Admin exemption.
@@ -10186,27 +10188,234 @@ function LlmPanel() {
   );
 }
 
-/** Connectors: each outside service, whether it is set up, and what it is for. */
-function ConnectorsPanel() {
+// The services the Connectors tab lists: the catalog id that stores the
+// credential, and the key loadConnectors reports its status under. Names and
+// hints are here, not taken from the catalog, because only a Super Admin can
+// read the catalog and everyone sees these rows.
+const RUNNER_SERVICES = [
+  { id: "anthropic", status: "claude", name: "Anthropic Claude", hint: "Writes test cases and runnable tests from user stories. See LLM." },
+  { id: "qase", status: "qase", name: "Qase", hint: "Pushes generated test cases into your Qase projects." },
+  { id: "sheets", status: "sheets", name: "Google Sheets", hint: "Syncs the app's collections to a spreadsheet, both ways." },
+];
+
+/** A connection test's outcome, in a line. */
+function ConnectorResult({ result, error }) {
+  const ok = result && result.ok && !error;
+  const text = error || (result && result.detail);
+  if (!text) return null;
+  return (
+    <span role="status" style={{ fontSize: 12.5, fontWeight: 600, marginRight: "auto", color: ok ? "var(--tr-pass)" : "var(--tr-rec)" }}>
+      {ok ? "✓ " : "✕ "}
+      {text}
+    </span>
+  );
+}
+
+/**
+ * The Connect/Edit form for one service, shown under its row. Saving makes the
+ * credential live on the server at once; no restart.
+ */
+function ConnectorFormPanel({ entry, connection, onCancel, onSaved }) {
+  const { busy, result, error, run, inputProps } = useConnectorForm(entry, connection, onSaved);
+  const dim = (on) => ({ opacity: on ? 1 : 0.5 });
+  return (
+    <form
+      style={{ ...S.setGroupPad, borderTop: "1px solid var(--tr-border)", background: "var(--tr-panel-2)" }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        run("save");
+      }}
+    >
+      {entry.fields.map((f) => (
+        <label key={f.key} style={S.setField}>
+          <span style={S.setLabel}>
+            {f.label}
+            {!f.required && <span style={{ fontWeight: 400, color: "var(--tr-dim)" }}> (optional)</span>}
+          </span>
+          <input style={S.setInput} {...inputProps(f)} />
+          {f.help && <span style={S.setRowHint}>{f.help}</span>}
+        </label>
+      ))}
+      <div style={{ display: "flex", alignItems: "center", gap: 10, justifyContent: "flex-end", flexWrap: "wrap" }}>
+        <ConnectorResult result={result} error={error} />
+        <button type="button" style={{ ...S.btn, ...S.btnGhost, ...dim(!busy) }} onClick={onCancel} disabled={!!busy}>
+          Cancel
+        </button>
+        <button type="button" style={{ ...S.btn, ...S.btnGhost, ...dim(!busy) }} onClick={() => run("test")} disabled={!!busy}>
+          {busy === "test" ? "Testing…" : "Test connection"}
+        </button>
+        <button type="submit" style={{ ...S.btn, ...S.btnAccent, ...dim(!busy) }} disabled={!!busy}>
+          {busy === "save" ? "Saving…" : connection ? "Save changes" : "Connect"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * A service's actions for a Super Admin: Connect (or Override, when only the
+ * server's env var sets it up), and Test / Edit / Disconnect once a credential
+ * has been saved here.
+ */
+function ConnectorActions({ entry, connection, configured, encryptionReady, onEdit, onChanged }) {
+  const [busy, setBusy] = useState(null);
+  const [confirming, setConfirming] = useState(false);
+  const [outcome, setOutcome] = useState(null);
+  const btn = (on = true) => ({ ...S.btn, ...S.btnGhost, padding: "6px 11px", fontSize: 12, opacity: on ? 1 : 0.5 });
+
+  const act = async (kind) => {
+    setBusy(kind);
+    setOutcome(null);
+    try {
+      if (kind === "test") setOutcome(await testConnector(entry.id));
+      else {
+        await removeConnector(entry.id);
+        setConfirming(false);
+        onChanged();
+      }
+    } catch (err) {
+      setOutcome({ ok: false, detail: err.message });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (!connection) {
+    return (
+      <button
+        type="button"
+        style={configured ? btn(encryptionReady) : { ...S.btn, ...S.btnAccent, padding: "6px 12px", fontSize: 12, opacity: encryptionReady ? 1 : 0.5 }}
+        disabled={!encryptionReady}
+        title={
+          !encryptionReady
+            ? "Set CONNECTOR_SECRET_KEY on the server first"
+            : configured
+              ? `Save a credential here to use instead of ${entry.envVars[0]}`
+              : `Connect ${entry.name}`
+        }
+        onClick={onEdit}
+      >
+        {configured ? "Override" : "Connect"}
+      </button>
+    );
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
+      {confirming ? (
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span style={S.setRowHint}>Disconnect and delete the saved credential?</span>
+          <button type="button" style={btn(!busy)} onClick={() => setConfirming(false)} disabled={!!busy}>
+            Keep
+          </button>
+          <button type="button" style={{ ...btn(!busy), color: "var(--tr-rec)" }} onClick={() => act("remove")} disabled={!!busy}>
+            {busy === "remove" ? "Disconnecting…" : "Disconnect"}
+          </button>
+        </div>
+      ) : (
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <button type="button" style={btn(!busy)} onClick={() => act("test")} disabled={!!busy}>
+            {busy === "test" ? "Testing…" : "Test"}
+          </button>
+          <button type="button" style={btn(!busy)} onClick={onEdit} disabled={!!busy}>
+            Edit
+          </button>
+          <button type="button" style={{ ...btn(!busy), color: "var(--tr-rec)" }} onClick={() => setConfirming(true)} disabled={!!busy}>
+            Disconnect
+          </button>
+        </div>
+      )}
+      {outcome && <ConnectorResult result={outcome} />}
+    </div>
+  );
+}
+
+/**
+ * Connectors: each outside service, whether it is set up, and what it is for.
+ *
+ * Everyone sees the status. A Super Admin can also connect each service here:
+ * the credential is encrypted on the server and takes precedence over the
+ * matching env var. Other roles get no controls, because these credentials
+ * serve the whole organisation (and /api/connectors refuses them anyway).
+ */
+function ConnectorsPanel({ canManage }) {
   const info = useLoaded(loadConnectors);
+  const admin = useLoaded(() => (canManage ? getConnectors() : Promise.resolve(null)));
+  const [editing, setEditing] = useState(null);
   const d = info.data;
   // Unknown (the status call failed) is shown as such, not as "not configured".
   const pill = (ok) =>
     ok == null ? <StatusPill ok={false}>Unavailable</StatusPill> : <StatusPill ok={ok}>{ok ? "Connected" : "Not configured"}</StatusPill>;
+  const changed = () => {
+    setEditing(null);
+    info.reload();
+    admin.reload();
+  };
+
+  const state = loadState(info);
+  if (state) return state;
+  const manage = canManage && admin.data;
   return (
-    loadState(info) || (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {canManage && admin.error && (
+        <div style={{ ...S.dataWarn, margin: 0 }}>
+          <span>⚠</span>
+          <span>Connecting is unavailable: {admin.error}</span>
+        </div>
+      )}
+      {manage && !admin.data.encryptionReady && (
+        <div style={{ ...S.dataWarn, margin: 0 }}>
+          <span>⚠</span>
+          <span>
+            Services cannot be connected from here until the server has an encryption key. Set <code>CONNECTOR_SECRET_KEY</code>{" "}
+            (for example from <code>openssl rand -base64 32</code>) and restart the backend.
+          </span>
+        </div>
+      )}
       <div style={S.setGroup}>
-        <SettingRow name="Anthropic Claude" hint="Writes test cases and runnable tests from user stories. See LLM.">
-          {pill(d.claude)}
-        </SettingRow>
-        <SettingRow name="Qase" hint={<>Pushes generated test cases into your Qase projects. Needs <code>QASE_API_TOKEN</code> on the server.</>}>
-          {pill(d.qase)}
-        </SettingRow>
-        <SettingRow name="Google Sheets" hint="Syncs the app's collections to a spreadsheet, both ways.">
-          {pill(d.sheets)}
-        </SettingRow>
+        {RUNNER_SERVICES.map((svc) => {
+          const entry = manage && admin.data.catalog.find((c) => c.id === svc.id);
+          const connection = (manage && admin.data.connections.find((c) => c.id === svc.id)) || null;
+          const configured = d[svc.status];
+          const source = connection
+            ? `Connected here${connection.connectedBy ? ` by ${connection.connectedBy}` : ""}.`
+            : configured && entry
+              ? `Set by the server's environment (${entry.envVars[0]}).`
+              : null;
+          return (
+            // The wrapper (row + its form) breaks .tr-setrow's sibling rule, so it draws the divider itself.
+            <div key={svc.id} style={{ borderTop: svc === RUNNER_SERVICES[0] ? "none" : "1px solid var(--tr-border)" }}>
+              <SettingRow
+                name={svc.name}
+                hint={
+                  <>
+                    {svc.hint}
+                    {source && <span style={{ display: "block", marginTop: 2 }}>{source}</span>}
+                  </>
+                }
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  {pill(configured)}
+                  {entry && editing !== svc.id && (
+                    <ConnectorActions
+                      entry={entry}
+                      connection={connection}
+                      configured={!!configured}
+                      encryptionReady={admin.data.encryptionReady}
+                      onEdit={() => setEditing(svc.id)}
+                      onChanged={changed}
+                    />
+                  )}
+                </div>
+              </SettingRow>
+              {entry && editing === svc.id && (
+                <ConnectorFormPanel entry={entry} connection={connection} onCancel={() => setEditing(null)} onSaved={changed} />
+              )}
+            </div>
+          );
+        })}
       </div>
-    )
+    </div>
   );
 }
 
@@ -10762,6 +10971,10 @@ function UserSettingsModal({
     </div>
   );
 
+  // Whether this account administers the organisation-wide settings; everyone
+  // else sees the view-only notice under the header.
+  const isAdmin = roleAllowed(PRIVILEGED_ROLES, user && user.role);
+
   // One entry per tab: the rail lists them, the pane shows the picked one.
   // Plan-gated sections stay listed and explain the refusal inside, so nobody
   // is left unable to find out a feature exists.
@@ -10895,7 +11108,7 @@ function UserSettingsModal({
       label: "Connectors",
       Glyph: GlobeIcon,
       description: "Outside services the runner can talk to. Credentials live on the server, never in the browser.",
-      body: <ConnectorsPanel />,
+      body: <ConnectorsPanel canManage={isAdmin} />,
     },
     {
       id: "config",
@@ -11019,6 +11232,18 @@ function UserSettingsModal({
             <XIcon size={13} />
           </button>
         </div>
+        {/* Every tab, for anyone who is not a Super Admin (a product decision). */}
+        {!isAdmin && (
+          <div style={{ padding: "10px 20px", borderBottom: "1px solid var(--tr-border)" }}>
+            <div role="note" style={S.viewOnly}>
+              <EyeIcon size={14} style={{ flexShrink: 0 }} />
+              <span>
+                View only — these project settings are managed by your admin. You can see the configuration here but not change or
+                save it.
+              </span>
+            </div>
+          </div>
+        )}
 
         <div className="tr-settings-body" style={{ display: "flex", flex: 1, minHeight: 0 }}>
           <nav className="tr-settings-tabs" style={S.setTabs} aria-label="Settings sections">
@@ -12537,6 +12762,15 @@ function UsersIcon(props) {
   );
 }
 
+function EyeIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </Icon>
+  );
+}
+
 function UserIcon(props) {
   return (
     <Icon {...props}>
@@ -13173,6 +13407,20 @@ const S = {
     minWidth: 0,
   },
   setInputLocked: { color: "var(--tr-dim)", background: "var(--tr-panel-2)", cursor: "default" },
+  // The read-only notice on admin-managed Settings tabs. Tinted from the theme
+  // colour so it follows the app's chosen theme and dark mode.
+  viewOnly: {
+    display: "flex",
+    alignItems: "center",
+    gap: 10,
+    padding: "10px 14px",
+    borderRadius: 10,
+    fontSize: 12.5,
+    lineHeight: 1.45,
+    color: "color-mix(in srgb, var(--theme-500) 75%, var(--tr-text))",
+    background: "color-mix(in srgb, var(--theme-500) 8%, transparent)",
+    border: "1px solid color-mix(in srgb, var(--theme-500) 30%, transparent)",
+  },
   // The amber variant of roleChip, for "not configured" and "coming soon".
   pillWarn: {
     color: "var(--tr-warn)",

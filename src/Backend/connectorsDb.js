@@ -75,7 +75,32 @@ function resolveInput(entry, input, stored) {
     }
     values[f.key] = typed;
   }
+  const problem = entry.validate && entry.validate({ ...values, ...plainSecrets });
+  if (problem) throw bad(problem);
   return { values, plainSecrets };
+}
+
+/**
+ * One app's stored settings and secrets, decrypted and merged, for the server
+ * code that calls the app. Null when it is not connected or cannot be read.
+ *
+ * A secret that will not decrypt (CONNECTOR_SECRET_KEY changed) reads as "not
+ * connected" rather than throwing, so the caller falls back to the env var
+ * instead of failing every request.
+ *
+ * @param {string} id a catalog id.
+ * @returns {Promise<object|null>}
+ */
+async function plainCredentials(id) {
+  const stored = await find(id);
+  if (!stored || !secrets.isReady()) return null;
+  try {
+    const plain = Object.fromEntries(Object.entries(stored.secrets || {}).map(([k, v]) => [k, secrets.decrypt(v)]));
+    return { ...(stored.values || {}), ...plain };
+  } catch (err) {
+    console.warn(`[connectors] ${id}: ${err.message}`);
+    return null;
+  }
 }
 
 /**
@@ -138,4 +163,4 @@ async function remove(id) {
   return store.remove(id);
 }
 
-module.exports = { list, save, test, remove, isStorageConfigured: () => store.isConfigured() };
+module.exports = { list, save, test, remove, plainCredentials, isStorageConfigured: () => store.isConfigured() };

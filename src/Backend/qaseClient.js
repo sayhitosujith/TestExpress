@@ -10,6 +10,7 @@
 // No SDK: Node 22 ships fetch, and four endpoints do not justify a dependency.
 
 const { severityInt, priorityInt, behaviorInt } = require('./qaseFields');
+const { qaseToken } = require('./serviceCredentials');
 
 const BASE = 'https://api.qase.io/v1';
 
@@ -19,7 +20,7 @@ const BASE = 'https://api.qase.io/v1';
 const PAGE = 100;
 
 /** Whether a token is present. Checked before every call so an unconfigured install can say so. */
-const isConfigured = () => Boolean(process.env.QASE_API_TOKEN);
+const isConfigured = () => Boolean(qaseToken());
 
 /**
  * One Qase request. Throws an Error whose message is Qase's own, because the
@@ -27,7 +28,7 @@ const isConfigured = () => Boolean(process.env.QASE_API_TOKEN);
  * project — are all things Qase words better than a generic 502 would.
  */
 async function call(path, { method = 'GET', body, params } = {}) {
-  if (!isConfigured()) throw new Error('QASE_API_TOKEN is not set');
+  if (!isConfigured()) throw new Error('Qase is not connected');
 
   const url = new URL(`${BASE}${path}`);
   for (const [k, v] of Object.entries(params || {})) {
@@ -37,7 +38,7 @@ async function call(path, { method = 'GET', body, params } = {}) {
   const res = await fetch(url, {
     method,
     headers: {
-      Token: process.env.QASE_API_TOKEN,
+      Token: qaseToken(),
       'Content-Type': 'application/json',
     },
     body: body === undefined ? undefined : JSON.stringify(body),

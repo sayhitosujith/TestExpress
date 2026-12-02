@@ -249,6 +249,9 @@ const server = app.listen(PORT, () => {
   setImmediate(() => {
     if (server.listening) {
       console.log(`Backend running on http://localhost:${PORT}`);
+      // Claude, Qase and Sheets credentials saved in Settings → Connectors. Until
+      // this resolves the env vars answer, which is what they did before.
+      require('./serviceCredentials').refresh();
       const razorpay = require('./razorpay');
       if (!razorpay.isConfigured()) {
         console.log(

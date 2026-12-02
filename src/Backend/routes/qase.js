@@ -18,8 +18,8 @@ function requireClaude(req, res, next) {
     error: 'Claude API not configured',
     setup: [
       'Create an API key at https://console.anthropic.com/settings/keys.',
-      'Set ANTHROPIC_API_KEY in src/Backend/.env.',
-      'Restart the backend (npm run server).',
+      'A Super Admin connects it in Settings → Connectors → Anthropic Claude,',
+      'or set ANTHROPIC_API_KEY in src/Backend/.env and restart the backend.',
     ],
   });
 }
@@ -30,8 +30,8 @@ function requireQase(req, res, next) {
     error: 'Qase not configured',
     setup: [
       'In Qase, open your avatar -> API tokens and create a token.',
-      'Set QASE_API_TOKEN in src/Backend/.env.',
-      'Restart the backend (npm run server).',
+      'A Super Admin connects it in Settings → Connectors → Qase,',
+      'or set QASE_API_TOKEN in src/Backend/.env and restart the backend.',
     ],
   });
 }

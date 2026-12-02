@@ -1,4 +1,4 @@
-// Connected apps (Jira, Slack, GitHub, TestRail): Super Admin only. Secrets go
+// Connected apps (Claude, Qase, Sheets, Jira, Slack, GitHub, TestRail): Super Admin only. Secrets go
 // to the server once and never come back; the server answers with whether each
 // one is set.
 import axios from "axios";

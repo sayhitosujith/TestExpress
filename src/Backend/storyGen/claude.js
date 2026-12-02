@@ -9,6 +9,7 @@
 
 const Anthropic = require('@anthropic-ai/sdk');
 const { isConfigured } = require('../storyToCases');
+const { anthropicKey } = require('../serviceCredentials');
 
 const MODEL = 'claude-opus-5-5';
 
@@ -22,7 +23,8 @@ const MODEL = 'claude-opus-5-5';
  */
 async function askForJson({ system, schema, prompt }) {
   if (!isConfigured()) throw new Error('ANTHROPIC_API_KEY is not set');
-  const client = new Anthropic();
+  // Explicit key: it may come from Settings → Connectors rather than the env.
+  const client = new Anthropic({ apiKey: anthropicKey() });
   const response = await client.beta.messages.create({
     model: MODEL,
     max_tokens: 16000,
@@ -58,8 +60,8 @@ async function askForJson({ system, schema, prompt }) {
 
 const SETUP = [
   'Create a key at https://console.anthropic.com/settings/keys (it starts with sk-ant-api).',
-  'Set ANTHROPIC_API_KEY to it in src/Backend/.env (or on the host).',
-  'Restart the backend.',
+  'A Super Admin connects it in Settings → Connectors → Anthropic Claude,',
+  'or set ANTHROPIC_API_KEY in src/Backend/.env (or on the host) and restart the backend.',
 ];
 
 /** Middleware: answers 501 with setup steps when no key is configured at all. */

@@ -11,6 +11,7 @@ const {
   PRIORITY_LABELS,
   BEHAVIOR_LABELS,
 } = require('./qaseFields');
+const { anthropicKey } = require('./serviceCredentials');
 
 const MODEL = 'claude-opus-5';
 
@@ -20,7 +21,7 @@ const MODEL = 'claude-opus-5';
 const MAX_CASES = 25;
 
 /** Whether a key is present. Checked before the call so an unconfigured install can say so. */
-const isConfigured = () => Boolean(process.env.ANTHROPIC_API_KEY);
+const isConfigured = () => Boolean(anthropicKey());
 
 // The response contract. `output_config.format` makes the model answer with
 // JSON that validates against this, which is why nothing downstream needs to
@@ -140,7 +141,8 @@ async function generateCases({ title, story, acceptanceCriteria, context, count 
   if (!isConfigured()) throw new Error('ANTHROPIC_API_KEY is not set');
   if (!title || !story) throw new Error('title and story are both required');
 
-  const client = new Anthropic();
+  // Explicit key: it may come from Settings → Connectors rather than the env.
+  const client = new Anthropic({ apiKey: anthropicKey() });
 
   const response = await client.messages.create({
     model: MODEL,

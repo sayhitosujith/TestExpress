@@ -10,9 +10,8 @@
 //     rejoined on read, so a long recording still round-trips intact.
 //   * 10,000,000 cells per spreadsheet. Nothing here approaches it once the
 //     base64 media is kept out (see mediaDb.js).
-const fs = require('fs');
-const path = require('path');
 const { google } = require('googleapis');
+const serviceCredentials = require('./serviceCredentials');
 
 const SCOPES = ['https://www.googleapis.com/auth/spreadsheets'];
 const CELL_LIMIT = 50000;
@@ -35,61 +34,35 @@ const TABS = {
 };
 
 /**
- * Reads service-account credentials from the environment.
- *
- * A relative key path is resolved against this directory rather than the
- * process's cwd: the server is started both as `npm run server` from the repo
- * root and as `node index.js` from here, and those give different cwds — a path
- * that worked one way would fail the other.
- */
-function credentials() {
-  const inline = process.env.GOOGLE_SERVICE_ACCOUNT_KEY;
-  const file = process.env.GOOGLE_SERVICE_ACCOUNT_KEY_FILE;
-  if (inline) return { credentials: JSON.parse(inline), scopes: SCOPES };
-  if (file) {
-    return {
-      keyFile: path.isAbsolute(file) ? file : path.join(__dirname, file),
-      scopes: SCOPES,
-    };
-  }
-  return null;
-}
-
-/**
  * True when the backend has everything it needs to talk to the sheet. Routes
  * check this and answer 501 rather than 500, so an unconfigured install reports
  * "not set up" instead of looking broken.
  */
-function isConfigured() {
-  if (!process.env.GOOGLE_SHEET_ID) return false;
-  const cred = credentials();
-  if (!cred) return false;
-  // A keyFile named in .env but not actually on disk is the common half-done
-  // state. Treating it as configured turns the next call into an ENOENT from
-  // deep inside googleapis; treating it as unconfigured returns the setup steps,
-  // which is what someone in that state needs to read.
-  if (cred.keyFile && !fs.existsSync(cred.keyFile)) return false;
-  return true;
-}
+const isConfigured = () => Boolean(serviceCredentials.sheets());
 
+// The client is rebuilt when the target or the key changes, which a Super Admin
+// can now do at runtime from Settings → Connectors; caching it forever would
+// keep writing to the old sheet with the old key until a restart.
 let client = null;
+let clientFor = null;
 function api() {
-  if (!isConfigured()) {
+  const cfg = serviceCredentials.sheets();
+  if (!cfg) {
     throw new Error(
-      'Google Sheets is not configured. Set GOOGLE_SHEET_ID and ' +
-        'GOOGLE_SERVICE_ACCOUNT_KEY_FILE (or _KEY) in src/Backend/.env.',
+      'Google Sheets is not configured. Connect it in Settings → Connectors, or set ' +
+        'GOOGLE_SHEET_ID and GOOGLE_SERVICE_ACCOUNT_KEY_FILE (or _KEY) in src/Backend/.env.',
     );
   }
-  if (!client) {
-    client = google.sheets({
-      version: 'v4',
-      auth: new google.auth.GoogleAuth(credentials()),
-    });
+  const signature = JSON.stringify([cfg.keyFile, cfg.credentials && cfg.credentials.private_key_id, cfg.credentials && cfg.credentials.client_email]);
+  if (!client || clientFor !== signature) {
+    const auth = cfg.credentials ? { credentials: cfg.credentials } : { keyFile: cfg.keyFile };
+    client = google.sheets({ version: 'v4', auth: new google.auth.GoogleAuth({ ...auth, scopes: SCOPES }) });
+    clientFor = signature;
   }
   return client;
 }
 
-const sheetId = () => process.env.GOOGLE_SHEET_ID;
+const sheetId = () => serviceCredentials.sheets().sheetId;
 
 /** Creates the tab if the spreadsheet doesn't have it yet. */
 async function ensureTab(tab) {

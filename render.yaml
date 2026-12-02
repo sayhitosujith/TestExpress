@@ -9,6 +9,10 @@ services:
     envVars:
       - key: MONGO_URI
         sync: false
+      # Encrypts connector credentials (Settings → Connectors). Must equal the
+      # value in every other backend sharing this database, local dev included.
+      - key: CONNECTOR_SECRET_KEY
+        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: RESEND_FROM_EMAIL
