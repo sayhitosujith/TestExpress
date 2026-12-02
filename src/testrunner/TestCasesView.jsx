@@ -24,6 +24,7 @@ import {
   parseCsv,
   stampLink,
 } from "./testCases";
+import { getPeople } from "../api/corporate";
 import { CASES_KEY, loadCases, persistCases } from "./store";
 import { EmptyNote, Pill, Verdict, button, card, input, muted, plural, primaryButton, td, th } from "./viewKit";
 
@@ -57,6 +58,18 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
   const [menuOpen, setMenuOpen] = useState(false);
   const [qaseOpen, setQaseOpen] = useState(false);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
+  // The organisation's people, for "Assigned to". Until they load, or if the
+  // call fails, it is just the signed-in user, so assigning to yourself always works.
+  const [people, setPeople] = useState(() => (userEmail ? [{ email: userEmail.toLowerCase(), name: "" }] : []));
+  useEffect(() => {
+    let live = true;
+    getPeople()
+      .then((list) => live && Array.isArray(list) && list.length && setPeople(list))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
 
   // Creates the folder, then shows it: a folder you just made is the one you want to file into.
   const createFolder = (folder) => {
@@ -83,6 +96,17 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
   const stats = caseStats(cases, testIds);
   const shown = useMemo(() => filterCases(cases, filters, testIds, folderIds), [cases, filters, testIds, folderIds]);
   const allTags = useMemo(() => [...new Set(cases.flatMap((c) => c.tags))].sort(), [cases]);
+  // Everyone a case can be assigned to: the organisation, plus anybody a case
+  // is already assigned to who has since left it, so their cases stay findable.
+  const assignees = useMemo(() => {
+    const byEmail = new Map(people.map((p) => [p.email, p]));
+    cases.forEach((c) => c.assignee && !byEmail.has(c.assignee) && byEmail.set(c.assignee, { email: c.assignee, name: "" }));
+    return [...byEmail.values()].map((p) => ({ value: p.email, label: p.name ? `${p.name} (${p.email})` : p.email }));
+  }, [people, cases]);
+  const personName = (email) => {
+    const p = people.find((x) => x.email === email);
+    return (p && p.name) || email;
+  };
 
   /** Writes the list through storage; answers whether it was saved. */
   const commit = (next, message) => {
@@ -123,7 +147,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
   const bulkSet = (field, value) => {
     if (value === "") return;
     const now = Date.now();
-    const v = field === "folderId" ? (value === UNCATEGORIZED ? null : value) : value;
+    const v = field === "folderId" || field === "assignee" ? (value === UNCATEGORIZED ? null : value) : value;
     commit(
       cases.map((c) => (selected.has(c.id) ? stampLink(c, { ...c, [field]: v, updatedAt: now }, now) : c)),
       `Updated ${plural(selected.size, "test case")}.`,
@@ -326,6 +350,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
             {filterSelect("review", "Review", REVIEWS)}
             {filterSelect("tag", "Tags", allTags.map((t) => ({ value: t, label: t })))}
             {filterSelect("source", "Source", SOURCES)}
+            {filterSelect("assignee", "Assigned to", [...assignees, { value: UNCATEGORIZED, label: "Unassigned" }])}
             {anyFilter && (
               <button type="button" style={button} onClick={() => setFilters({})}>
                 Clear filters
@@ -342,6 +367,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                 ["status", "Set status", STATUSES],
                 ["review", "Set review", REVIEWS],
                 ["folderId", "Move to folder", [...folders.map((f) => ({ value: f.id, label: f.name })), { value: UNCATEGORIZED, label: "Remove from folder" }]],
+                ["assignee", "Assign to", [...assignees, { value: UNCATEGORIZED, label: "Unassign" }]],
               ].map(([field, label, options]) => (
                 <select key={field} style={input} value="" onChange={(e) => bulkSet(field, e.target.value)} aria-label={label}>
                   <option value="">{label}</option>
@@ -403,6 +429,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                             <span style={{ fontFamily: "ui-monospace, Menlo, Consolas, monospace" }}>{c.key}</span> ·{" "}
                             {c.folderId && folderIds.has(c.folderId) && `${folderName(c.folderId)} · `}
                             {plural(c.steps.length, "step")}
+                            {c.assignee && ` · ${personName(c.assignee)}`}
                           </div>
                         </td>
                         <td style={td}>{pill(PRIORITIES, c.priority)}</td>
@@ -459,6 +486,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
           mode={dialog.mode}
           folders={folders}
           tests={tests}
+          people={assignees}
           onSave={saveCase}
           onOpenTest={(t) => {
             setDialog(null);

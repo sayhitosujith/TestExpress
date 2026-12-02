@@ -15,11 +15,12 @@ import { Pill, button, cardTitle, input, muted, primaryButton } from "./viewKit"
  * @param {"view"|"edit"} props.mode how it opens.
  * @param {{id: string, name: string}[]} props.folders the folders a case can be filed in.
  * @param {object[]} props.tests recorded tests a case can be linked to.
+ * @param {{value: string, label: string}[]} props.people who a case can be assigned to (value is an email).
  * @param {(fields: object) => void} props.onSave saves the edited fields.
  * @param {(test: object) => void} props.onOpenTest opens a linked recorded test.
  * @param {() => void} props.onClose dismisses the dialog.
  */
-export default function CaseDialog({ value, mode: initialMode, folders, tests, onSave, onOpenTest, onClose }) {
+export default function CaseDialog({ value, mode: initialMode, folders, tests, people, onSave, onOpenTest, onClose }) {
   const [mode, setMode] = useState(value ? initialMode : "edit");
   // The form's starting point, reused by Cancel so an abandoned edit is
   // thrown away rather than left showing as if it were saved.
@@ -33,6 +34,7 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, o
     review: "none",
     folderId: null,
     linkedTestId: null,
+    assignee: null,
     steps: [{ action: "", expected: "", data: "" }],
     ...(value || {}),
     tags: value ? value.tags.join(", ") : "",
@@ -47,7 +49,7 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, o
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const set = (field) => (e) => setDraft((d) => ({ ...d, [field]: e.target.value || (field.endsWith("Id") ? null : "") }));
+  const set = (field) => (e) => setDraft((d) => ({ ...d, [field]: e.target.value || (field.endsWith("Id") || field === "assignee" ? null : "") }));
   const setStep = (i, field, v) => setDraft((d) => ({ ...d, steps: d.steps.map((s, k) => (k === i ? { ...s, [field]: v } : s)) }));
   const linked = tests.find((t) => t.id === draft.linkedTestId) || null;
 
@@ -176,6 +178,23 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, o
                 </button>
               ) : (
                 <span style={{ fontSize: 13, color: "var(--tr-muted)" }}>Manual: no recorded test linked</span>
+              )}
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <span style={labelStyle}>Assigned to</span>
+              {editing ? (
+                <select style={input} value={draft.assignee || ""} onChange={set("assignee")}>
+                  <option value="">Unassigned</option>
+                  {(people || []).map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span style={{ fontSize: 13, color: draft.assignee ? "var(--tr-text-2)" : "var(--tr-muted)" }}>
+                  {draft.assignee ? ((people || []).find((p) => p.value === draft.assignee) || { label: draft.assignee }).label : "Unassigned"}
+                </span>
               )}
             </label>
           </div>

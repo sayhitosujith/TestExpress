@@ -26,6 +26,21 @@ export async function getTeam() {
 }
 
 /**
+ * Everyone in this account's organisation: its owner and every member, or just
+ * this account when it belongs to none.
+ *
+ * @returns {Promise<{email: string, name: string, registered: boolean}[]>}
+ */
+export async function getPeople() {
+  try {
+    const { data } = await axios.get(`${CORPORATE}/people`);
+    return data.people;
+  } catch (err) {
+    throw new Error(apiMessage(err, "Could not load the organisation's people"));
+  }
+}
+
+/**
  * Adds an account to the team, or moves it from another.
  *
  * The address need not have registered yet — a seat can be held for somebody

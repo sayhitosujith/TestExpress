@@ -95,6 +95,10 @@ export function normalizeCase(raw) {
     // When the current link was made (0 for links older than this field, and
     // for cases generated from their test, whose whole history is their own).
     linkedAt: c.linkedTestId ? Number(c.linkedAt) || 0 : 0,
+    // The email of the person the case is assigned to, or null. An email
+    // rather than a user id because the organisation's people are listed by
+    // email, and it still reads sensibly if that person later leaves.
+    assignee: c.assignee ? String(c.assignee).trim().toLowerCase() : null,
     // "CODE-123" for a case imported from Qase, so a re-import updates it in place.
     qaseId: c.qaseId ? String(c.qaseId) : null,
     steps: Array.isArray(c.steps)
@@ -183,7 +187,8 @@ export const UNCATEGORIZED = "__none__";
  * @param {object[]} cases
  * @param {{query?: string, folder?: string, priority?: string, type?: string,
  *   status?: string, automation?: string, review?: string, tag?: string,
- *   source?: string}} f
+ *   source?: string, assignee?: string}} f `assignee` is an email, or
+ *   UNCATEGORIZED for cases assigned to nobody.
  * @param {Set<string>} testIds ids of the recorded tests that exist.
  * @param {Set<string>} folderIds ids of the folders that exist; a case filed
  *   in a deleted folder counts as uncategorized.
@@ -200,6 +205,7 @@ export function filterCases(cases, f, testIds, folderIds) {
       (!f.review || c.review === f.review) &&
       (!f.source || c.source === f.source) &&
       (!f.tag || c.tags.includes(f.tag)) &&
+      (!f.assignee || (c.assignee || UNCATEGORIZED) === f.assignee) &&
       (!f.automation || automationOf(c, testIds) === f.automation) &&
       (!q || c.title.toLowerCase().includes(q) || c.key.toLowerCase().includes(q) || c.tags.some((t) => t.includes(q))),
   );

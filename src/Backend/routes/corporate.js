@@ -54,6 +54,35 @@ router.get('/team', requirePlan('team'), async (req, res) => {
   }
 });
 
+// GET /api/corporate/people
+// Everyone in the caller's organisation (its owner and every member), for
+// pickers such as a test case's "Assigned to". Unlike GET /team this answers
+// members too, and needs no plan: a member on any plan belongs to the
+// organisation that seated them. It is still scoped to the caller's own
+// organisation, and an account in none gets just itself.
+router.get('/people', async (req, res) => {
+  try {
+    const me = emailOf(req);
+    const membership = await team.teamOf(me);
+    const owner = membership ? membership.ownerEmail : me;
+    const seats = await team.members(owner);
+    const emails = [...new Set([owner, ...seats.map((m) => m.memberEmail)])];
+    const people = await Promise.all(
+      emails.map(async (address) => {
+        const account = await findByEmail(address);
+        return {
+          email: address,
+          name: account ? [account.firstName, account.lastName].filter(Boolean).join(' ').trim() : '',
+          registered: Boolean(account),
+        };
+      }),
+    );
+    res.json({ people });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
 // POST /api/corporate/team  { email }
 router.post('/team', requirePlan('team'), async (req, res) => {
   try {
