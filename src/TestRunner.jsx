@@ -11883,6 +11883,7 @@ function CicdModal({ testData, tests, suite, parallel, onClose }) {
   const [trigger, setTrigger] = useState("push");
   const [tag, setTag] = useState("");
   const [branch, setBranch] = useState("main");
+  const [tab, setTab] = useState("pipeline"); // pipeline | schedule
 
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
@@ -11934,232 +11935,231 @@ function CicdModal({ testData, tests, suite, parallel, onClose }) {
     </div>
   );
 
+  const scheduled = scheduleId(suite.schedule);
+  const tabBtn = (id, label) => (
+    <button
+      key={id}
+      type="button"
+      role="tab"
+      aria-selected={tab === id}
+      onClick={() => setTab(id)}
+      style={{ ...CI.tab, ...(tab === id ? CI.tabOn : {}) }}
+    >
+      {label}
+    </button>
+  );
+  // One labelled form row: the label and a one-line description on the left,
+  // the control on the right, so every setting reads the same way.
+  const field = (label, hint, control) => (
+    <div style={CI.field}>
+      <div>
+        <div style={CI.label}>{label}</div>
+        {hint && <div style={CI.hint}>{hint}</div>}
+      </div>
+      <div style={{ minWidth: 0 }}>{control}</div>
+    </div>
+  );
+
   return (
     <div style={S.setBackdrop} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div style={S.setCard} role="dialog" aria-modal="true" aria-label="CI/CD">
-        <div style={S.setHead}>
-          <PipelineIcon size={15} />
-          <span style={S.setTitle}>CI/CD</span>
+      {/* Wider than the shared sheet: the pipeline tab sets the form beside the
+          file it produces, so a change is seen in the YAML as it is made. */}
+      <div style={{ ...S.setCard, width: 1040 }} role="dialog" aria-modal="true" aria-label="CI/CD Pipelines">
+        <div style={{ ...S.setHead, alignItems: "flex-start" }}>
+          <span style={CI.headIcon}>
+            <PipelineIcon size={16} />
+          </span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={S.setTitle}>CI/CD Pipelines</div>
+            <div style={CI.subtitle}>Run your suite automatically — in your CI provider, or on a timer in this browser.</div>
+          </div>
           <button onClick={onClose} style={S.setClose} title="Close" aria-label="Close CI/CD" autoFocus>
             <XIcon size={13} />
           </button>
         </div>
 
-        <div style={S.setBody}>
-          <section style={S.setSection}>
-            <div style={S.setRowHint}>
-              Two ways to run the suite without being asked: a timer in this browser, and a
-              pipeline on your CI. The pipeline file below is for the specs <b>Download Spec</b>{" "}
-              and{" "}
-              <code>npm run tests:review</code> generate. Commit it and the suite runs on its own —
-              a recording made this afternoon guards the branch tomorrow morning. Nothing here talks
-              to your CI provider; it writes the file and you commit it.
-            </div>
-          </section>
+        <div role="tablist" aria-label="Automation type" style={CI.tabs}>
+          {tabBtn("pipeline", "Pipeline")}
+          {tabBtn("schedule", "Browser schedule")}
+        </div>
 
-          {/* The in-browser schedule, moved here from the top bar. It belongs
-              beside the pipeline rather than above the project tree: both
-              answer "when does this suite run without me", and it is a decision
-              taken once per suite, not something you reach for while working on
-              a test. The two are deliberately adjacent because they are
-              alternatives — see the hint below. */}
-          <section style={S.setSection}>
-            <div style={S.setSectionLabel}>Run on a schedule</div>
-            <div style={S.setRowHint}>
-              Runs every recorded test in this browser, on a timer. It only fires while TestExpress
-              is open in a tab — close it and nothing runs. For a suite that has to run whether or
-              not anyone is at a desk, use the pipeline below instead.
+        <div style={{ ...S.setBody, padding: 20 }}>
+          {tab === "pipeline" ? (
+            <div style={CI.columns}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+                {field("Provider", "Where the workflow runs.", seg(PROVIDERS, provider, setProvider))}
+                {field(
+                  "Browsers",
+                  `One parallel job per browser. Workers per job: ${parallel ? "all cores (Parallel)" : "one (Sequential)"}.`,
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {BROWSERS.map((b) => {
+                      const on = browsers.includes(b.id);
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => toggleBrowser(b.id)}
+                          style={{ ...CI.chip, ...(on ? CI.chipOn : {}) }}
+                          aria-pressed={on}
+                          title={on && browsers.length === 1 ? "At least one browser is required" : b.label}
+                        >
+                          {on && "✓ "}
+                          {b.label}
+                        </button>
+                      );
+                    })}
+                  </div>,
+                )}
+                {field(
+                  "Trigger",
+                  (TRIGGERS.find((t) => t.id === trigger) || {}).hint,
+                  seg(TRIGGERS, trigger, setTrigger),
+                )}
+                {field(
+                  "Branch",
+                  "The branch the workflow watches.",
+                  <input
+                    value={branch}
+                    onChange={(e) => setBranch(e.target.value.trim())}
+                    style={{ ...S.dataInput, width: "100%", maxWidth: 240 }}
+                    spellCheck={false}
+                    aria-label="Branch the pipeline watches"
+                  />,
+                )}
+                {field(
+                  "Tests",
+                  knownTags.length ? "Run every test, or only one tag." : "Tag tests (e.g. @smoke) to run a subset.",
+                  <select
+                    value={tag}
+                    onChange={(e) => setTag(e.target.value)}
+                    style={{ ...S.dataSetSelect, width: "100%", maxWidth: 240 }}
+                    aria-label="Restrict the pipeline to one tag"
+                  >
+                    <option value="">All tests</option>
+                    {knownTags.map((x) => (
+                      <option key={x} value={x}>
+                        Tagged @{x}
+                      </option>
+                    ))}
+                  </select>,
+                )}
+                {secrets.length > 0 &&
+                  field(
+                    "Secrets",
+                    "Add these to your provider's secret store under exactly these names.",
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      {secrets.map((name) => (
+                        <code key={name} style={CI.secret}>
+                          {name}
+                        </code>
+                      ))}
+                    </div>,
+                  )}
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
+                <div style={S.cicdCodeWrap}>
+                  <div style={REC.codeBar}>
+                    <span style={{ fontFamily: mono }}>{generated.file}</span>
+                    <span style={{ flex: 1 }} />
+                    <CopyButton text={generated.source} title="Copy this pipeline" />
+                  </div>
+                  <pre style={{ ...REC.codeBody, maxHeight: 460, minHeight: 460 }}>{generated.source}</pre>
+                </div>
+                <div style={CI.hint}>
+                  Commit this file at <code>{generated.file}</code>. TestExpress never connects to your CI provider.
+                </div>
+              </div>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <span style={S.suiteScheduleLabel}>
-                <ClockIcon size={14} /> Run all tests
-              </span>
-              <div style={{ ...REC.pace, ...S.paceAccent }}>
-                {SCHEDULE_PRESETS.map((p) => (
-                  <button
-                    key={p.id}
-                    onClick={() => suite.onPreset(p.id)}
-                    disabled={!suite.total}
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 2, maxWidth: 640 }}>
+              {field(
+                "Frequency",
+                "Runs every recorded test in this browser.",
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <div style={{ ...REC.pace, ...S.paceAccent }}>
+                    {SCHEDULE_PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        onClick={() => suite.onPreset(p.id)}
+                        disabled={!suite.total}
+                        style={{ ...REC.paceBtn, ...(scheduled === p.id ? S.paceBtnAccent : {}), opacity: suite.total ? 1 : 0.4 }}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  {scheduled === "daily" && (
+                    <input
+                      type="time"
+                      value={suite.schedule?.time || "09:00"}
+                      onChange={(e) => suite.onTime(e.target.value)}
+                      style={{ ...S.timeInput, borderColor: "var(--tr-accent-line)" }}
+                      aria-label="Time of day the suite runs"
+                    />
+                  )}
+                </div>,
+              )}
+              {field(
+                "Status",
+                null,
+                // The countdown refreshes because the runner re-renders on a
+                // timer and this modal is its child: no second ticker here.
+                suite.running ? (
+                  <span style={{ fontSize: 12.5, color: "var(--tr-warn)", fontWeight: 700 }}>
+                    Running — {suite.total - suite.remaining} of {suite.total}
+                    <button
+                      style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon, padding: "3px 9px", fontSize: 11, marginLeft: 8 }}
+                      onClick={suite.onStop}
+                    >
+                      <StopIcon size={10} /> Stop
+                    </button>
+                  </span>
+                ) : (
+                  <span
                     style={{
-                      ...REC.paceBtn,
-                      ...(scheduleId(suite.schedule) === p.id ? S.paceBtnAccent : {}),
-                      opacity: suite.total ? 1 : 0.4,
+                      fontSize: 12.5,
+                      fontWeight: suite.schedule?.nextRunAt ? 700 : 400,
+                      color: suite.schedule?.nextRunAt ? "var(--tr-accent)" : "var(--tr-muted)",
                     }}
                   >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-              {scheduleId(suite.schedule) === "daily" && (
-                <input
-                  type="time"
-                  value={suite.schedule?.time || "09:00"}
-                  onChange={(e) => suite.onTime(e.target.value)}
-                  style={{ ...S.timeInput, borderColor: "var(--tr-accent-line)" }}
-                  aria-label="Time of day the suite runs"
-                />
-              )}
-
-            </div>
-            {/* The countdown refreshes because the runner re-renders on a timer
-                and this modal is its child — no second ticker here. */}
-            {suite.running ? (
-              <div style={{ fontSize: 12, color: "var(--tr-warn)", fontWeight: 700 }}>
-                running suite — {suite.total - suite.remaining} of {suite.total}
-                <button
-                  style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon, padding: "3px 9px", fontSize: 11, marginLeft: 8 }}
-                  onClick={suite.onStop}
-                >
-                  <StopIcon size={10} /> Stop
-                </button>
-              </div>
-            ) : (
-              <div
-                style={{
-                  fontSize: 12,
-                  fontWeight: suite.schedule?.nextRunAt ? 700 : 400,
-                  color: suite.schedule?.nextRunAt ? "var(--tr-accent)" : "var(--tr-muted)",
-                }}
-              >
-                {!suite.total
-                  ? "No tests recorded yet — nothing to schedule."
-                  : suite.schedule?.nextRunAt
-                    ? `next suite run ${fmtCountdown(suite.schedule.nextRunAt - Date.now())}`
-                    : "suite not scheduled"}
-              </div>
-            )}
-          </section>
-
-          <section style={S.setSection}>
-            <div style={S.setSectionLabel}>Provider</div>
-            {seg(PROVIDERS, provider, setProvider)}
-          </section>
-
-          <section style={S.setSection}>
-            <div style={S.setSectionLabel}>Engines</div>
-            <div style={S.setRowHint}>
-              One job per engine, run in parallel and never fail-fast — “passes in Chromium, fails in
-              WebKit” is the finding, and a pipeline that stops at the first red hides it.
-              {/* Where the --workers flag below comes from. Said here rather than left to
-                  be inferred from the YAML: this is the screen the flag is read on, and
-                  the control that sets it is two clicks away in another modal. */}
-              <br />
-              Within a job, each engine runs{" "}
-              <b>{parallel ? "on every core the runner has" : "one worker at a time"}</b> —
-              that is <b>{parallel ? "Parallel" : "Sequential"}</b>, from User Settings ›
-              Preferences › Suite execution.
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {BROWSERS.map((b) => (
-                <button
-                  key={b.id}
-                  onClick={() => toggleBrowser(b.id)}
-                  style={{ ...S.dataToolBtn, ...(browsers.includes(b.id) ? S.cicdChipOn : {}) }}
-                  aria-pressed={browsers.includes(b.id)}
-                  title={
-                    browsers.includes(b.id) && browsers.length === 1
-                      ? "The last engine cannot be removed — a pipeline that runs none is a green tick over nothing"
-                      : b.label
-                  }
-                >
-                  {b.label}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section style={S.setSection}>
-            <div style={S.setSectionLabel}>When it runs</div>
-            {seg(TRIGGERS, trigger, setTrigger)}
-            <div style={S.setRowHint}>
-              {(TRIGGERS.find((t) => t.id === trigger) || {}).hint}
-            </div>
-          </section>
-
-          <section style={S.setSection}>
-            <div style={S.setSectionLabel}>Scope</div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5 }}>
-                <span style={{ color: "var(--tr-muted)" }}>Branch</span>
-                <input
-                  value={branch}
-                  onChange={(e) => setBranch(e.target.value.trim())}
-                  style={{ ...S.dataInput, width: 130 }}
-                  spellCheck={false}
-                  aria-label="Branch the pipeline watches"
-                />
-              </label>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5 }}>
-                <span style={{ color: "var(--tr-muted)" }}>Only tests tagged</span>
-                <select
-                  value={tag}
-                  onChange={(e) => setTag(e.target.value)}
-                  style={S.dataSetSelect}
-                  aria-label="Restrict the pipeline to one tag"
-                >
-                  <option value="">every test</option>
-                  {knownTags.map((x) => (
-                    <option key={x} value={x}>
-                      @{x}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            {!knownTags.length && (
-              <div style={S.setRowHint}>
-                No tags on any test yet. Tagging a handful <code>@smoke</code> is what lets a
-                pull-request pipeline stay under a couple of minutes.
-              </div>
-            )}
-          </section>
-
-          {secrets.length > 0 && (
-            <section style={S.setSection}>
-              <div style={S.setSectionLabel}>Secrets it expects</div>
-              <div style={S.setRowHint}>
-                Values marked secret are never written into a spec file, so CI has to supply them.
-                Add {secrets.length === 1 ? "this" : "these"} to your provider's secret store under
-                exactly {secrets.length === 1 ? "this name" : "these names"}:
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {secrets.map((name) => (
-                  <span key={name} style={{ ...S.iterPill, fontFamily: mono, color: "var(--tr-warn)" }}>
-                    {name}
+                    {!suite.total
+                      ? "No tests recorded yet."
+                      : suite.schedule?.nextRunAt
+                        ? `Next run ${fmtCountdown(suite.schedule.nextRunAt - Date.now())}`
+                        : "Not scheduled"}
                   </span>
-                ))}
+                ),
+              )}
+              {/* The one fact that decides between this and a pipeline. */}
+              <div style={CI.note}>
+                <ClockIcon size={13} />
+                <span>
+                  Runs only while TestExpress is open in a tab. For runs that must happen regardless, use a{" "}
+                  <button type="button" style={CI.inlineLink} onClick={() => setTab("pipeline")}>
+                    pipeline
+                  </button>
+                  .
+                </span>
               </div>
-            </section>
-          )}
-
-          <section style={S.setSection}>
-            <div style={S.setSectionLabel}>{generated.file}</div>
-            <div style={S.cicdCodeWrap}>
-              <div style={REC.codeBar}>
-                <span style={{ fontFamily: mono }}>{generated.file}</span>
-                <span style={{ flex: 1 }} />
-                <CopyButton text={generated.source} title="Copy this pipeline" />
-              </div>
-              <pre style={{ ...REC.codeBody, maxHeight: 320 }}>{generated.source}</pre>
             </div>
-          </section>
+          )}
         </div>
 
         <div style={S.setFoot}>
-          <span style={{ ...S.setRowHint, flex: 1, marginTop: 0 }}>
-            Save it at <code>{generated.file}</code> in the repo root.
-          </span>
-          <button
-            style={{ ...S.btn, ...S.btnAccent, ...S.btnIcon }}
-            onClick={() =>
-              // Downloaded under the file's basename: a browser cannot write
-              // into .github/workflows, so the path is told to the user above
-              // rather than pretended at here.
-              download(generated.source, generated.file.split("/").pop(), "text/plain;charset=utf-8")
-            }
-          >
-            <DownloadIcon size={13} /> Download
-          </button>
+          <span style={{ flex: 1 }} />
+          {tab === "pipeline" && (
+            <button
+              style={{ ...S.btn, ...S.btnAccent, ...S.btnIcon }}
+              onClick={() =>
+                // Downloaded under the file's basename: a browser cannot write
+                // into .github/workflows, so the path is stated beside the file.
+                download(generated.source, generated.file.split("/").pop(), "text/plain;charset=utf-8")
+              }
+            >
+              <DownloadIcon size={13} /> Download {generated.file.split("/").pop()}
+            </button>
+          )}
           <button style={{ ...S.btn, ...S.btnGhost }} onClick={onClose}>
             Done
           </button>
@@ -12168,6 +12168,84 @@ function CicdModal({ testData, tests, suite, parallel, onClose }) {
     </div>
   );
 }
+
+// The CI/CD dialog's own layout: tabs, the two-column pipeline form and its
+// labelled rows. Kept beside the component rather than in S, which is the
+// runner's shared sheet; nothing else uses these.
+const CI = {
+  headIcon: {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    flexShrink: 0,
+    color: "var(--tr-accent)",
+    background: "color-mix(in srgb, var(--tr-accent) 12%, transparent)",
+  },
+  subtitle: { fontSize: 12, color: "var(--tr-dim)", marginTop: 2 },
+  tabs: { display: "flex", gap: 4, padding: "0 20px", borderBottom: "1px solid var(--tr-border)" },
+  tab: {
+    background: "none",
+    border: "none",
+    borderBottom: "2px solid transparent",
+    padding: "10px 12px",
+    marginBottom: -1,
+    fontSize: 13,
+    fontWeight: 600,
+    color: "var(--tr-dim)",
+    cursor: "pointer",
+  },
+  tabOn: { color: "var(--tr-text)", borderBottomColor: "var(--tr-accent)" },
+  columns: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", gap: 24, alignItems: "start" },
+  field: {
+    display: "grid",
+    gridTemplateColumns: "130px minmax(0, 1fr)",
+    gap: 16,
+    alignItems: "start",
+    padding: "12px 0",
+    borderBottom: "1px solid var(--tr-border)",
+  },
+  label: { fontSize: 12.5, fontWeight: 700, color: "var(--tr-text)" },
+  hint: { fontSize: 11.5, color: "var(--tr-dim)", lineHeight: 1.45, marginTop: 2 },
+  chip: {
+    fontSize: 12,
+    fontWeight: 600,
+    padding: "4px 10px",
+    borderRadius: 6,
+    cursor: "pointer",
+    border: "1px solid var(--tr-border)",
+    background: "var(--tr-panel)",
+    color: "var(--tr-dim)",
+  },
+  chipOn: {
+    color: "var(--tr-accent)",
+    borderColor: "var(--tr-accent-line)",
+    background: "color-mix(in srgb, var(--tr-accent) 10%, transparent)",
+  },
+  secret: {
+    fontFamily: mono,
+    fontSize: 11.5,
+    padding: "2px 8px",
+    borderRadius: 6,
+    color: "var(--tr-warn)",
+    border: "1px solid color-mix(in srgb, var(--tr-warn) 35%, transparent)",
+  },
+  note: {
+    display: "flex",
+    gap: 8,
+    alignItems: "flex-start",
+    marginTop: 14,
+    padding: "10px 12px",
+    borderRadius: 8,
+    fontSize: 12,
+    color: "var(--tr-text-2)",
+    background: "var(--tr-hover)",
+    border: "1px solid var(--tr-border)",
+  },
+  inlineLink: { background: "none", border: "none", padding: 0, font: "inherit", color: "var(--tr-accent)", cursor: "pointer", textDecoration: "underline" },
+};
 
 function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal, onSelfHeal, parallel, onParallel, browser, onBrowser, onCicd, refusal, settingsOpen, onSettingsOpen: setSettingsOpen }) {
   const navigate = useNavigate();

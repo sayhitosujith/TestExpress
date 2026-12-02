@@ -33,9 +33,9 @@ const BROWSERS = [
 ];
 
 const TRIGGERS = [
-  { id: 'push', label: 'On push', hint: 'Every push to the default branch' },
-  { id: 'pr', label: 'On pull request', hint: 'Before a merge, which is where a regression is cheapest to fix' },
-  { id: 'nightly', label: 'Nightly', hint: '02:00 UTC — for suites too slow to sit in front of a merge' },
+  { id: 'push', label: 'On push', hint: 'Runs on every push to the branch.' },
+  { id: 'pr', label: 'On pull request', hint: 'Runs on every pull request, before merge.' },
+  { id: 'nightly', label: 'Nightly', hint: 'Runs daily at 02:00 UTC.' },
 ];
 
 const PROVIDERS = [
