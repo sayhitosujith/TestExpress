@@ -39,6 +39,20 @@ export async function pushCases(payload) {
   return data;
 }
 
+/**
+ * A Qase project's suites and cases, for importing into Test Cases.
+ *
+ * @param {string} code the Qase project code.
+ * @param {number|string} [suiteId] limit to one suite.
+ * @returns {Promise<{project: {code: string, title: string}, suites: object[], cases: object[], total: number, truncated: boolean}>}
+ */
+export async function importFromQase(code, suiteId) {
+  const { data } = await axios.get(`${API_BASE}/api/qase/import/${encodeURIComponent(code)}`, {
+    params: suiteId ? { suiteId } : {},
+  });
+  return data;
+}
+
 /** The message worth showing a user, from whichever layer failed. */
 export function qaseError(err) {
   const body = err?.response?.data;

@@ -55,6 +55,9 @@ const toInt = (map, label) =>
     ? map[label.toLowerCase()]
     : undefined;
 
+/** The label for a Qase integer, or undefined for 0 ("undefined") and unknown values. */
+const toLabel = (map, n) => Object.keys(map).find((k) => map[k] === n && n !== 0);
+
 module.exports = {
   SEVERITY,
   PRIORITY,
@@ -65,4 +68,6 @@ module.exports = {
   severityInt: (label) => toInt(SEVERITY, label),
   priorityInt: (label) => toInt(PRIORITY, label),
   behaviorInt: (label) => toInt(BEHAVIOR, label),
+  severityLabel: (n) => toLabel(SEVERITY, n),
+  priorityLabel: (n) => toLabel(PRIORITY, n),
 };

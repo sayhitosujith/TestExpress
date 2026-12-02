@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const qase = require('../qaseClient');
 const generator = require('../storyToCases');
+const { authenticate } = require('../requireRole');
 
 // The two credentials are independent on purpose: generating cases needs only
 // Claude, and pushing them needs only Qase. Half a configuration still gets you
@@ -88,6 +89,24 @@ router.get('/suites/:code', requireQase, async (req, res) => {
     res.json(await qase.listSuites(req.params.code));
   } catch (err) {
     qaseFail(res, err, `listSuites(${req.params.code})`);
+  }
+});
+
+// GET /api/qase/import/:code[?suiteId=N]  — a project's suites and cases, for
+// Test Cases → Import from Qase. Read-only on the Qase side; the browser merges
+// the result into its own cases and folders.
+//
+// Signed-in accounts only, unlike the routes above: this returns whole test
+// cases, read with the organisation's token.
+router.get('/import/:code', authenticate, requireQase, async (req, res) => {
+  const code = req.params.code;
+  const suiteId = req.query.suiteId ? Number(req.query.suiteId) : undefined;
+  try {
+    const [projects, suites, result] = await Promise.all([qase.listProjects(), qase.listSuites(code), qase.listCases(code, suiteId)]);
+    const project = projects.find((p) => p.code === code) || { code, title: code };
+    res.json({ project, suites, ...result });
+  } catch (err) {
+    qaseFail(res, err, `import from ${code}`);
   }
 });
 

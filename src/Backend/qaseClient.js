@@ -9,15 +9,18 @@
 //
 // No SDK: Node 22 ships fetch, and four endpoints do not justify a dependency.
 
-const { severityInt, priorityInt, behaviorInt } = require('./qaseFields');
+const { severityInt, priorityInt, behaviorInt, severityLabel, priorityLabel } = require('./qaseFields');
 const { qaseToken } = require('./serviceCredentials');
 
 const BASE = 'https://api.qase.io/v1';
 
-// Qase caps paged endpoints at 100 per page. Projects and suites are pulled to
-// fill two dropdowns, so one page each is the right trade — an account with
-// more than 100 suites in one project types the id instead.
+// Qase caps paged endpoints at 100 per page. Projects fill a dropdown, so one
+// page is the right trade there; suites and cases are paged through in full,
+// because an import that silently stopped at 100 would look complete.
 const PAGE = 100;
+// A ceiling on one import, so a mistyped huge project cannot hold the request
+// open for minutes. Reported to the caller when hit, never silently truncated.
+const MAX_IMPORT = 5000;
 
 /** Whether a token is present. Checked before every call so an unconfigured install can say so. */
 const isConfigured = () => Boolean(qaseToken());
@@ -69,15 +72,73 @@ async function listProjects() {
   return (result?.entities || []).map((p) => ({ code: p.code, title: p.title }));
 }
 
+/**
+ * Every entity of a paged list endpoint, up to `max`.
+ *
+ * @returns {Promise<{entities: object[], total: number}>}
+ */
+async function listAll(path, params = {}, max = MAX_IMPORT) {
+  const entities = [];
+  let total = 0;
+  do {
+    const result = await call(path, { params: { ...params, limit: PAGE, offset: entities.length } });
+    const page = result?.entities || [];
+    total = result?.total ?? page.length;
+    entities.push(...page);
+    if (!page.length) break;
+  } while (entities.length < total && entities.length < max);
+  return { entities: entities.slice(0, max), total };
+}
+
 /** Suites in one project. parentId is kept so the UI can show nesting. */
 async function listSuites(code) {
-  const result = await call(`/suite/${encodeURIComponent(code)}`, { params: { limit: PAGE } });
-  return (result?.entities || []).map((s) => ({
+  const { entities } = await listAll(`/suite/${encodeURIComponent(code)}`);
+  return entities.map((s) => ({
     id: s.id,
     title: s.title,
     parentId: s.parent_id ?? null,
     casesCount: s.cases_count ?? 0,
   }));
+}
+
+/**
+ * Flattens Qase steps into {action, expected, data}. A step group (shared
+ * steps expanded in place) carries its own `steps`; its children follow it.
+ */
+function flattenSteps(steps) {
+  return (steps || [])
+    .slice()
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+    .flatMap((s) => [
+      { action: s.action || '', expected: s.expected_result || '', data: s.data || '' },
+      ...flattenSteps(s.steps),
+    ])
+    .filter((s) => s.action || s.expected || s.data);
+}
+
+/**
+ * Every case in a project (or one suite), translated out of Qase's wire shape.
+ * Severity and priority come back as labels, the inverse of toQaseCase.
+ *
+ * @param {string} code the Qase project code.
+ * @param {number} [suiteId] limit to one suite.
+ * @returns {Promise<{cases: object[], total: number, truncated: boolean}>}
+ */
+async function listCases(code, suiteId) {
+  const { entities, total } = await listAll(`/case/${encodeURIComponent(code)}`, suiteId ? { suite_id: suiteId } : {});
+  const cases = entities.map((c) => ({
+    id: c.id,
+    title: c.title || '',
+    description: c.description || '',
+    preconditions: c.preconditions || '',
+    postconditions: c.postconditions || '',
+    severity: severityLabel(c.severity) || null,
+    priority: priorityLabel(c.priority) || null,
+    tags: (c.tags || []).map((t) => (typeof t === 'string' ? t : t.title)).filter(Boolean),
+    suiteId: c.suite_id ?? null,
+    steps: flattenSteps(c.steps),
+  }));
+  return { cases, total, truncated: total > cases.length };
 }
 
 /** Creates a suite and returns its id, so a story can land somewhere named after it. */
@@ -144,6 +205,7 @@ module.exports = {
   isConfigured,
   listProjects,
   listSuites,
+  listCases,
   createSuite,
   bulkCreateCases,
   toQaseCase,

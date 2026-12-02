@@ -92,6 +92,8 @@ export function normalizeCase(raw) {
     tags: Array.isArray(c.tags) ? c.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean) : [],
     folderId: c.folderId ? String(c.folderId) : null,
     linkedTestId: c.linkedTestId ? String(c.linkedTestId) : null,
+    // "CODE-123" for a case imported from Qase, so a re-import updates it in place.
+    qaseId: c.qaseId ? String(c.qaseId) : null,
     steps: Array.isArray(c.steps)
       ? c.steps
           .map((s) => ({ action: String((s && s.action) || ""), expected: String((s && s.expected) || ""), data: String((s && s.data) || "") }))
@@ -302,7 +304,7 @@ export function parseCsv(text) {
  * stays one step instead of shifting every later step out of line with its
  * expected result.
  */
-const unnumber = (text) => {
+export const unnumber = (text) => {
   const items = [];
   String(text || "")
     .split(/\r?\n/)

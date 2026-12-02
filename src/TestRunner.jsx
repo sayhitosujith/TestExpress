@@ -16,6 +16,7 @@ import useSwitchBack from "./useSwitchBack";
 import { canVisit, PRIVILEGED_ROLES, roleAllowed } from "./routeAccess";
 import { getConnectors, removeConnector, testConnector } from "./api/connectors";
 import { useConnectorForm } from "./useConnectorForm";
+import { upsertQaseFolders } from "./testrunner/qaseImport";
 // What the signed-in account's plan includes. One module answers it for every
 // control here, so a capability cannot be enforced in one place and forgotten
 // in another — see ./plans for the tier rules and the Super Admin exemption.
@@ -5668,6 +5669,13 @@ export default function TestRunner() {
     () => projects.flatMap((p) => p.suites.map((st) => ({ id: st.id, name: `${p.name} › ${st.name}` }))),
     [projects],
   );
+  // Import from Qase files cases into folders, and folders are this component's
+  // projects, so the project half of the import is done here.
+  const qaseFolders = (qaseProject, suites, only) => {
+    const { projects: next, folderOf } = upsertQaseFolders(projects, qaseProject, suites, Date.now(), only);
+    saveProjects(next);
+    return folderOf;
+  };
   // Opens a test in Test Explorer from another view, expanding the tree to it.
   const openTest = (test) => {
     setSelectedId(test.id);
@@ -6665,6 +6673,7 @@ export default function TestRunner() {
               userEmail={user ? user.email : null}
               describeStep={describeStep}
               onOpenTest={openTest}
+              onQaseFolders={qaseFolders}
             />
           ) : view === "plans" ? (
             <TestPlansView

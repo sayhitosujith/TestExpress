@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import CaseDialog from "./CaseDialog";
+import QaseImportDialog from "./QaseImportDialog";
+import { isQaseCsvHeader, mergeQaseCases, parseQaseCsv } from "./qaseImport";
 import {
   AUTOMATION,
   PRIORITIES,
@@ -17,6 +19,7 @@ import {
   nextKey,
   normalizeCase,
   optionOf,
+  parseCsv,
 } from "./testCases";
 import { CASES_KEY, loadCases, persistCases } from "./store";
 import { EmptyNote, Pill, Verdict, button, card, input, muted, plural, primaryButton, td, th } from "./viewKit";
@@ -36,13 +39,17 @@ import { EmptyNote, Pill, Verdict, button, card, input, muted, plural, primaryBu
  * @param {string|null} props.userEmail who is creating cases.
  * @param {(step: object) => string} props.describeStep one line for a recorded step.
  * @param {(test: object) => void} props.onOpenTest opens a recorded test in Test Explorer.
+ * @param {(project: object, suites: object[], only: Set<number>) => Map<number, string>} props.onQaseFolders
+ *   creates or updates the folders for a Qase project (for the suites in `only`);
+ *   answers the folder id for each of those Qase suite ids.
  */
-export default function TestCasesView({ tests, runs, folders, userEmail, describeStep, onOpenTest }) {
+export default function TestCasesView({ tests, runs, folders, userEmail, describeStep, onOpenTest, onQaseFolders }) {
   const [cases, setCases] = useState(() => loadCases().map(normalizeCase));
   const [filters, setFilters] = useState({});
   const [selected, setSelected] = useState(() => new Set());
   const [dialog, setDialog] = useState(null); // null | { id|null, mode }
   const [menuOpen, setMenuOpen] = useState(false);
+  const [qaseOpen, setQaseOpen] = useState(false);
   const [note, setNote] = useState(null); // { ok, text }
   const fileRef = useRef(null);
 
@@ -115,13 +122,30 @@ export default function TestCasesView({ tests, runs, folders, userEmail, describ
 
   const importFile = async (file) => {
     try {
+      const text = await file.text();
+      // A Qase export carries its suite tree and Qase ids: it goes through the
+      // same merge as a live Qase import, so folders and re-imports match.
+      if (isQaseCsvHeader(parseCsv(text.slice(0, 4096).split(/\r?\n/)[0])[0])) return importQase(parseQaseCsv(text, file.name), "Qase CSV");
       const byName = new Map(folders.map((f) => [f.name.toLowerCase(), f.id]));
-      const { cases: added, skipped } = casesFromCsv(await file.text(), cases, (n) => byName.get(n.toLowerCase()) || null, Date.now());
+      const { cases: added, skipped } = casesFromCsv(text, cases, (n) => byName.get(n.toLowerCase()) || null, Date.now());
       if (!added.length) return setNote({ ok: false, text: "No test cases found in that file." });
       commit([...added, ...cases], `Imported ${plural(added.length, "test case")}${skipped ? `, skipped ${skipped} without a title` : ""}.`);
     } catch (err) {
       setNote({ ok: false, text: err.message });
     }
+  };
+
+  /** Merges a Qase import (live or from its CSV export) into cases and folders. */
+  const importQase = ({ project, suites, cases: qaseCases, total, truncated }, via = "Qase") => {
+    setQaseOpen(false);
+    if (!qaseCases.length) return setNote({ ok: true, text: `${project.title} has no test cases to import.` });
+    const folderOf = onQaseFolders(project, suites, new Set(qaseCases.map((q) => q.suiteId).filter((id) => id != null)));
+    const r = mergeQaseCases(cases, qaseCases, project.code, folderOf, { now: Date.now(), userEmail });
+    const parts = [r.added && `added ${r.added}`, r.updated && `updated ${r.updated}`, r.skipped && `skipped ${r.skipped} without a title`].filter(Boolean);
+    commit(
+      r.cases,
+      `Imported from ${via} ${project.code}: ${parts.join(", ")} across ${plural(folderOf.size, "folder")}.` + (truncated ? ` Only the first ${qaseCases.length} of ${total} were fetched.` : ""),
+    );
   };
 
   const fromRecordings = () => {
@@ -191,6 +215,9 @@ export default function TestCasesView({ tests, runs, folders, userEmail, describ
               </button>
               <button type="button" role="menuitem" style={menuItem} onClick={() => fileRef.current && fileRef.current.click()}>
                 Import from CSV…
+              </button>
+              <button type="button" role="menuitem" style={menuItem} onClick={() => setQaseOpen(true)}>
+                Import from Qase…
               </button>
               <button type="button" role="menuitem" style={menuItem} onClick={fromRecordings}>
                 Add cases for recorded tests
@@ -390,6 +417,8 @@ export default function TestCasesView({ tests, runs, folders, userEmail, describ
           )}
         </div>
       </div>
+
+      {qaseOpen && <QaseImportDialog onImported={importQase} onClose={() => setQaseOpen(false)} />}
 
       {dialog && (open || !dialog.id) && (
         <CaseDialog
