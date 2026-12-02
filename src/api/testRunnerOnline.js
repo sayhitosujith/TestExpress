@@ -12,3 +12,4 @@ export const testRunnerTests = createCollectionApi("testrunner/tests");
 export const testRunnerProjects = createCollectionApi("testrunner/projects");
 export const testRunnerSchedules = createCollectionApi("testrunner/schedules");
 export const testRunnerDataSets = createCollectionApi("testrunner/data-sets");
+export const testRunnerCases = createCollectionApi("testrunner/cases");

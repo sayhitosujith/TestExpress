@@ -41,12 +41,14 @@ import {
   testRunnerProjects,
   testRunnerSchedules,
   testRunnerDataSets,
+  testRunnerCases,
 } from "./api/testRunnerOnline";
 import {
   RECORDED_KEY,
   PROJECTS_KEY,
   SCHEDULES_KEY,
   TESTDATA_KEY,
+  CASES_KEY,
 } from "./testrunner/store";
 
 // localStorage key -> the API that persists it. Mirrors TAB_KEYS in sheetsSync.js
@@ -129,6 +131,18 @@ export const COLLECTIONS = [
     status: testRunnerTests.status,
     push: testRunnerTests.push,
     pull: testRunnerTests.pull,
+    toRows: (stored) => (Array.isArray(stored) ? withPosition(stored) : []),
+    toStored: inPositionOrder,
+  },
+  {
+    // Written test cases. Ordered like tests and projects, so the table's order
+    // survives a round trip through the database.
+    name: "testrunner test cases",
+    key: CASES_KEY,
+    slug: "testrunner/cases",
+    status: testRunnerCases.status,
+    push: testRunnerCases.push,
+    pull: testRunnerCases.pull,
     toRows: (stored) => (Array.isArray(stored) ? withPosition(stored) : []),
     toStored: inPositionOrder,
   },

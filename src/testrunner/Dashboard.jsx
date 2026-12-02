@@ -5,6 +5,7 @@ import {
   suitePassRates,
   verdictStats,
 } from "./dashboardStats";
+import { card, cardTitle, linkBtn, muted, pct } from "./viewKit";
 
 /**
  * The Test Runner's landing view: the workspace at a glance before you pick a
@@ -20,25 +21,6 @@ import {
 const TREND_LIMIT = 20;
 const RECENT_LIMIT = 5;
 
-const card = {
-  background: "var(--tr-panel)",
-  border: "1px solid var(--tr-border)",
-  borderRadius: 10,
-  padding: 16,
-  minWidth: 0,
-};
-const muted = { fontSize: 11, color: "var(--tr-dim)" };
-const cardTitle = { fontSize: 13, fontWeight: 700, color: "var(--tr-text)" };
-const linkBtn = {
-  background: "none",
-  border: "none",
-  padding: 0,
-  cursor: "pointer",
-  fontSize: 11,
-  color: "var(--tr-dim)",
-};
-
-const pct = (n, of) => (of ? Math.round((n / of) * 100) : 0);
 
 // The same shape as TestRunner's fmtMs, kept local so this file does not reach
 // into that one for a single helper.

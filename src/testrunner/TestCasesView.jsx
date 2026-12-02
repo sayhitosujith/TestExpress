@@ -1,0 +1,457 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import CaseDialog from "./CaseDialog";
+import {
+  AUTOMATION,
+  PRIORITIES,
+  REVIEWS,
+  SOURCES,
+  STATUSES,
+  TYPES,
+  UNCATEGORIZED,
+  automationOf,
+  caseStats,
+  casesFromCsv,
+  casesFromTests,
+  casesToCsv,
+  filterCases,
+  nextKey,
+  normalizeCase,
+  optionOf,
+} from "./testCases";
+import { CASES_KEY, loadCases, persistCases } from "./store";
+import { EmptyNote, Pill, Verdict, button, card, input, muted, plural, primaryButton, td, th } from "./viewKit";
+
+/**
+ * Test Management → Test Cases: the written test cases, organised in folders,
+ * filtered, edited in bulk, and moved in and out as CSV.
+ *
+ * Owns the cases' storage (./store, mirrored to the database by dbSync).
+ * Folders are the runner's suites, so a case and the recorded test that
+ * automates it are filed in the same place.
+ *
+ * @param {object} props
+ * @param {object[]} props.tests recorded tests, for linking and executions.
+ * @param {Object<string, object[]>} props.runs run history per recorded test id.
+ * @param {{id: string, name: string}[]} props.folders every suite, as "Project › Suite".
+ * @param {string|null} props.userEmail who is creating cases.
+ * @param {(step: object) => string} props.describeStep one line for a recorded step.
+ * @param {(test: object) => void} props.onOpenTest opens a recorded test in Test Explorer.
+ */
+export default function TestCasesView({ tests, runs, folders, userEmail, describeStep, onOpenTest }) {
+  const [cases, setCases] = useState(() => loadCases().map(normalizeCase));
+  const [filters, setFilters] = useState({});
+  const [selected, setSelected] = useState(() => new Set());
+  const [dialog, setDialog] = useState(null); // null | { id|null, mode }
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [note, setNote] = useState(null); // { ok, text }
+  const fileRef = useRef(null);
+
+  // The database sync can rewrite the list from another tab or machine.
+  useEffect(() => {
+    const reload = (e) => {
+      if (!e || e.key === CASES_KEY) setCases(loadCases().map(normalizeCase));
+    };
+    window.addEventListener("storage", reload);
+    return () => window.removeEventListener("storage", reload);
+  }, []);
+
+  const testIds = useMemo(() => new Set((tests || []).map((t) => t.id)), [tests]);
+  const folderIds = useMemo(() => new Set(folders.map((f) => f.id)), [folders]);
+  const folderName = (id) => (folders.find((f) => f.id === id) || { name: "Uncategorized" }).name;
+  const stats = caseStats(cases, testIds);
+  const shown = useMemo(() => filterCases(cases, filters, testIds, folderIds), [cases, filters, testIds, folderIds]);
+  const allTags = useMemo(() => [...new Set(cases.flatMap((c) => c.tags))].sort(), [cases]);
+
+  /** Writes the list through storage; answers whether it was saved. */
+  const commit = (next, message) => {
+    const reason = persistCases(next);
+    if (reason) {
+      setNote({ ok: false, text: reason });
+      return false;
+    }
+    setCases(next);
+    if (message) setNote({ ok: true, text: message });
+    return true;
+  };
+
+  const saveCase = (fields) => {
+    const now = Date.now();
+    const existing = dialog && dialog.id ? cases.find((c) => c.id === dialog.id) : null;
+    const record = normalizeCase(
+      existing
+        ? { ...existing, ...fields, updatedAt: now }
+        : { ...fields, id: `case-${now}`, key: nextKey(cases), source: "manual", createdAt: now, updatedAt: now, createdBy: userEmail },
+    );
+    if (commit(existing ? cases.map((c) => (c.id === record.id ? record : c)) : [record, ...cases], existing ? `Saved ${record.key}.` : `Created ${record.key}.`)) {
+      setDialog({ id: record.id, mode: "view" });
+    }
+  };
+
+  const remove = (ids) => {
+    if (!ids.length) return;
+    if (!window.confirm(ids.length === 1 ? "Delete this test case?" : `Delete ${ids.length} test cases?`)) return;
+    const gone = new Set(ids);
+    if (commit(cases.filter((c) => !gone.has(c.id)), `Deleted ${plural(ids.length, "test case")}.`)) setSelected(new Set());
+  };
+
+  const bulkSet = (field, value) => {
+    if (value === "") return;
+    const now = Date.now();
+    const v = field === "folderId" ? (value === UNCATEGORIZED ? null : value) : value;
+    commit(
+      cases.map((c) => (selected.has(c.id) ? { ...c, [field]: v, updatedAt: now } : c)),
+      `Updated ${plural(selected.size, "test case")}.`,
+    );
+  };
+
+  const download = (text, name) => {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const importFile = async (file) => {
+    try {
+      const byName = new Map(folders.map((f) => [f.name.toLowerCase(), f.id]));
+      const { cases: added, skipped } = casesFromCsv(await file.text(), cases, (n) => byName.get(n.toLowerCase()) || null, Date.now());
+      if (!added.length) return setNote({ ok: false, text: "No test cases found in that file." });
+      commit([...added, ...cases], `Imported ${plural(added.length, "test case")}${skipped ? `, skipped ${skipped} without a title` : ""}.`);
+    } catch (err) {
+      setNote({ ok: false, text: err.message });
+    }
+  };
+
+  const fromRecordings = () => {
+    const added = casesFromTests(tests, cases, describeStep, Date.now());
+    if (!added.length) return setNote({ ok: true, text: "Every recorded test already has a test case." });
+    commit([...added, ...cases], `Added ${plural(added.length, "test case")} from recorded tests.`);
+  };
+
+  const setFilter = (field) => (e) => setFilters((f) => ({ ...f, [field]: e.target.value }));
+  const anyFilter = Object.values(filters).some(Boolean);
+  const allShownSelected = shown.length > 0 && shown.every((c) => selected.has(c.id));
+  const toggle = (id) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const countIn = (folder) => filterCases(cases, { folder }, testIds, folderIds).length;
+  const open = dialog ? (dialog.id ? cases.find((c) => c.id === dialog.id) : null) : undefined;
+
+  const filterSelect = (field, label, options) => (
+    <select style={{ ...input, ...(filters[field] ? activeFilter : {}) }} value={filters[field] || ""} onChange={setFilter(field)} aria-label={label}>
+      <option value="">{label}</option>
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      {/* Header: title, counts, actions. */}
+      <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <div>
+          <div style={{ fontSize: 20, fontWeight: 800, color: "var(--tr-text)" }}>Test Cases</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+            <span style={{ fontSize: 13, color: "var(--tr-dim)" }}>Manage, organise and track your test cases</span>
+            <Pill>{plural(stats.total, "case")}</Pill>
+            <Pill color="var(--tr-pass)">{stats.automatedPct}% automated</Pill>
+            <Pill color="var(--tr-rec)">{stats.critical} critical</Pill>
+            <Pill color="var(--tr-warn)">{stats.high} high</Pill>
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 8, position: "relative" }}>
+          <button type="button" style={primaryButton} onClick={() => setDialog({ id: null, mode: "edit" })}>
+            + New Test Case
+          </button>
+          <button type="button" style={button} onClick={() => setMenuOpen((o) => !o)} aria-expanded={menuOpen} aria-haspopup="menu">
+            ⇅ Import / Export
+          </button>
+          {menuOpen && (
+            <div role="menu" style={menuStyle} onClick={() => setMenuOpen(false)}>
+              <button type="button" role="menuitem" style={menuItem} disabled={!cases.length} onClick={() => download(casesToCsv(cases, (id) => (id ? folderName(id) : "")), "test-cases.csv")}>
+                Export all as CSV
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                style={menuItem}
+                disabled={!selected.size}
+                onClick={() => download(casesToCsv(cases.filter((c) => selected.has(c.id)), (id) => (id ? folderName(id) : "")), "test-cases-selected.csv")}
+              >
+                Export selected as CSV
+              </button>
+              <button type="button" role="menuitem" style={menuItem} onClick={() => fileRef.current && fileRef.current.click()}>
+                Import from CSV…
+              </button>
+              <button type="button" role="menuitem" style={menuItem} onClick={fromRecordings}>
+                Add cases for recorded tests
+              </button>
+            </div>
+          )}
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".csv,text/csv"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const f = e.target.files && e.target.files[0];
+              e.target.value = "";
+              if (f) importFile(f);
+            }}
+          />
+        </div>
+      </div>
+      {note && (
+        <div role="status" style={{ fontSize: 12.5, fontWeight: 600, color: note.ok ? "var(--tr-pass)" : "var(--tr-rec)", display: "flex", gap: 8 }}>
+          {note.text}
+          <button type="button" style={{ ...button, padding: "0 6px", border: "none", background: "none" }} onClick={() => setNote(null)} aria-label="Dismiss">
+            ✕
+          </button>
+        </div>
+      )}
+
+      <div style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
+        {/* Folders. */}
+        <nav aria-label="Folders" style={{ ...card, padding: 8, width: 230, flexShrink: 0 }}>
+          <div style={{ ...muted, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, padding: "6px 8px" }}>Folders</div>
+          {[{ id: "", name: "All Test Cases", count: cases.length }, ...folders.map((f) => ({ ...f, count: countIn(f.id) })), { id: UNCATEGORIZED, name: "Uncategorized", count: countIn(UNCATEGORIZED) }].map((f) => {
+            const active = (filters.folder || "") === f.id;
+            return (
+              <button
+                key={f.id || "all"}
+                type="button"
+                aria-current={active ? "true" : undefined}
+                onClick={() => setFilters((x) => ({ ...x, folder: f.id }))}
+                style={{
+                  display: "flex",
+                  width: "100%",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "7px 8px",
+                  border: "none",
+                  borderRadius: 6,
+                  background: active ? "var(--tr-hover-2)" : "transparent",
+                  color: active ? "var(--tr-text)" : "var(--tr-text-2)",
+                  fontWeight: active ? 700 : 500,
+                  fontSize: 12.5,
+                  fontFamily: "inherit",
+                  textAlign: "left",
+                  cursor: "pointer",
+                }}
+              >
+                <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={f.name}>
+                  {f.name}
+                </span>
+                <span style={{ ...muted, fontVariantNumeric: "tabular-nums" }}>{f.count}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div style={{ flex: "1 1 600px", minWidth: 0, display: "flex", flexDirection: "column", gap: 10 }}>
+          {/* Filters. */}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input style={{ ...input, flex: "1 1 220px" }} placeholder="Search title, TC id or tag" value={filters.query || ""} onChange={setFilter("query")} aria-label="Search test cases" />
+            {filterSelect("priority", "Priority", PRIORITIES)}
+            {filterSelect("type", "Type", TYPES)}
+            {filterSelect("status", "Status", STATUSES)}
+            {filterSelect("automation", "Automation", AUTOMATION)}
+            {filterSelect("review", "Review", REVIEWS)}
+            {filterSelect("tag", "Tags", allTags.map((t) => ({ value: t, label: t })))}
+            {filterSelect("source", "Source", SOURCES)}
+            {anyFilter && (
+              <button type="button" style={button} onClick={() => setFilters({})}>
+                Clear filters
+              </button>
+            )}
+          </div>
+
+          {/* Bulk actions, while anything is selected. */}
+          {selected.size > 0 && (
+            <div style={{ ...card, padding: "8px 12px", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", borderColor: "var(--tr-accent-line)", background: "var(--tr-accent-bg)" }}>
+              <b style={{ fontSize: 12.5, color: "var(--tr-text)" }}>{selected.size} selected</b>
+              {[
+                ["priority", "Set priority", PRIORITIES],
+                ["status", "Set status", STATUSES],
+                ["review", "Set review", REVIEWS],
+                ["folderId", "Move to folder", [...folders.map((f) => ({ value: f.id, label: f.name })), { value: UNCATEGORIZED, label: "Uncategorized" }]],
+              ].map(([field, label, options]) => (
+                <select key={field} style={input} value="" onChange={(e) => bulkSet(field, e.target.value)} aria-label={label}>
+                  <option value="">{label}</option>
+                  {options.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              ))}
+              <button type="button" style={{ ...button, color: "var(--tr-rec)" }} onClick={() => remove([...selected])}>
+                Delete
+              </button>
+              <button type="button" style={{ ...button, marginLeft: "auto" }} onClick={() => setSelected(new Set())}>
+                Clear selection
+              </button>
+            </div>
+          )}
+
+          {!cases.length ? (
+            <EmptyNote>
+              No test cases yet. Create one with <b>New Test Case</b>, import a CSV, or use <b>Import / Export → Add cases for recorded tests</b>.
+            </EmptyNote>
+          ) : (
+            <div style={{ ...card, padding: 0, overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead>
+                  <tr>
+                    <th style={{ ...th, width: 28 }}>
+                      <input
+                        type="checkbox"
+                        aria-label="Select all shown"
+                        checked={allShownSelected}
+                        onChange={() => setSelected(allShownSelected ? new Set() : new Set(shown.map((c) => c.id)))}
+                      />
+                    </th>
+                    {["Test case", "Priority", "Type", "Status", "Automation", "Review", "Executions", ""].map((h) => (
+                      <th key={h} style={th}>
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((c) => {
+                    const history = (c.linkedTestId && runs && runs[c.linkedTestId]) || [];
+                    const automation = optionOf(AUTOMATION, automationOf(c, testIds));
+                    const pill = (list, v) => <Pill color={optionOf(list, v).color}>{optionOf(list, v).label}</Pill>;
+                    return (
+                      <tr key={c.id} style={selected.has(c.id) ? { background: "var(--tr-accent-bg)" } : undefined}>
+                        <td style={td}>
+                          <input type="checkbox" aria-label={`Select ${c.key}`} checked={selected.has(c.id)} onChange={() => toggle(c.id)} />
+                        </td>
+                        <td style={{ ...td, minWidth: 260 }}>
+                          <button type="button" onClick={() => setDialog({ id: c.id, mode: "view" })} style={titleBtn}>
+                            {c.title}
+                          </button>
+                          <div style={{ ...muted, marginTop: 2 }}>
+                            <span style={{ fontFamily: "ui-monospace, Menlo, Consolas, monospace" }}>{c.key}</span> ·{" "}
+                            {c.folderId && folderIds.has(c.folderId) ? folderName(c.folderId) : "Uncategorized"} · {plural(c.steps.length, "step")}
+                          </div>
+                        </td>
+                        <td style={td}>{pill(PRIORITIES, c.priority)}</td>
+                        <td style={td}>{pill(TYPES, c.type)}</td>
+                        <td style={td}>{pill(STATUSES, c.status)}</td>
+                        <td style={td}>
+                          <Pill color={automation.color}>{automation.label}</Pill>
+                        </td>
+                        <td style={td}>{pill(REVIEWS, c.review)}</td>
+                        <td style={{ ...td, whiteSpace: "nowrap" }}>
+                          {history.length ? (
+                            <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+                              <Verdict latest={history[0]} />
+                              <span style={muted}>{plural(history.length, "run")}</span>
+                            </span>
+                          ) : (
+                            <span style={{ ...muted, fontStyle: "italic" }}>No runs</span>
+                          )}
+                        </td>
+                        <td style={{ ...td, whiteSpace: "nowrap" }}>
+                          <button type="button" style={iconBtn} title="View" aria-label={`View ${c.key}`} onClick={() => setDialog({ id: c.id, mode: "view" })}>
+                            👁
+                          </button>
+                          <button type="button" style={iconBtn} title="Edit" aria-label={`Edit ${c.key}`} onClick={() => setDialog({ id: c.id, mode: "edit" })}>
+                            ✎
+                          </button>
+                          <button type="button" style={{ ...iconBtn, color: "var(--tr-rec)" }} title="Delete" aria-label={`Delete ${c.key}`} onClick={() => remove([c.id])}>
+                            🗑
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {!shown.length && (
+                    <tr>
+                      <td colSpan={9} style={{ ...td, ...muted, textAlign: "center", padding: 24 }}>
+                        Nothing matches these filters.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {dialog && (open || !dialog.id) && (
+        <CaseDialog
+          key={dialog.id || "new"}
+          value={open || null}
+          mode={dialog.mode}
+          folders={folders}
+          tests={tests}
+          onSave={saveCase}
+          onOpenTest={(t) => {
+            setDialog(null);
+            onOpenTest(t);
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+const activeFilter = { borderColor: "var(--tr-accent-line)", background: "var(--tr-accent-bg)", color: "var(--tr-accent)" };
+const titleBtn = {
+  background: "none",
+  border: "none",
+  padding: 0,
+  cursor: "pointer",
+  font: "inherit",
+  fontWeight: 600,
+  fontSize: 13,
+  color: "var(--tr-text)",
+  textAlign: "left",
+};
+const iconBtn = {
+  background: "none",
+  border: "none",
+  cursor: "pointer",
+  padding: "2px 6px",
+  fontSize: 13,
+  color: "var(--tr-dim)",
+};
+const menuStyle = {
+  position: "absolute",
+  right: 0,
+  top: "calc(100% + 6px)",
+  zIndex: 20,
+  minWidth: 230,
+  display: "flex",
+  flexDirection: "column",
+  padding: 6,
+  background: "var(--tr-panel)",
+  border: "1px solid var(--tr-border-strong)",
+  borderRadius: 10,
+  boxShadow: "0 12px 32px rgba(0,0,0,0.18)",
+};
+const menuItem = {
+  background: "none",
+  border: "none",
+  textAlign: "left",
+  padding: "8px 10px",
+  borderRadius: 6,
+  fontSize: 12.5,
+  fontFamily: "inherit",
+  color: "var(--tr-text-2)",
+  cursor: "pointer",
+};

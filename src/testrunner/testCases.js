@@ -1,0 +1,368 @@
+// Written test cases: the test-management records behind Test Management →
+// Test Cases.
+//
+// A case is what a tester writes (title, priority, steps with expected
+// results). A recorded test is what the runner plays. They are separate
+// records joined by `linkedTestId`: a case is Automated when it links to a
+// recorded test that still exists, and Manual otherwise. Kept apart because
+// most teams write far more cases than they automate, and "% automated" is
+// only a real number if the two can differ.
+//
+// Pure functions only, like ./dashboardStats.js, so every rule here can be
+// checked from Node without a browser.
+
+/** Option lists, in the order the filters and editors show them. */
+export const PRIORITIES = [
+  { value: "critical", label: "Critical", color: "var(--tr-rec)" },
+  { value: "high", label: "High", color: "var(--tr-warn)" },
+  { value: "medium", label: "Medium", color: "var(--tr-info)" },
+  { value: "low", label: "Low", color: "var(--tr-dim)" },
+];
+export const TYPES = [
+  { value: "functional", label: "Functional", color: "var(--tr-info)" },
+  { value: "e2e", label: "E2E", color: "var(--tr-nav)" },
+  { value: "integration", label: "Integration", color: "var(--tr-move)" },
+  { value: "regression", label: "Regression", color: "var(--tr-info)" },
+  { value: "smoke", label: "Smoke", color: "var(--tr-pass)" },
+  { value: "security", label: "Security", color: "var(--tr-rec)" },
+  { value: "performance", label: "Performance", color: "var(--tr-pick)" },
+  { value: "api", label: "API", color: "var(--tr-move)" },
+  { value: "web", label: "Web", color: "var(--tr-info)" },
+  { value: "mobile", label: "Mobile", color: "var(--tr-nav)" },
+  { value: "accessibility", label: "Accessibility", color: "var(--tr-pass)" },
+];
+export const STATUSES = [
+  { value: "draft", label: "Draft", color: "var(--tr-dim)" },
+  { value: "ready", label: "Ready", color: "var(--tr-info)" },
+  { value: "active", label: "Active", color: "var(--tr-pass)" },
+  { value: "deprecated", label: "Deprecated", color: "var(--tr-muted)" },
+];
+export const REVIEWS = [
+  { value: "none", label: "Not reviewed", color: "var(--tr-dim)" },
+  { value: "in_review", label: "In Review", color: "var(--tr-info)" },
+  { value: "approved", label: "Approved", color: "var(--tr-pass)" },
+  { value: "changes", label: "Changes requested", color: "var(--tr-warn)" },
+];
+export const SOURCES = [
+  { value: "manual", label: "Written" },
+  { value: "ai", label: "AI generated" },
+  { value: "import", label: "Imported" },
+  { value: "recorded", label: "From recording" },
+];
+export const AUTOMATION = [
+  { value: "automated", label: "Automated", color: "var(--tr-pass)" },
+  { value: "manual", label: "Manual", color: "var(--tr-dim)" },
+];
+
+const valuesOf = (list) => new Set(list.map((o) => o.value));
+const VALID = {
+  priority: valuesOf(PRIORITIES),
+  type: valuesOf(TYPES),
+  status: valuesOf(STATUSES),
+  review: valuesOf(REVIEWS),
+  source: valuesOf(SOURCES),
+};
+const DEFAULTS = { priority: "medium", type: "functional", status: "draft", review: "none", source: "manual" };
+
+/** The option for `value` in `list`, or the first option for an unknown one. */
+export const optionOf = (list, value) => list.find((o) => o.value === value) || list[0];
+
+/**
+ * A case with every field present and every enum valid. Applied on the way in
+ * from storage, sync and CSV, so a hand-edited or older record never breaks a
+ * filter or leaves a row out of every bucket.
+ *
+ * @param {object} raw a stored, imported or half-filled case.
+ * @returns {object}
+ */
+export function normalizeCase(raw) {
+  const c = raw || {};
+  const pick = (field) => (VALID[field].has(c[field]) ? c[field] : DEFAULTS[field]);
+  return {
+    id: String(c.id || ""),
+    key: String(c.key || ""),
+    title: String(c.title || "").trim(),
+    description: String(c.description || ""),
+    preconditions: String(c.preconditions || ""),
+    priority: pick("priority"),
+    type: pick("type"),
+    status: pick("status"),
+    review: pick("review"),
+    source: pick("source"),
+    tags: Array.isArray(c.tags) ? c.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean) : [],
+    folderId: c.folderId ? String(c.folderId) : null,
+    linkedTestId: c.linkedTestId ? String(c.linkedTestId) : null,
+    steps: Array.isArray(c.steps)
+      ? c.steps
+          .map((s) => ({ action: String((s && s.action) || ""), expected: String((s && s.expected) || ""), data: String((s && s.data) || "") }))
+          .filter((s) => s.action || s.expected || s.data)
+      : [],
+    createdAt: Number(c.createdAt) || 0,
+    updatedAt: Number(c.updatedAt) || 0,
+    createdBy: c.createdBy ? String(c.createdBy) : null,
+  };
+}
+
+/**
+ * The next free TC number. Numbers are never reused: a deleted TC-12 stays
+ * gone, so a key quoted in an old bug report never points at a different case.
+ *
+ * @param {object[]} cases the existing cases.
+ * @param {number} [offset=0] for numbering several new cases at once.
+ * @returns {string} e.g. "TC-013".
+ */
+export function nextKey(cases, offset = 0) {
+  const top = (cases || []).reduce((n, c) => {
+    const m = /^TC-(\d+)$/.exec(c.key || "");
+    return m ? Math.max(n, Number(m[1])) : n;
+  }, 0);
+  return `TC-${String(top + 1 + offset).padStart(3, "0")}`;
+}
+
+/** "automated" when the case links to a recorded test that still exists. */
+export const automationOf = (c, testIds) => (c.linkedTestId && testIds.has(c.linkedTestId) ? "automated" : "manual");
+
+/**
+ * The header counts: total, % automated, and how many are Critical and High.
+ *
+ * @param {object[]} cases
+ * @param {Set<string>} testIds ids of the recorded tests that exist.
+ */
+export function caseStats(cases, testIds) {
+  const list = cases || [];
+  const automated = list.filter((c) => automationOf(c, testIds) === "automated").length;
+  return {
+    total: list.length,
+    automated,
+    automatedPct: list.length ? Math.round((automated / list.length) * 100) : 0,
+    critical: list.filter((c) => c.priority === "critical").length,
+    high: list.filter((c) => c.priority === "high").length,
+  };
+}
+
+/** The folder filter value for "no folder". */
+export const UNCATEGORIZED = "__none__";
+
+/**
+ * The cases that pass every filter. An empty filter value means "any".
+ *
+ * @param {object[]} cases
+ * @param {{query?: string, folder?: string, priority?: string, type?: string,
+ *   status?: string, automation?: string, review?: string, tag?: string,
+ *   source?: string}} f
+ * @param {Set<string>} testIds ids of the recorded tests that exist.
+ * @param {Set<string>} folderIds ids of the folders that exist; a case filed
+ *   in a deleted folder counts as uncategorized.
+ */
+export function filterCases(cases, f, testIds, folderIds) {
+  const q = String(f.query || "").trim().toLowerCase();
+  const folderOf = (c) => (c.folderId && folderIds.has(c.folderId) ? c.folderId : UNCATEGORIZED);
+  return (cases || []).filter(
+    (c) =>
+      (!f.folder || folderOf(c) === f.folder) &&
+      (!f.priority || c.priority === f.priority) &&
+      (!f.type || c.type === f.type) &&
+      (!f.status || c.status === f.status) &&
+      (!f.review || c.review === f.review) &&
+      (!f.source || c.source === f.source) &&
+      (!f.tag || c.tags.includes(f.tag)) &&
+      (!f.automation || automationOf(c, testIds) === f.automation) &&
+      (!q || c.title.toLowerCase().includes(q) || c.key.toLowerCase().includes(q) || c.tags.some((t) => t.includes(q))),
+  );
+}
+
+/**
+ * One draft case per recorded test that no case links to yet, so a workspace
+ * that has only recordings starts with its automated cases already listed.
+ *
+ * @param {object[]} tests recorded tests.
+ * @param {object[]} cases the existing cases.
+ * @param {(step: object) => string} describe one-line text for a recorded step.
+ * @param {number} now the time to stamp.
+ * @returns {object[]} the new cases (not merged).
+ */
+export function casesFromTests(tests, cases, describe, now) {
+  const linked = new Set((cases || []).map((c) => c.linkedTestId).filter(Boolean));
+  return (tests || [])
+    .filter((t) => !linked.has(t.id))
+    .map((t, i) =>
+      normalizeCase({
+        id: `case-${now}-${i}`,
+        key: nextKey(cases, i),
+        title: t.name,
+        source: "recorded",
+        status: "active",
+        folderId: t.suiteId || null,
+        linkedTestId: t.id,
+        tags: t.tags,
+        steps: (t.steps || []).map((st) => ({ action: describe(st), expected: "", data: "" })),
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
+}
+
+// ---- CSV -----------------------------------------------------------------
+// The step columns are three numbered lists, line N of each pairing with line
+// N of the others: the shape Qase's importer reads, so one export works for
+// both a round trip and a Qase import.
+export const CSV_COLUMNS = [
+  "id",
+  "title",
+  "description",
+  "preconditions",
+  "priority",
+  "type",
+  "status",
+  "review",
+  "source",
+  "tags",
+  "folder",
+  "steps_actions",
+  "steps_results",
+  "steps_data",
+];
+
+const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+const numbered = (steps, field) => steps.map((s, i) => `${i + 1}. ${s[field] || ""}`).join("\n");
+
+/**
+ * Cases as CSV text.
+ *
+ * @param {object[]} cases
+ * @param {(folderId: string|null) => string} folderName a folder's display name.
+ */
+export function casesToCsv(cases, folderName) {
+  const rows = (cases || []).map((c) =>
+    [
+      c.key,
+      c.title,
+      c.description,
+      c.preconditions,
+      c.priority,
+      c.type,
+      c.status,
+      c.review,
+      c.source,
+      c.tags.join(","),
+      folderName(c.folderId),
+      numbered(c.steps, "action"),
+      numbered(c.steps, "expected"),
+      numbered(c.steps, "data"),
+    ]
+      .map(cell)
+      .join(","),
+  );
+  return [CSV_COLUMNS.join(","), ...rows].join("\r\n");
+}
+
+/**
+ * Parses CSV text (RFC 4180: quoted fields, doubled quotes, newlines inside
+ * quotes) into rows of strings.
+ *
+ * @param {string} text
+ * @returns {string[][]}
+ */
+export function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let field = "";
+  let quoted = false;
+  const s = String(text || "").replace(/^﻿/, "");
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (quoted) {
+      if (ch === '"' && s[i + 1] === '"') {
+        field += '"';
+        i += 1;
+      } else if (ch === '"') quoted = false;
+      else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") {
+      row.push(field);
+      field = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && s[i + 1] === "\n") i += 1;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = "";
+    } else field += ch;
+  }
+  if (field !== "" || row.length) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((v) => v.trim() !== ""));
+}
+
+/**
+ * "1. Open login\n2. Submit" -> ["Open login", "Submit"]. A line without a
+ * number continues the item before it, so a step whose text has a line break
+ * stays one step instead of shifting every later step out of line with its
+ * expected result.
+ */
+const unnumber = (text) => {
+  const items = [];
+  String(text || "")
+    .split(/\r?\n/)
+    .forEach((line) => {
+      const m = /^\s*\d+[.)]\s?(.*)$/.exec(line);
+      if (m) items.push(m[1]);
+      else if (items.length) items[items.length - 1] += `\n${line}`;
+      else if (line.trim()) items.push(line);
+    });
+  return items;
+};
+
+/**
+ * Cases from CSV text, matched to columns by header name, so a file with
+ * columns in another order, or extra columns (a Qase export), still imports.
+ * Rows without a title are skipped and counted.
+ *
+ * @param {string} text the CSV file's contents.
+ * @param {object[]} existing the current cases, for numbering.
+ * @param {(name: string) => string|null} folderIdOf a folder name to its id.
+ * @param {number} now the time to stamp.
+ * @returns {{cases: object[], skipped: number}}
+ * @throws {Error} when the file has no title column.
+ */
+export function casesFromCsv(text, existing, folderIdOf, now) {
+  const [header = [], ...body] = parseCsv(text);
+  const col = Object.fromEntries(header.map((h, i) => [h.trim().toLowerCase(), i]));
+  if (col.title === undefined) throw new Error('The file has no "title" column.');
+  const get = (row, name) => (col[name] === undefined ? "" : row[col[name]] || "");
+  let skipped = 0;
+  const cases = [];
+  body.forEach((row) => {
+    const title = get(row, "title").trim();
+    if (!title) {
+      skipped += 1;
+      return;
+    }
+    const actions = unnumber(get(row, "steps_actions"));
+    const results = unnumber(get(row, "steps_results"));
+    const data = unnumber(get(row, "steps_data"));
+    const n = Math.max(actions.length, results.length, data.length);
+    cases.push(
+      normalizeCase({
+        id: `case-${now}-${cases.length}`,
+        key: nextKey(existing, cases.length),
+        title,
+        description: get(row, "description"),
+        preconditions: get(row, "preconditions"),
+        priority: get(row, "priority").trim().toLowerCase(),
+        type: get(row, "type").trim().toLowerCase(),
+        status: get(row, "status").trim().toLowerCase(),
+        review: get(row, "review").trim().toLowerCase(),
+        source: "import",
+        tags: get(row, "tags").split(",").map((t) => t.trim()).filter(Boolean),
+        folderId: folderIdOf(get(row, "folder").trim()),
+        steps: Array.from({ length: n }, (_, i) => ({ action: actions[i] || "", expected: results[i] || "", data: data[i] || "" })),
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
+  });
+  return { cases, skipped };
+}

@@ -82,6 +82,60 @@ export const loadProjects = () => {
 export const SCHEDULES_KEY = "testrunner.schedules";
 // { sets: [{ id, name, vars: [{ key, value, secret }] }], activeId }
 export const TESTDATA_KEY = "testrunner.testData";
+// Written test cases (Test Management → Test Cases), mirrored to the database
+// by dbSync. [{ id, key, title, priority, type, status, review, source, tags,
+// folderId, linkedTestId, steps: [{ action, expected, data }], ... }] — see
+// ./testCases.js for the full shape.
+export const CASES_KEY = "testrunner.testCases";
+
+/** Written test cases, or [] when none are stored or the entry is unreadable. */
+export const loadCases = () => {
+  try {
+    const list = JSON.parse(localStorage.getItem(CASES_KEY));
+    return Array.isArray(list) ? list.filter((c) => c && c.id) : [];
+  } catch (err) {
+    // Not overwritten: a corrupt entry is recoverable by hand, a clobbered one is not.
+    console.warn("[TestRunner] test cases could not be parsed:", err);
+    return [];
+  }
+};
+
+/** Same contract as persistRecorded: null on success, a reason on failure. */
+export const persistCases = (list) => {
+  try {
+    localStorage.setItem(CASES_KEY, JSON.stringify(list));
+    return null;
+  } catch (err) {
+    return /quota|exceeded/i.test(`${err.name} ${err.message}`)
+      ? "Browser storage is full — the test cases were NOT saved. Export them, then remove some."
+      : `Could not write to browser storage — the test cases were NOT saved (${err.message}).`;
+  }
+};
+
+// Saved test plans: named sets of tests run together as one batch.
+// [{ id, name, testIds: string[], tags: string[], createdAt, updatedAt }]
+// Not mirrored by dbSync yet, so plans live in this browser only.
+export const PLANS_KEY = "testrunner.testPlans";
+
+/** Saved test plans, or [] when none are stored or the entry is unreadable. */
+export const loadPlans = () => {
+  try {
+    const list = JSON.parse(localStorage.getItem(PLANS_KEY));
+    return Array.isArray(list) ? list.filter((p) => p && p.id) : [];
+  } catch {
+    return [];
+  }
+};
+
+/** Same contract as persistRecorded: null on success, a reason on failure. */
+export const persistPlans = (list) => {
+  try {
+    localStorage.setItem(PLANS_KEY, JSON.stringify(list));
+    return null;
+  } catch (err) {
+    return `Could not write to browser storage — the test plans were NOT saved (${err.message}).`;
+  }
+};
 
 // Same contract as persistRecorded: null on success, a reason on failure.
 export const persistProjects = (list) => {

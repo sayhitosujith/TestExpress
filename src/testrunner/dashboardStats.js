@@ -72,6 +72,39 @@ export function lifecycleStats(tests) {
 }
 
 /**
+ * Tests counted by group (a suite, a tag), by each test's latest run.
+ *
+ * The one counting rule behind both the dashboard's suite pass rates and the
+ * Coverage view, so the two can never disagree. A test may sit in several
+ * groups (several tags); `groupsOf` returning none leaves it out.
+ *
+ * @param {object[]} tests the recorded tests.
+ * @param {Object<string, object[]>} runs run history per test id.
+ * @param {(test: object) => string[]} groupsOf the groups a test counts towards.
+ * @returns {{name: string, total: number, ran: number, passed: number,
+ *   failed: number, never: number, rate: number|null, lastRunAt: number}[]}
+ *   in first-seen order; rate is null where nothing has run.
+ */
+export function countByGroup(tests, runs, groupsOf) {
+  const rows = new Map();
+  (tests || []).forEach((t) => {
+    const latest = latestOf(runs, t.id);
+    groupsOf(t).forEach((name) => {
+      const row = rows.get(name) || { name, total: 0, ran: 0, passed: 0, failed: 0, lastRunAt: 0 };
+      row.total += 1;
+      if (latest) {
+        row.ran += 1;
+        if (latest.status === "failed") row.failed += 1;
+        else row.passed += 1;
+        row.lastRunAt = Math.max(row.lastRunAt, latest.startedAt || 0);
+      }
+      rows.set(name, row);
+    });
+  });
+  return [...rows.values()].map((r) => ({ ...r, never: r.total - r.ran, rate: r.ran ? r.passed / r.ran : null }));
+}
+
+/**
  * Each suite's pass rate by its tests' latest runs, lowest first.
  *
  * Only tests that have run count towards the rate: a never-run test has no
@@ -84,23 +117,99 @@ export function lifecycleStats(tests) {
  * @returns {{suite: string, passed: number, ran: number, total: number, rate: number, lastRunAt: number}[]}
  */
 export function suitePassRates(tests, runs, suiteNameOf) {
-  const bySuite = new Map();
-  (tests || []).forEach((t) => {
-    const name = suiteNameOf(t.suiteId);
-    const row = bySuite.get(name) || { suite: name, passed: 0, ran: 0, total: 0, lastRunAt: 0 };
-    row.total += 1;
-    const latest = latestOf(runs, t.id);
-    if (latest) {
-      row.ran += 1;
-      if (latest.status !== "failed") row.passed += 1;
-      row.lastRunAt = Math.max(row.lastRunAt, latest.startedAt || 0);
-    }
-    bySuite.set(name, row);
-  });
-  return [...bySuite.values()]
+  return countByGroup(tests, runs, (t) => [suiteNameOf(t.suiteId)])
     .filter((r) => r.ran > 0)
-    .map((r) => ({ ...r, rate: r.passed / r.ran }))
+    .map((r) => ({ ...r, suite: r.name }))
     .sort((a, b) => a.rate - b.rate || a.suite.localeCompare(b.suite));
+}
+
+/** The group untagged tests are counted under in the by-tag coverage. */
+export const NO_TAG = "(no tag)";
+
+/**
+ * Coverage by suite and by tag, each sorted with the least-covered first.
+ *
+ * "Least covered" is most never-run tests, then lowest pass rate: a group
+ * nobody has run is a bigger gap than one that runs and sometimes fails.
+ *
+ * @returns {{bySuite: object[], byTag: object[], total: number, ran: number}}
+ */
+export function coverage(tests, runs, suiteNameOf, tagsOf) {
+  const order = (a, b) =>
+    b.never - a.never || (a.rate ?? 2) - (b.rate ?? 2) || a.name.localeCompare(b.name);
+  const list = tests || [];
+  return {
+    bySuite: countByGroup(list, runs, (t) => [suiteNameOf(t.suiteId)]).sort(order),
+    byTag: countByGroup(list, runs, (t) => (tagsOf(t).length ? tagsOf(t) : [NO_TAG])).sort(order),
+    total: list.length,
+    ran: list.filter((t) => latestOf(runs, t.id)).length,
+  };
+}
+
+/**
+ * The step a failed run stopped on, from either report shape (one pass, or a
+ * table of iterations), or null when the report has no failed step.
+ *
+ * @param {object} report a run report.
+ * @returns {{index: number, verb: string, label: string, error: string|null,
+ *   iteration: string|null, steps: object[]}|null}
+ */
+export function failingStepOf(report) {
+  if (!report) return null;
+  const passes = report.iterations || [{ label: null, steps: report.steps || [] }];
+  for (const pass of passes) {
+    const steps = pass.steps || [];
+    const index = steps.findIndex((st) => st.status === "failed");
+    if (index >= 0) {
+      const st = steps[index];
+      return { index, verb: st.verb, label: st.label, error: st.error || null, iteration: pass.label || null, steps };
+    }
+  }
+  return null;
+}
+
+/**
+ * Every test whose latest run failed, as a defect: where it fails, why, and
+ * for how many runs in a row. Longest-failing first, since those are the
+ * ones nobody has picked up.
+ *
+ * @returns {{test: object, suite: string, latest: object, step: object|null,
+ *   streak: number, since: number}[]}
+ */
+export function defectsOf(tests, runs, suiteNameOf) {
+  return (tests || [])
+    .map((test) => {
+      const history = (runs && runs[test.id]) || [];
+      if (!history[0] || history[0].status !== "failed") return null;
+      let streak = 0;
+      while (streak < history.length && history[streak].status === "failed") streak += 1;
+      return {
+        test,
+        suite: suiteNameOf(test.suiteId),
+        latest: history[0],
+        step: failingStepOf(history[0]),
+        streak,
+        since: history[streak - 1].startedAt || 0,
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.streak - a.streak || a.since - b.since);
+}
+
+/**
+ * The tests a saved plan runs: the ones it names, plus every test carrying
+ * one of its tags, in the order the tests are listed. A named test that has
+ * since been deleted simply drops out.
+ *
+ * @param {{testIds?: string[], tags?: string[]}} plan
+ * @param {object[]} tests the recorded tests.
+ * @param {(test: object) => string[]} tagsOf a test's tags.
+ * @returns {object[]}
+ */
+export function planTests(plan, tests, tagsOf) {
+  const ids = new Set((plan && plan.testIds) || []);
+  const tags = new Set((plan && plan.tags) || []);
+  return (tests || []).filter((t) => ids.has(t.id) || tagsOf(t).some((tag) => tags.has(tag)));
 }
 
 /**

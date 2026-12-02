@@ -90,4 +90,20 @@ const dataSets = createCollectionStore({
   columns: [{ name: 'name', from: (s) => s.name }],
 });
 
-module.exports = { tests, projects, schedules, dataSets };
+// Written test cases (Test Management → Test Cases). Keyed by id rather than
+// the TC number, so renumbering could never collide two rows.
+const cases = createCollectionStore({
+  table: 'testrunner_cases',
+  keyColumn: 'case_id',
+  keyOf: byId,
+  keyHint: 'must have an id',
+  indexes: ['linked_test_id'],
+  columns: [
+    { name: 'case_key', from: (c) => c.key },
+    { name: 'title', from: (c) => c.title },
+    { name: 'priority', from: (c) => c.priority },
+    { name: 'linked_test_id', from: (c) => c.linkedTestId },
+  ],
+});
+
+module.exports = { tests, projects, schedules, dataSets, cases };

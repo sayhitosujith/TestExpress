@@ -10,7 +10,7 @@
 // app that also has dental appointments and patient records.
 const express = require('express');
 const { createCollectionRouter } = require('./collectionRoutes');
-const { tests, projects, schedules, dataSets } = require('../testRunnerOnlineDb');
+const { tests, projects, schedules, dataSets, cases } = require('../testRunnerOnlineDb');
 
 const router = express.Router();
 
@@ -18,5 +18,6 @@ router.use('/tests', createCollectionRouter(tests, 'test runner tests'));
 router.use('/projects', createCollectionRouter(projects, 'test runner projects'));
 router.use('/schedules', createCollectionRouter(schedules, 'test runner schedules'));
 router.use('/data-sets', createCollectionRouter(dataSets, 'test runner data sets'));
+router.use('/cases', createCollectionRouter(cases, 'test runner test cases'));
 
 module.exports = router;

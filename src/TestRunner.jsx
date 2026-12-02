@@ -104,6 +104,11 @@ import { toReportHtml } from "./testrunner/reportDoc";
 import PerformanceModal from "./testrunner/PerformanceModal";
 import Dashboard from "./testrunner/Dashboard.jsx";
 import SideNav from "./testrunner/SideNav.jsx";
+import TestCasesView from "./testrunner/TestCasesView.jsx";
+import TestPlansView from "./testrunner/TestPlansView.jsx";
+import CoverageView from "./testrunner/CoverageView.jsx";
+import DefectsView from "./testrunner/DefectsView.jsx";
+import { ComingSoon } from "./testrunner/viewKit.jsx";
 import { LIFECYCLE, lifecycleOf } from "./testrunner/dashboardStats";
 // Self-healing locators: what to try once every recorded selector has gone
 // stale. Shared with the backend engine, which requires it straight from Node,
@@ -4809,7 +4814,7 @@ export default function TestRunner() {
   const [selectedId, setSelectedId] = useState(() => loadRecorded()[0]?.id || null);
   // Which main view the left nav has on show. The dashboard is the landing
   // view; the explorer is the Project › Suite tree beside the selected test.
-  const [view, setView] = useState("dashboard"); // dashboard | explorer
+  const [view, setView] = useState("dashboard"); // dashboard | explorer | cases | plans | sources | mapping | coverage | defects
   // Lifted out of UserMenu so the nav's Settings link can open the same modal.
   // false when closed, otherwise the section to open on ("account" for Profile).
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -5655,6 +5660,18 @@ export default function TestRunner() {
   // Owner is deliberately untouched here. Tagging somebody else's test is not
   // taking it over, and saveRecordedTest's rule (an existing owner always wins)
   // would say the same thing.
+  // Test case folders are the suites, named "Project › Suite", so a written
+  // case and the recorded test that automates it are filed in the same place.
+  const caseFolders = useMemo(
+    () => projects.flatMap((p) => p.suites.map((st) => ({ id: st.id, name: `${p.name} › ${st.name}` }))),
+    [projects],
+  );
+  // Opens a test in Test Explorer from another view, expanding the tree to it.
+  const openTest = (test) => {
+    setSelectedId(test.id);
+    setView("explorer");
+    revealTest(recorded, test);
+  };
   const setTestTags = (id, tags) => updateTest(id, { tags });
   // Lifecycle status is metadata in the same sense as tags, so it is written
   // straight through the same way.
@@ -6093,24 +6110,6 @@ export default function TestRunner() {
           >
             <span style={S.recDotSm} /> + New Test
           </button> */}
-          {view === "explorer" && current && (
-            <>
-              {/* <button
-                style={{ ...S.btn, ...S.btnRun }}
-                onClick={() => setRecorder({ mode: "replay", test: current })}
-                title={`Play back "${current.name}"`}
-              >
-                ▶ Play
-              </button> */}
-              <button
-                style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon }}
-                onClick={() => exportSpec(current)}
-                title="Download as a Page Object Model — page objects plus a spec, runs against any site, headless, in CI"
-              >
-                <FileCodeIcon size={14} />Download Spec
-              </button>
-            </>
-          )}
           <input
             ref={importRef}
             type="file"
@@ -6202,7 +6201,6 @@ export default function TestRunner() {
                   icon: <ChartIcon size={15} />,
                   disabled: !recorded.length,
                   hint: "Run history across every test: what is failing, what is flaky, what has never run",
-                  badge: failingCount > 0 ? <span style={{ color: "var(--tr-rec)", fontWeight: 800 }}>{failingCount}</span> : null,
                   onClick: () => setReportsOpen(true),
                 },
                 {
@@ -6218,6 +6216,67 @@ export default function TestRunner() {
               title: "Test Management",
               items: [
                 {
+                  key: "cases",
+                  label: "Test Cases",
+                  icon: <Icon size={15}><rect x="6" y="4" width="12" height="17" rx="2" /><path d="M9 4h6v3H9z" /><path d="M9 12h6M9 16h4" /></Icon>,
+                  active: view === "cases",
+                  hint: "Every test case in one searchable, sortable table",
+                  onClick: () => setView("cases"),
+                },
+                {
+                  key: "plans",
+                  label: "Test Plans",
+                  icon: <LayersIcon size={15} />,
+                  active: view === "plans",
+                  hint: "Named sets of tests that run together as one execution",
+                  onClick: () => setView("plans"),
+                },
+                {
+                  key: "aigen",
+                  label: "AI Test Gen",
+                  icon: <Icon size={15}><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></Icon>,
+                  hint: "Generate a test case from a user story",
+                  // Into the suite you are looking at, else Unfiled.
+                  onClick: () =>
+                    setNewTest({
+                      suiteId: current && suiteIndex.has(current.suiteId) ? current.suiteId : null,
+                      how: "story",
+                    }),
+                },
+                {
+                  key: "sources",
+                  label: "Sources",
+                  icon: <Icon size={15}><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z" /><path d="M4 19V5" /><path d="M9 7h6" /></Icon>,
+                  active: view === "sources",
+                  hint: "Coming soon",
+                  onClick: () => setView("sources"),
+                },
+                {
+                  key: "mapping",
+                  label: "Script Mapping",
+                  icon: <Icon size={15}><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></Icon>,
+                  active: view === "mapping",
+                  hint: "Coming soon",
+                  onClick: () => setView("mapping"),
+                },
+                {
+                  key: "coverage",
+                  label: "Coverage",
+                  icon: <Icon size={15}><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" /></Icon>,
+                  active: view === "coverage",
+                  hint: "How much of each suite and tag has run, and how much passes",
+                  onClick: () => setView("coverage"),
+                },
+                {
+                  key: "defects",
+                  label: "Defects",
+                  icon: <Icon size={15}><rect x="8" y="6" width="8" height="13" rx="4" /><path d="M9 6a3 3 0 0 1 6 0" /><path d="M4 10h4M16 10h4M4 15h4M16 15h4M12 10v9" /></Icon>,
+                  active: view === "defects",
+                  hint: "Tests failing on their latest run, with the step and error",
+                  badge: failingCount > 0 ? <span style={{ color: "var(--tr-rec)", fontWeight: 800 }}>{failingCount}</span> : null,
+                  onClick: () => setView("defects"),
+                },
+                {
                   key: "data",
                   label: "Test Data",
                   icon: <DatabaseIcon size={15} />,
@@ -6228,25 +6287,21 @@ export default function TestRunner() {
               ],
             },
             {
-              title: "Agents",
-              items: [
-                {
-                  key: "aigen",
-                  label: "AI Test Gen",
-                  icon: <WandIcon size={15} />,
-                  hint: "Generate a test case from a user story",
-                  // Into the suite you are looking at, else Unfiled.
-                  onClick: () =>
-                    setNewTest({
-                      suiteId: current && suiteIndex.has(current.suiteId) ? current.suiteId : null,
-                      how: "story",
-                    }),
-                },
-              ],
-            },
-            {
               title: "Project",
               items: [
+                {
+                  key: "spec",
+                  label: "Download Spec",
+                  icon: <FileCodeIcon size={15} />,
+                  // The open test in Test Explorer only: elsewhere nothing is
+                  // on screen, so "the selected test" would be a guess.
+                  disabled: !(view === "explorer" && current),
+                  hint:
+                    view === "explorer" && current
+                      ? `Download "${current.name}" as a Page Object Model: page objects plus a spec that runs headless in CI`
+                      : "Open a test in Test Explorer to download its spec",
+                  onClick: () => current && exportSpec(current),
+                },
                 {
                   key: "export",
                   label: "Export",
@@ -6600,7 +6655,31 @@ export default function TestRunner() {
 
         {/* Center: the selected test's steps */}
         <main className={`tr-main${detailOpen ? "" : " is-collapsed"}`} style={S.main}>
-          {view === "dashboard" ? (
+          {view === "cases" ? (
+            <TestCasesView
+              tests={recorded}
+              runs={runs}
+              folders={caseFolders}
+              userEmail={user ? user.email : null}
+              describeStep={describeStep}
+              onOpenTest={openTest}
+            />
+          ) : view === "plans" ? (
+            <TestPlansView
+              tests={recorded}
+              suiteNameOf={suiteNameOf}
+              onRun={(tests, name) => runTests(tests, `Plan: ${name}`)}
+              busy={!!recorder || queue.length > 0}
+            />
+          ) : view === "coverage" ? (
+            <CoverageView tests={recorded} runs={runs} suiteNameOf={suiteNameOf} />
+          ) : view === "defects" ? (
+            <DefectsView tests={recorded} runs={runs} suiteNameOf={suiteNameOf} onOpen={openTest} />
+          ) : view === "sources" ? (
+            <ComingSoon title="Sources" description="Where your test cases come from: requirements, stories and documents." />
+          ) : view === "mapping" ? (
+            <ComingSoon title="Script Mapping" description="Links between test cases and the automation scripts that run them." />
+          ) : view === "dashboard" ? (
             <Dashboard
               tests={recorded}
               runs={runs}
