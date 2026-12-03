@@ -1,5 +1,7 @@
 [build]
-  command = "npm run build"
+  # COMMIT_REF is Netlify's; Create React App only bakes in REACT_APP_* names,
+  # so it is passed through for Settings → Deployments to show the build's commit.
+  command = "REACT_APP_COMMIT_REF=$COMMIT_REF npm run build"
   publish = "build"
 
 [functions]

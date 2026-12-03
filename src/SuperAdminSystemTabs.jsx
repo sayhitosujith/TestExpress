@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { closeBrowserSession, getLlmInfo, listBrowserSessions } from "./api/runnerInfo";
-import { DEPLOY_PARTS, ageLabel, loadConnectors, useDeployments, useLoaded } from "./settingsFeeds";
+import { DEPLOY_PARTS, ageLabel, deployStatus, loadConnectors, useDeployments, useLoaded } from "./settingsFeeds";
 import { browserLabel } from "./trRemote";
 
 /**
@@ -233,6 +233,33 @@ export function SessionsTab() {
   );
 }
 
+// Full class names, not built from parts: Tailwind only generates classes it
+// can find written out in the source.
+const TONE = {
+  ok: { text: "text-green-700 dark:text-green-400", dot: "bg-green-600" },
+  bad: { text: "text-red-700 dark:text-red-400", dot: "bg-red-600" },
+  warn: { text: "text-amber-700 dark:text-amber-400", dot: "bg-amber-500" },
+};
+
+/** A part's live status and the version serving, e.g. "● Live · 2313e8f · up 3 h". */
+function StatusLine({ status: st }) {
+  const { text, dot } = TONE[st.tone];
+  return (
+    <div className="flex items-center gap-2 whitespace-nowrap text-[11.5px]" title={st.detail || undefined}>
+      <span className={`inline-flex items-center gap-1.5 font-bold ${text}`}>
+        <span className={`h-[7px] w-[7px] rounded-full ${dot}`} />
+        {st.label}
+      </span>
+      {st.version && (
+        <span className="rounded border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 px-1.5 py-px font-mono text-gray-600 dark:text-gray-300">
+          {st.version}
+        </span>
+      )}
+      {st.detail && st.tone !== "bad" && <span className="text-gray-500 dark:text-gray-400">{st.detail}</span>}
+    </div>
+  );
+}
+
 /**
  * Deployments: where the frontend, backend and database are hosted, with a
  * link to each host's deploys. This dialog is only ever open to a Super Admin,
@@ -317,7 +344,9 @@ export function DeploymentsTab() {
                 )}
               </div>
               {editing !== p.id && (
-                <div className="flex flex-shrink-0 items-center gap-2">
+                <div className="flex flex-shrink-0 flex-col items-end gap-2">
+                <StatusLine status={deployStatus(p.id, info.data)} />
+                <div className="flex items-center gap-2">
                   {editable && d.custom && (
                     <button type="button" disabled={busy} onClick={() => save(p.id, "")} title="Go back to the built-in link" className={button}>
                       Reset
@@ -331,6 +360,7 @@ export function DeploymentsTab() {
                   <a href={d.url} target="_blank" rel="noopener noreferrer" title={`Open the ${p.host} deploys in a new tab`} className={button}>
                     View deploys ↗
                   </a>
+                </div>
                 </div>
               )}
             </div>

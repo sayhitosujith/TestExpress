@@ -7,7 +7,7 @@ import { useBranding } from "./appBranding";
 import { useAuth } from "./context/AuthContext";
 import { updateMyProfile } from "./api/auth";
 import { closeBrowserSession, getLlmInfo, listBrowserSessions } from "./api/runnerInfo";
-import { DEPLOY_PARTS, ageLabel, loadConnectors, useDeployments, useLoaded } from "./settingsFeeds";
+import { DEPLOY_PARTS, ageLabel, deployStatus, loadConnectors, useDeployments, useLoaded } from "./settingsFeeds";
 import { fileToAvatarDataUrl } from "./avatarImage";
 import useSwitchBack from "./useSwitchBack";
 // Asked rather than hardcoded: the same table the router guards /SuperAdmin
@@ -10465,7 +10465,30 @@ const deploy = {
     textOverflow: "ellipsis",
   },
   actions: { display: "flex", gap: 8, alignItems: "center", flexShrink: 0 },
+  side: { display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8, flexShrink: 0 },
 };
+
+const STATUS_TONE = { ok: "var(--tr-pass)", bad: "var(--tr-rec)", warn: "var(--tr-warn)" };
+
+/** A part's live status and the version serving, e.g. "● Live · v 2313e8f · up 3 h". */
+function DeployStatusLine({ status: st }) {
+  const color = STATUS_TONE[st.tone];
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5, whiteSpace: "nowrap" }} title={st.detail || undefined}>
+      <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 700, color }}>
+        <span style={{ width: 7, height: 7, borderRadius: 4, background: color }} />
+        {st.label}
+      </span>
+      {st.version && (
+        <span style={{ fontFamily: mono, color: "var(--tr-text-2)", background: "var(--tr-sunken)", border: "1px solid var(--tr-border)", borderRadius: 5, padding: "1px 6px" }}>
+          {st.version}
+        </span>
+      )}
+      {/* A failure's detail is an error message: too long for the line, so it stays in the tooltip. */}
+      {st.detail && st.tone !== "bad" && <span style={{ color: "var(--tr-dim)" }}>{st.detail}</span>}
+    </div>
+  );
+}
 
 /**
  * Deployments: a link to each host's deploy dashboard. Everyone signed in can
@@ -10531,12 +10554,20 @@ function DeploymentsPanel({ canEdit }) {
                     </button>
                   </form>
                 ) : (
-                  <div style={deploy.url} title={d.url}>
-                    {d.url}
+                  // The server sends no url to anyone but a Super Admin.
+                  <div style={{ ...deploy.url, ...(d.url ? {} : { color: "var(--tr-dim)", fontFamily: "inherit", display: "flex", alignItems: "center", gap: 6 }) }} title={d.url || undefined}>
+                    {d.url || (
+                      <>
+                        <LockIcon size={11} />
+                        Link visible to Super Admins only
+                      </>
+                    )}
                   </div>
                 )}
               </div>
               {editing !== p.id && (
+                <div style={deploy.side}>
+                <DeployStatusLine status={deployStatus(p.id, info.data)} />
                 <div style={deploy.actions}>
                   {mayEdit && d.custom && (
                     <button type="button" style={{ ...S.btn, ...S.btnGhost }} disabled={busy} onClick={() => save(p.id, "")} title="Go back to the built-in link">
@@ -10552,18 +10583,33 @@ function DeploymentsPanel({ canEdit }) {
                       Edit
                     </button>
                   )}
-                  <a
-                    href={d.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon, textDecoration: "none" }}
-                    title={`Open the ${p.host} deploys in a new tab`}
-                  >
-                    View deploys
-                    <Icon size={12}>
-                      <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
-                    </Icon>
-                  </a>
+                  {canEdit ? (
+                    <a
+                      href={d.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon, textDecoration: "none" }}
+                      title={`Open the ${p.host} deploys in a new tab`}
+                    >
+                      View deploys
+                      <Icon size={12}>
+                        <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+                      </Icon>
+                    </a>
+                  ) : (
+                    // A button rather than a link with no href: it can be truly
+                    // disabled, and it says why on hover.
+                    <button
+                      type="button"
+                      disabled
+                      style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon, opacity: 0.5, cursor: "not-allowed" }}
+                      title="Only a Super Admin can open the deploy dashboards"
+                    >
+                      <LockIcon size={12} />
+                      View deploys
+                    </button>
+                  )}
+                </div>
                 </div>
               )}
             </div>

@@ -16,6 +16,36 @@ export const DEPLOY_PARTS = [
   { id: "database", tier: "DB", layer: "Database", host: "Neon", color: "#00b386", hint: "Postgres, on the production branch." },
 ];
 
+const STATUS_LOOK = {
+  live: { label: "Live", tone: "ok" },
+  down: { label: "Down", tone: "bad" },
+  "not-configured": { label: "Not configured", tone: "warn" },
+};
+
+/**
+ * What is serving for one part right now: a status, the version and a short
+ * detail line. The frontend reports its own build (the commit Netlify baked
+ * in); the backend and database come from the server's `runtime` answer.
+ *
+ * @param {"frontend"|"backend"|"database"} part
+ * @param {{runtime?: {backend: object, database: object}}} data the deployments response.
+ * @returns {{label: string, tone: "ok"|"bad"|"warn", version: string|null, detail: string|null}}
+ */
+export function deployStatus(part, data) {
+  if (part === "frontend") {
+    const commit = process.env.REACT_APP_COMMIT_REF || "";
+    // This page loaded, so the frontend is serving.
+    return { ...STATUS_LOOK.live, version: commit ? commit.slice(0, 7) : "local build", detail: null };
+  }
+  const r = data.runtime && data.runtime[part];
+  if (!r) return { label: "Unknown", tone: "warn", version: null, detail: null };
+  const look = STATUS_LOOK[r.status] || { label: r.status, tone: "warn" };
+  if (part === "backend") {
+    return { ...look, version: r.version || "local build", detail: r.startedAt ? `up ${ageLabel(Date.now() - r.startedAt)}` : null };
+  }
+  return { ...look, version: r.version, detail: r.error || null };
+}
+
 /**
  * The deployment links and the state of editing one, shared by both Settings
  * dialogs so they save the same way. Whether editing is offered is the

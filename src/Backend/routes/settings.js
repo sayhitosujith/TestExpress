@@ -17,8 +17,10 @@
 //     receptionist should be able to change for everybody.
 const express = require('express');
 const { getSettings, putSettings, isConfigured } = require('../settingsDb');
+// The shared pool, for the deployments tab's one-line database check.
+const db = require('../db');
 const { authenticate, requireRole } = require('../requireRole');
-const { PRIVILEGED_ROLES } = require('../accounts');
+const { PRIVILEGED_ROLES, isPrivilegedRole } = require('../accounts');
 
 const router = express.Router();
 
@@ -214,21 +216,60 @@ function deployUrlProblem(value) {
   return null;
 }
 
-/** Each link as stored, else its default, with whether it was changed. */
-async function readDeployments() {
+// When this process started: how long the running backend build has been up.
+const STARTED_AT = Date.now();
+
+/**
+ * The backend and database as this server sees them right now. The frontend's
+ * own version is baked into its build, so the browser reports that half.
+ *
+ * Not the hosts' deploy status (that needs each host's API token); this is
+ * what is actually serving: the commit Render deployed, and whether Postgres
+ * answers a query, with its version.
+ */
+async function runtimeStatus() {
+  const commit = process.env.RENDER_GIT_COMMIT || '';
+  const backend = {
+    status: 'live',
+    version: commit ? commit.slice(0, 7) : null,
+    branch: process.env.RENDER_GIT_BRANCH || null,
+    startedAt: STARTED_AT,
+  };
+  let database;
+  if (!isConfigured()) {
+    database = { status: 'not-configured', version: null };
+  } else {
+    try {
+      const { rows } = await db.query("SELECT current_setting('server_version') AS v");
+      database = { status: 'live', version: `PostgreSQL ${String(rows[0].v).split(' ')[0]}` };
+    } catch (err) {
+      database = { status: 'down', version: null, error: err.message };
+    }
+  }
+  return { backend, database };
+}
+
+/**
+ * Each link as stored, else its default, with whether it was changed.
+ *
+ * @param {boolean} showUrls false leaves every url out (null). The links open
+ *   the hosts' consoles and name service and branch ids, so only a Super Admin
+ *   is sent them; everyone else still sees each host's status and version.
+ */
+async function readDeployments(showUrls) {
   // No database: the defaults are still the right answer, just not editable.
   const stored = isConfigured() ? await getSettings(Object.values(DEPLOY_KEYS)) : {};
   const out = {};
   for (const [part, key] of Object.entries(DEPLOY_KEYS)) {
-    out[part] = { url: stored[key] || DEPLOY_DEFAULTS[part], custom: Boolean(stored[key]) };
+    out[part] = { url: showUrls ? stored[key] || DEPLOY_DEFAULTS[part] : null, custom: Boolean(stored[key]) };
   }
-  return { deployments: out, editable: isConfigured() };
+  return { deployments: out, editable: isConfigured(), runtime: await runtimeStatus() };
 }
 
 // GET /api/settings/deployments
 router.get('/deployments', authenticate, async (req, res) => {
   try {
-    res.json(await readDeployments());
+    res.json(await readDeployments(isPrivilegedRole(req.account && req.account.role)));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -260,7 +301,8 @@ router.put('/deployments', requireConfig, authenticate, requireRole(...PRIVILEGE
   }
   try {
     await putSettings(patch);
-    res.json(await readDeployments());
+    // Only a Super Admin gets this far (requireRole above).
+    res.json(await readDeployments(true));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
