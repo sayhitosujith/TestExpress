@@ -32,6 +32,23 @@ RUN apt-get update \
 ENV JMETER_HOME=/opt/jmeter
 ENV PATH="${JMETER_HOME}/bin:${PATH}"
 
+# The second performance engine (testrunner/k6.js): k6 is one static binary,
+# so it is fetched straight from its GitHub release rather than through an apt
+# repository and its signing key. dpkg names the architecture the same way k6
+# names its release archives (amd64, arm64). Installed to /usr/local/bin, the
+# first place k6.js looks. Keep K6_VERSION in step with HomePage.js.
+ARG K6_VERSION=2.0.0
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends wget \
+  && ARCH="$(dpkg --print-architecture)" \
+  && wget -q "https://github.com/grafana/k6/releases/download/v${K6_VERSION}/k6-v${K6_VERSION}-linux-${ARCH}.tar.gz" -O /tmp/k6.tgz \
+  && tar -xzf /tmp/k6.tgz -C /tmp \
+  && mv "/tmp/k6-v${K6_VERSION}-linux-${ARCH}/k6" /usr/local/bin/k6 \
+  && rm -rf /tmp/k6.tgz "/tmp/k6-v${K6_VERSION}-linux-${ARCH}" \
+  && apt-get purge -y wget \
+  && apt-get autoremove -y \
+  && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY src/Backend/package*.json ./src/Backend/

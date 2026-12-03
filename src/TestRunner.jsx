@@ -101,11 +101,11 @@ import { BROWSERS, PROVIDERS, TRIGGERS, secretEnv, toPipeline } from "./testrunn
 // The downloadable run report — an Extent-style dashboard in one self-contained
 // HTML file. See ./testrunner/reportDoc.
 import { toReportHtml } from "./testrunner/reportDoc";
-// Load testing (JMeter). Its own file and its own modal component, not a
+// Load testing (JMeter or k6). Its own file and its own modal component, not a
 // fourth branch of the step-by-step engine picker above: a load test is a
 // batch job the server runs to completion and reports on, not a session this
 // component steps through one recorded action at a time. See its own file for
-// why, and Backend/routes/jmeter.js for how it runs.
+// why, and Backend/routes/performance.js for how it runs.
 import PerformanceModal from "./testrunner/PerformanceModal";
 import Dashboard from "./testrunner/Dashboard.jsx";
 import SideNav from "./testrunner/SideNav.jsx";
@@ -115,6 +115,10 @@ import CoverageView from "./testrunner/CoverageView.jsx";
 import DefectsView from "./testrunner/DefectsView.jsx";
 import ResultsView from "./testrunner/ResultsView.jsx";
 import { ComingSoon } from "./testrunner/viewKit.jsx";
+import FilesView from "./testrunner/FilesView.jsx";
+import GitView from "./testrunner/GitView.jsx";
+import ReportsView from "./testrunner/ReportsView.jsx";
+import { buildWorkspaceFiles } from "./testrunner/workspaceFiles";
 import { LIFECYCLE, lifecycleOf, recentExecutions } from "./testrunner/dashboardStats";
 // Self-healing locators: what to try once every recorded selector has gone
 // stale. Shared with the backend engine, which requires it straight from Node,
@@ -4820,7 +4824,7 @@ export default function TestRunner() {
   const [selectedId, setSelectedId] = useState(() => loadRecorded()[0]?.id || null);
   // Which main view the left nav has on show. The dashboard is the landing
   // view; the explorer is the Project › Suite tree beside the selected test.
-  const [view, setView] = useState("dashboard"); // dashboard | explorer | results | cases | plans | sources | mapping | coverage | defects
+  const [view, setView] = useState("dashboard"); // dashboard | explorer | results | cases | plans | sources | mapping | coverage | defects | files | git | reports
   // Lifted out of UserMenu so the nav's Settings link can open the same modal.
   // false when closed, otherwise the section to open on ("account" for Profile).
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -4857,7 +4861,7 @@ export default function TestRunner() {
   const [testData, setTestData] = useState(loadTestData);
   const [dataOpen, setDataOpen] = useState(false); // the test data editor
   const [cicdOpen, setCicdOpen] = useState(false); // the CI pipeline generator
-  const [perfOpen, setPerfOpen] = useState(false); // the JMeter performance-testing panel
+  const [perfOpen, setPerfOpen] = useState(false); // the performance-testing panel (JMeter / k6)
 
   // How many tests are red as of their last run. On the Reports button itself,
   // because a badge you have to open a modal to see is a badge that tells you
@@ -5517,6 +5521,17 @@ export default function TestRunner() {
           specName(t.name),
           "text/plain;charset=utf-8",
         );
+
+  // The tests as project files, for Explorer and Git. Generated only while one
+  // of those is open: it renders every test through the POM generator, which is
+  // wasted work on every keystroke anywhere else.
+  const workspaceFiles = useMemo(
+    () =>
+      view === "files" || view === "git"
+        ? buildWorkspaceFiles({ tests: recorded, projects, startUrl: START_URL, dataSetFor: (t) => setFor(testData, t || {}) })
+        : [],
+    [view, recorded, projects, testData],
+  );
 
   const importTests = async (file) => {
     try {
@@ -6242,7 +6257,7 @@ export default function TestRunner() {
                   key: "performance",
                   label: "Performance",
                   icon: <Icon size={15}><path d="M3 17l6-6 4 4 8-8" /><path d="M17 7h4v4" /></Icon>,
-                  hint: "Load-test a URL with JMeter: threads, ramp-up and loops, no code",
+                  hint: "Load-test URLs with JMeter or k6: users, ramp-up and iterations, no code",
                   onClick: () => setPerfOpen(true),
                 },
               ],
@@ -6312,6 +6327,30 @@ export default function TestRunner() {
             {
               title: "Project",
               items: [
+                {
+                  key: "files",
+                  label: "Explorer",
+                  icon: <Icon size={15}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></Icon>,
+                  active: view === "files",
+                  hint: "Your tests as project files: shared page objects and one spec per test",
+                  onClick: () => setView("files"),
+                },
+                {
+                  key: "git",
+                  label: "Git",
+                  icon: <Icon size={15}><circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="8" r="2" /><path d="M6 7v10" /><path d="M18 10c0 4-6 3-12 7" /></Icon>,
+                  active: view === "git",
+                  hint: "Push the generated tests to your GitHub repository and browse its commits",
+                  onClick: () => setView("git"),
+                },
+                {
+                  key: "reports",
+                  label: "Reports",
+                  icon: <Icon size={15}><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5" /><path d="M9 13h7M9 17h5" /></Icon>,
+                  active: view === "reports",
+                  hint: "Reports from templates: save them, narrow them to a suite, download as CSV",
+                  onClick: () => setView("reports"),
+                },
                 {
                   key: "spec",
                   label: "Download Spec",
@@ -6763,6 +6802,23 @@ export default function TestRunner() {
             <ComingSoon title="Sources" description="Where your test cases come from: requirements, stories and documents." />
           ) : view === "mapping" ? (
             <ComingSoon title="Script Mapping" description="Links between test cases and the automation scripts that run them." />
+          ) : view === "files" ? (
+            <FilesView files={workspaceFiles} tests={recorded} onOpenTest={openTest} onDownload={download} />
+          ) : view === "git" ? (
+            <GitView
+              files={workspaceFiles}
+              canConnect={roleAllowed(PRIVILEGED_ROLES, user && user.role)}
+              onOpenConnectors={() => setSettingsOpen("tokens")}
+            />
+          ) : view === "reports" ? (
+            <ReportsView
+              tests={recorded}
+              runs={runs}
+              suites={caseFolders}
+              suiteNameOf={suiteNameOf}
+              tagsOf={tagsOf}
+              onDownload={download}
+            />
           ) : view === "results" ? (
             <ResultsPage
               runs={runs}

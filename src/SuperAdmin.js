@@ -103,6 +103,7 @@ import { fullName } from "./accountName";
 // The Settings dialog's cards and its system tabs, shared in content with the
 // Test Runner's Settings -- see ./SuperAdminSystemTabs.
 import { ConnectorsTab, DeploymentsTab, GroupRow, LlmTab, SessionsTab, SettingsGroup, SkillsTab } from "./SuperAdminSystemTabs";
+import { DataResetTab } from "./SuperAdminDataReset";
 // Connecting apps from a catalog (Jira, Slack, GitHub, TestRail).
 import ConnectedApps from "./SuperAdminConnectors";
 
@@ -1213,6 +1214,13 @@ function UserSettingsModal({
       Glyph: CloudArrowUpIcon,
       description: "Where the frontend, backend and database are hosted, with a link to each host's deploys.",
       body: <DeploymentsTab />,
+    },
+    {
+      id: "data",
+      label: "Data",
+      Glyph: TrashIcon,
+      description: "Clear every record except accounts, plans, connectors and app settings, on the server and in every browser.",
+      body: <DataResetTab />,
     },
   ];
   const active = sections.find((x) => x.id === tab) || sections[0];

@@ -1,8 +1,12 @@
 'use strict';
 
-// Performance-testing engine for TestExpress (see testrunner/jmeter.js for
-// why this is a batch-job runner rather than a session, unlike testrunner.js
-// and mobile.js).
+// Performance testing for TestExpress: one run lifecycle (start, poll, stop,
+// report) over two interchangeable engines, JMeter and k6. Each engine module
+// (testrunner/jmeter.js, testrunner/k6.js) exposes the same preflight()/run()
+// pair, and a run names the one it wants (Strategy); see testrunner/jmeter.js
+// for why this is a batch-job runner rather than a session, unlike
+// testrunner.js and mobile.js. Mounted at /api/performance, and at the old
+// /api/jmeter path for a frontend deployed before the rename.
 //
 // Gated to any signed-in account whose plan carries the "performance"
 // capability (Enterprise and up — see paymentOptions.json), enforced with
@@ -21,7 +25,9 @@
 // one account from doing real damage even within that. A target allow-list
 // and per-account rate limiting are the next real controls if this needs
 // tightening further — see the comment on `normalisePlan` in
-// testrunner/jmeter.js for the baseline guard already in place.
+// testrunner/loadPlan.js for the baseline guard already in place. Both
+// engines share these caps and that guard: the plan is validated once, before
+// an engine is involved.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -31,7 +37,14 @@ const express = require('express');
 const multer = require('multer');
 const { authenticate } = require('../requireRole');
 const { requirePlan } = require('../requirePlan');
-const jmeter = require('../testrunner/jmeter');
+const loadPlan = require('../testrunner/loadPlan');
+const { stopProcess } = require('../testrunner/loadProcess');
+
+/** The engines a run may name, by id. The first is the default. */
+const ENGINES = {
+  jmeter: require('../testrunner/jmeter'),
+  k6: require('../testrunner/k6'),
+};
 
 // Mounted once and reused on every route below rather than re-created per
 // route: same middleware instance, same capability id, one place to change
@@ -48,7 +61,7 @@ const router = express.Router();
 // the upload's own filename, matching mobile.js's APK upload — the point is
 // the same: a crafted name in the upload must not be able to steer where it
 // lands on disk.
-const DATA_SET_DIR = path.join(os.tmpdir(), 'testexpress-jmeter-datasets');
+const DATA_SET_DIR = path.join(os.tmpdir(), 'testexpress-perf-datasets');
 const uploadCsv = multer({
   storage: multer.diskStorage({
     destination: (req, file, cb) => fs.mkdir(DATA_SET_DIR, { recursive: true }, (err) => cb(err, DATA_SET_DIR)),
@@ -79,9 +92,9 @@ const MAX_CONCURRENT_RUNS = 2;
 // day of runs fills the disk.
 const RUN_RETENTION_MS = 2 * 60 * 60 * 1000;
 const REAP_INTERVAL_MS = 10 * 60 * 1000;
-const MAX_LOG_LINES = jmeter.LOG_LINES;
+const MAX_LOG_LINES = 100;
 
-const WORK_ROOT = path.join(os.tmpdir(), 'testexpress-jmeter');
+const WORK_ROOT = path.join(os.tmpdir(), 'testexpress-perf');
 
 /** @type {Map<string, object>} */
 const runs = new Map();
@@ -111,6 +124,7 @@ function targetUrlOf(r) {
 function publicRun(run) {
   return {
     id: run.id,
+    engine: run.engine,
     name: run.plan.name,
     status: run.status,
     // One row per target, in the order they were given — the client shows
@@ -129,7 +143,7 @@ function publicRun(run) {
     error: run.error,
     log: run.log.slice(-40).join('\n'),
     summary: run.summary,
-    hasReport: !!run.summary,
+    hasReport: !!run.reportDir,
   };
 }
 
@@ -141,12 +155,11 @@ function publicRun(run) {
  * engines' clients poll for step results — see the module comment for why
  * this can't be a synchronous request/response like a single recorded step.
  */
-async function execute(run, pre) {
+async function execute(run, engine, pre) {
   try {
     await fs.promises.mkdir(run.dir, { recursive: true });
-    const { code, signal, timedOut } = await jmeter.runToCompletion({
-      jmeterHome: pre.jmeterHome,
-      javaHome: pre.javaHome,
+    const { code, signal, timedOut, summary, reportDir } = await engine.run({
+      pre,
       dir: run.dir,
       plan: run.plan,
       timeoutMs: RUN_TIMEOUT_MS,
@@ -156,19 +169,8 @@ async function execute(run, pre) {
       },
     });
     run.child = null;
-
-    const jtlPath = path.join(run.dir, 'results.jtl');
-    const reportDir = path.join(run.dir, 'report');
-    const reported = await jmeter.generateReport({
-      jmeterHome: pre.jmeterHome,
-      javaHome: pre.javaHome,
-      jtlPath,
-      reportDir,
-      onLog: (line) => pushLog(run, line),
-    });
-
-    run.summary = reported ? jmeter.readSummary(reportDir) : null;
-    run.reportDir = reported ? reportDir : null;
+    run.summary = summary;
+    run.reportDir = reportDir;
     run.finishedAt = Date.now();
 
     if (run.cancelRequested) {
@@ -186,8 +188,8 @@ async function execute(run, pre) {
     } else {
       run.status = 'failed';
       run.error = signal
-        ? `jmeter was killed (${signal}).`
-        : `jmeter exited with code ${code}.` + (run.summary ? '' : ' No samples were recorded.');
+        ? `${engine.label} was killed (${signal}).`
+        : `${engine.label} exited with code ${code}.` + (run.summary ? '' : ' No samples were recorded.');
     }
   } catch (err) {
     run.status = 'failed';
@@ -199,17 +201,23 @@ async function execute(run, pre) {
 // ---- routes ----------------------------------------------------------
 
 router.get('/capabilities', authenticate, requirePerformancePlan, (req, res) => {
-  const pre = jmeter.preflight();
+  const engines = {};
+  for (const [id, engine] of Object.entries(ENGINES)) {
+    const pre = engine.preflight();
+    engines[id] = { label: engine.label, available: pre.canRun, reason: pre.canRun ? undefined : pre.missing.join(' ') };
+  }
+  const usable = Object.values(engines).filter((e) => e.available);
   res.json({
-    available: pre.canRun,
-    reason: pre.canRun ? undefined : pre.missing.join(' '),
-    missing: pre.missing,
+    // Kept for a client that predates the engine picker: true when any engine can run.
+    available: usable.length > 0,
+    reason: usable.length ? undefined : Object.values(engines).map((e) => e.reason).join(' '),
+    engines,
     limits: {
-      maxThreads: jmeter.MAX_THREADS,
-      maxLoops: jmeter.MAX_LOOPS,
-      maxRampUpSeconds: jmeter.MAX_RAMP_UP_SECONDS,
-      maxTargets: jmeter.MAX_TARGETS,
-      maxDataSetRows: jmeter.MAX_DATA_SET_ROWS,
+      maxThreads: loadPlan.MAX_THREADS,
+      maxLoops: loadPlan.MAX_LOOPS,
+      maxRampUpSeconds: loadPlan.MAX_RAMP_UP_SECONDS,
+      maxTargets: loadPlan.MAX_TARGETS,
+      maxDataSetRows: loadPlan.MAX_DATA_SET_ROWS,
       runTimeoutSeconds: RUN_TIMEOUT_MS / 1000,
       maxConcurrentRuns: MAX_CONCURRENT_RUNS,
     },
@@ -218,7 +226,7 @@ router.get('/capabilities', authenticate, requirePerformancePlan, (req, res) => 
 });
 
 // Uploads a CSV and parses/validates it up front — before it is ever handed
-// to `jmeter -n`, where a bad file would only surface minutes later as an
+// to an engine, where a bad file would only surface minutes later as an
 // opaque run failure, not a message naming the row and column at fault.
 router.post('/data-sets', authenticate, requirePerformancePlan, uploadCsv.single('file'), (req, res) => {
   if (!req.file) {
@@ -228,7 +236,7 @@ router.post('/data-sets', authenticate, requirePerformancePlan, uploadCsv.single
   const cleanup = () => fs.unlink(req.file.path, () => {});
   let rows;
   try {
-    rows = jmeter.parseCsv(fs.readFileSync(req.file.path, 'utf8'));
+    rows = loadPlan.parseCsv(fs.readFileSync(req.file.path, 'utf8'));
   } catch (err) {
     cleanup();
     res.status(400).json({ error: `Could not read that file: ${err.message}` });
@@ -236,7 +244,7 @@ router.post('/data-sets', authenticate, requirePerformancePlan, uploadCsv.single
   }
   let info;
   try {
-    info = jmeter.validateCsvRows(rows, (msg) => {
+    info = loadPlan.validateCsvRows(rows, (msg) => {
       const e = new Error(msg);
       e.status = 400;
       throw e;
@@ -261,7 +269,15 @@ router.get('/runs', authenticate, requirePerformancePlan, (req, res) => {
 });
 
 router.post('/runs', authenticate, requirePerformancePlan, (req, res) => {
-  const pre = jmeter.preflight();
+  // No engine named is JMeter: the only engine there was before k6, so an
+  // older client's request means what it always did.
+  const engineId = req.body?.engine || 'jmeter';
+  const engine = Object.hasOwn(ENGINES, engineId) ? ENGINES[engineId] : null;
+  if (!engine) {
+    res.status(400).json({ error: `Unknown engine "${engineId}". Use one of: ${Object.keys(ENGINES).join(', ')}.` });
+    return;
+  }
+  const pre = engine.preflight();
   if (!pre.canRun) {
     res.status(501).json({ error: pre.missing.join(' ') });
     return;
@@ -282,7 +298,7 @@ router.post('/runs', authenticate, requirePerformancePlan, (req, res) => {
 
   let plan;
   try {
-    plan = jmeter.normalisePlan(req.body, dataSet);
+    plan = loadPlan.normalisePlan(req.body, dataSet);
   } catch (err) {
     res.status(err.status || 400).json({ error: err.message });
     return;
@@ -291,6 +307,7 @@ router.post('/runs', authenticate, requirePerformancePlan, (req, res) => {
   const id = crypto.randomUUID();
   const run = {
     id,
+    engine: engineId,
     plan,
     status: 'running',
     startedAt: Date.now(),
@@ -304,7 +321,7 @@ router.post('/runs', authenticate, requirePerformancePlan, (req, res) => {
     cancelRequested: false,
   };
   runs.set(id, run);
-  execute(run, pre); // not awaited — the client polls GET /runs/:id
+  execute(run, engine, pre); // not awaited — the client polls GET /runs/:id
 
   res.json(publicRun(run));
 });
@@ -326,7 +343,7 @@ router.delete('/runs/:id', authenticate, requirePerformancePlan, (req, res) => {
   }
   if (run.status === 'running' && run.child) {
     run.cancelRequested = true;
-    run.child.kill('SIGTERM');
+    stopProcess(run.child);
   }
   res.json({ ok: true });
 });
@@ -335,7 +352,8 @@ router.delete('/runs/:id', authenticate, requirePerformancePlan, (req, res) => {
 // not just because a browser navigation can't carry the bearer header the
 // rest of the API needs (true, but solvable with a query-string token). The
 // real reason is that the report is not one request: JMeter's dashboard is
-// index.html plus its own CSS/JS/image assets, each fetched by the browser as
+// index.html plus its own CSS/JS/image assets (k6's is one self-contained
+// index.html, served the same way), each fetched by the browser as
 // a separate, ordinary <link>/<script>/<img> request that has no way to carry
 // a token at all, query string or otherwise. Making every one of those
 // authenticate would mean rewriting JMeter's own generated HTML to thread a
@@ -360,7 +378,7 @@ router.get(/^\/runs\/([^/]+)\/report(\/.*)?$/, (req, res) => {
     res.status(404).json({ error: 'No report for this run.' });
     return;
   }
-  // The bare .../report path (no trailing slash) is where jmeterReportUrl()
+  // The bare .../report path (no trailing slash) is where the report URL
   // used to point, and it looks like it works — index.html loads — but every
   // relative asset reference inside it (content/*.css, sbadmin2-*/*.js) then
   // resolves against .../runs/<id>/ instead of .../runs/<id>/report/, one
@@ -375,7 +393,7 @@ router.get(/^\/runs\/([^/]+)\/report(\/.*)?$/, (req, res) => {
   const root = path.resolve(run.reportDir);
   const full = path.resolve(root, rel);
   // The report dir's own files only: `rel` comes from the URL, and JMeter's
-  // dashboard has no reason to ever reference anything outside it.
+  // dashboard has no reason to ever reference anything outside it, nor k6's.
   if (full !== root && !full.startsWith(root + path.sep)) {
     res.status(400).json({ error: 'Bad path.' });
     return;

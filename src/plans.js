@@ -117,7 +117,7 @@ export const CAPABILITIES = [
   },
   {
     id: "performance",
-    label: "Performance testing — load-test multiple URLs at once with JMeter",
+    label: "Performance testing — load-test multiple URLs at once with JMeter or k6",
     refusal: "Performance testing is not part of this plan.",
   },
   {

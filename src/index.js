@@ -39,6 +39,7 @@ import TestRunner from './TestRunner';
 import Healer from './Healer';
 import { startSheetsSync } from './sheetsSync';
 import { startDbSync, hydrateMissing } from './dbSync';
+import { applyPendingWipe, installDataWipeGuard } from './dataWipe';
 // Deletes plaintext passwords left in this browser by builds that compared them
 // client-side. Runs before anything reads registeredUsers.
 import { scrubStoredPasswords } from './scrubStoredPasswords';
@@ -68,6 +69,9 @@ axios.defaults.headers.common['bypass-tunnel-reminder'] = 'true';
 // cleared and the app returns to login rather than leaving someone looking at a
 // page whose every action fails. Not a react-router navigate: this runs outside
 // the router, and assign() gets the reload that clears any state read at mount.
+// Before any request, so every sync write carries this browser's wipe epoch.
+installDataWipeGuard();
+
 installAuthInterceptors(axios, () => {
   // A refused token during a "log in as" is the impersonation ending (its hour
   // is up, or the admin lost the role) -- go back to the admin's own session
@@ -241,11 +245,16 @@ if (scrubbed) console.info(`[auth] removed plaintext passwords from ${scrubbed} 
 const repaid = migrateStoredPayment();
 if (repaid) console.info(`[payment] migrated ${repaid} stored user(s) from practice to payment`);
 
-loadBootData().finally(renderApp);
+// A Super Admin "clear all data" since this browser last loaded must empty the
+// local copy before anything reads it or syncs it back. Capped like the other
+// boot reads; if it times out, the server's write guard catches it instead.
+withDeadline(applyPendingWipe(), SYNC_BOOT_TIMEOUT_MS).finally(() => {
+  loadBootData().finally(renderApp);
 
-// Started after the app is on screen, not raced with it: pushing to the database
-// is a background mirror of localStorage, so it must never hold up first paint.
-startDbSync().catch((err) => console.warn("[dbSync] startup failed:", err.message));
+  // Started after the app is on screen, not raced with it: pushing to the database
+  // is a background mirror of localStorage, so it must never hold up first paint.
+  startDbSync().catch((err) => console.warn("[dbSync] startup failed:", err.message));
+});
 
 // Same reasoning: the cached catalogue — or, on a first visit, the one that
 // ships with the app — is already in force, so this only replaces it with the

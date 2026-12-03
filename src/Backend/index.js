@@ -40,7 +40,7 @@ const appointmentsRouter = require('./routes/appointments');
 const patientsRouter = require('./routes/patients');
 const testrunnerRouter = require('./routes/testrunner');
 const mobileRouter = require('./routes/mobile');
-const jmeterRouter = require('./routes/jmeter');
+const performanceRouter = require('./routes/performance');
 const sheetsRouter = require('./routes/sheets');
 const registrationsRouter = require('./routes/registrations');
 const doctorsRouter = require('./routes/doctors');
@@ -51,6 +51,7 @@ const testRunnerOnlineRouter = require('./routes/testRunnerOnline');
 const qaseRouter = require('./routes/qase');
 // Connected apps (Jira, Slack, GitHub, TestRail), Super Admin only.
 const connectorsRouter = require('./routes/connectors');
+const gitRouter = require('./routes/git');
 const settingsRouter = require('./routes/settings');
 const contactRouter = require('./routes/contact');
 
@@ -70,6 +71,24 @@ app.use(
 
 // Raised limit: patient profiles can embed base64 x-ray images.
 app.use(express.json({ limit: '25mb' }));
+
+// After a Super Admin clears all data, refuse writes from browsers that still
+// hold the old copy, so their sync loops cannot push it back. Accounts
+// (/api/online/registrations) are not cleared, so they are not guarded.
+// See dataReset.js.
+app.use(
+  [
+    '/api/online/testrunner',
+    '/api/online/appointments',
+    '/api/online/appointment-history',
+    '/api/online/patients',
+    '/api/online/doctors',
+    '/api/appointments',
+    '/api/patients',
+    '/api/sheets',
+  ],
+  require('./dataReset').writeGuard,
+);
 
 app.get('/health', (req, res) => res.json({ ok: true }));
 
@@ -126,10 +145,12 @@ app.use('/api/testrunner', testrunnerRouter);
 // step that is missing — server, adb, device — rather than failing the request,
 // so the recorder can offer or hide the engine on its own.
 app.use('/api/mobile', mobileRouter);
-// Load-testing engine (JMeter). Open to any signed-in account; answers
-// `available: false` with install steps when Java/JMeter is missing — see
-// routes/jmeter.js for the caps that keep one account from doing real damage.
-app.use('/api/jmeter', jmeterRouter);
+// Load testing (JMeter or k6, picked per run). Needs the "performance" plan
+// capability; each engine answers `available: false` with install steps when
+// its tool is missing — see routes/performance.js for the caps that keep one
+// account from doing real damage. /api/jmeter is the pre-k6 path, kept so a
+// frontend deployed before the backend still reaches it.
+app.use(['/api/performance', '/api/jmeter'], performanceRouter);
 // Google Sheets datastore. Answers 501 with setup steps when unconfigured, so
 // the rest of the API is unaffected until credentials are in place.
 app.use('/api/sheets', sheetsRouter);
@@ -153,6 +174,11 @@ app.use('/api/online/testrunner', testRunnerOnlineRouter);
 // per credential, so half a configuration still gets you the half that works.
 app.use('/api/qase', qaseRouter);
 app.use('/api/connectors', connectorsRouter);
+// Project → Git: branches, commits and pushing generated tests to the
+// repository connected above. Never the default branch; see githubRepo.js.
+app.use('/api/git', gitRouter);
+// Super Admin "clear all data", and the epoch browsers check on load.
+app.use('/api/data', require('./routes/dataReset'));
 // App-wide branding -- the logo, name and sub text every screen wears. The read
 // is deliberately open, because the sign-in screen renders the branding before
 // anyone has a session; the write needs a Super Admin. See routes/settings.js.

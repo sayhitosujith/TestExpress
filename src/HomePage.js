@@ -709,7 +709,7 @@ function Welcome() {
             </button>
             {/* Hidden below lg: they move into the drawer rather than disappearing. */}
             {[
-              { href: "https://www.linkedin.com/in/test-express-b365b2438/", label: "LinkedIn", track: "nav_linkedin", Glyph: FaLinkedin },
+              { href: "https://www.linkedin.com/in/test-express-b365b2438", label: "LinkedIn", track: "nav_linkedin", Glyph: FaLinkedin },
               // Sample URL — swap for the real profile once it exists.
               { href: "https://twitter.com/testexpress", label: "Twitter", track: "nav_twitter", Glyph: FaXTwitter },
               { href: "https://www.instagram.com/wetestexpress/", label: "Instagram", track: "nav_instagram", Glyph: FaInstagram },
@@ -793,7 +793,7 @@ function Welcome() {
               </button>
               {/* The social icons hidden from the header row land here on a phone. */}
               <div className="flex items-center justify-center gap-2 pt-2">
-                <a href="https://www.linkedin.com/in/test-express-b365b2438/" target="_blank" rel="noopener noreferrer" onClick={() => trackHomePageCta("nav_linkedin")} aria-label={`${branding.name} on LinkedIn`} className="p-2 rounded-lg text-[#475569] hover:bg-[color:var(--theme-100)] hover:text-[color:var(--theme-600)] transition-colors"><FaLinkedin size={20} /></a>
+                <a href="https://www.linkedin.com/in/test-express-b365b2438" target="_blank" rel="noopener noreferrer" onClick={() => trackHomePageCta("nav_linkedin")} aria-label={`${branding.name} on LinkedIn`} className="p-2 rounded-lg text-[#475569] hover:bg-[color:var(--theme-100)] hover:text-[color:var(--theme-600)] transition-colors"><FaLinkedin size={20} /></a>
                 <a href="https://twitter.com/testexpress" target="_blank" rel="noopener noreferrer" onClick={() => trackHomePageCta("nav_twitter")} aria-label={`${branding.name} on Twitter`} className="p-2 rounded-lg text-[#475569] hover:bg-[color:var(--theme-100)] hover:text-[color:var(--theme-600)] transition-colors"><FaXTwitter size={20} /></a>
                 <a href="https://www.instagram.com/wetestexpress/" target="_blank" rel="noopener noreferrer" onClick={() => trackHomePageCta("nav_instagram")} aria-label={`${branding.name} on Instagram`} className="p-2 rounded-lg text-[#475569] hover:bg-[color:var(--theme-100)] hover:text-[color:var(--theme-600)] transition-colors"><FaInstagram size={20} /></a>
               </div>
