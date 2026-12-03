@@ -6716,19 +6716,21 @@ export default function TestRunner() {
             <button
               type="button"
               style={{ ...S.btn, ...S.btnAccent, ...S.btnIcon }}
-              title="Generate a test case from a user story"
-              // Into the suite you are looking at, else Unfiled.
+              title="Record a new test — or switch to generating one from a user story"
+              // Into the suite you are looking at, else Unfiled. Opens on
+              // recording; the dialog's own toggle still offers the story route.
               onClick={() =>
                 setNewTest({
                   suiteId: current && suiteIndex.has(current.suiteId) ? current.suiteId : null,
-                  how: "story",
+                  how: "record",
                 })
               }
             >
               <Icon size={14}>
-                <path d="M13 2 4 14h7l-1 8 9-12h-7z" />
+                <rect x="3" y="6" width="13" height="12" rx="2" />
+                <path d="m16 10 5-3v10l-5-3z" />
               </Icon>
-              AI Test Gen
+              AI Recorder
             </button>
           </div>
           {view === "cases" ? (
