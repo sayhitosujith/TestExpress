@@ -53,9 +53,9 @@ const PAGE_SIZE = 10;
  * @param {(folder: {projectId: string|null, projectName: string, name: string}) => string} props.onCreateFolder
  *   creates a folder (a suite, in a new project when projectId is null); answers its id.
  * @param {(folderId: string, name: string) => void} props.onRenameFolder renames a folder (its suite).
- * @param {(folderId: string) => void} props.onDeleteFolder deletes a folder; its recorded tests become unfiled.
+ * @param {(folderIds: string[]) => void} props.onDeleteFolders deletes folders in one write; their recorded tests become unfiled.
  */
-export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolder }) {
+export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolders }) {
   const [cases, setCases] = useState(() => loadCases().map(normalizeCase));
   const [filters, setFilters] = useState({});
   const [selected, setSelected] = useState(() => new Set());
@@ -152,22 +152,41 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
     }
   };
 
-  // Deletes a folder but never what is in it: its cases lose their folder
-  // (shown under All Test Cases) and its recorded tests move to Unfiled.
-  const deleteFolder = (folder) => {
-    const inCases = cases.filter((c) => c.folderId === folder.id);
-    const inTests = (tests || []).filter((t) => t.suiteId === folder.id).length;
+  // Deletes folders but never what is in them: their cases lose their folder
+  // (shown under All Test Cases) and their recorded tests move to Unfiled.
+  // One path for one folder or many, so both keep the same promise.
+  const deleteFolders = (list) => {
+    if (!list.length) return false;
+    const ids = new Set(list.map((f) => f.id));
+    const inCases = cases.filter((c) => ids.has(c.folderId));
+    const inTests = (tests || []).filter((t) => ids.has(t.suiteId)).length;
     const kept = [inCases.length && plural(inCases.length, "test case"), inTests && plural(inTests, "recorded test")].filter(Boolean);
-    const warning = kept.length ? `\n\nIts ${kept.join(" and ")} will be kept, without a folder.` : "";
-    if (!window.confirm(`Delete folder "${folder.name}"?${warning}`)) return;
+    const what = list.length === 1 ? `folder "${list[0].name}"` : plural(list.length, "folder");
+    const warning = kept.length ? `\n\n${list.length === 1 ? "Its" : "Their"} ${kept.join(" and ")} will be kept, without a folder.` : "";
+    if (!window.confirm(`Delete ${what}?${warning}`)) return false;
     if (inCases.length) {
       const now = Date.now();
-      const gone = new Set(inCases.map((c) => c.id));
-      if (!commit(cases.map((c) => (gone.has(c.id) ? { ...c, folderId: null, updatedAt: now } : c)))) return;
+      if (!commit(cases.map((c) => (ids.has(c.folderId) ? { ...c, folderId: null, updatedAt: now } : c)))) return false;
     }
-    onDeleteFolder(folder.id);
-    setFilters((f) => (f.folder === folder.id ? { ...f, folder: "" } : f));
-    setNote({ ok: true, text: `✓ Deleted folder ${folder.name}` });
+    onDeleteFolders([...ids]);
+    setFilters((f) => (ids.has(f.folder) ? { ...f, folder: "" } : f));
+    setNote({ ok: true, text: `✓ Deleted ${list.length === 1 ? `folder ${list[0].name}` : plural(list.length, "folder")}` });
+    return true;
+  };
+
+  // Folder bulk selection: null when not selecting, else the picked folder ids.
+  const [folderPick, setFolderPick] = useState(null);
+  const togglePick = (id) =>
+    setFolderPick((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  // "Empty" means nothing would lose its folder: no cases and no recorded tests.
+  const isEmptyFolder = (f) => !cases.some((c) => c.folderId === f.id) && !(tests || []).some((t) => t.suiteId === f.id);
+  const deletePicked = () => {
+    if (deleteFolders(folders.filter((f) => folderPick.has(f.id)))) setFolderPick(null);
   };
 
   const remove = (ids) => {
@@ -325,7 +344,44 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
       <div style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
         {/* Folders. */}
         <nav aria-label="Folders" style={{ ...card, padding: 8, width: 230, flexShrink: 0 }}>
-          <div style={{ ...muted, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, padding: "6px 8px" }}>Folders</div>
+          <div style={{ display: "flex", alignItems: "center", padding: "6px 8px" }}>
+            <span style={{ ...muted, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, flex: 1 }}>Folders</span>
+            {folders.length > 0 && (
+              <button
+                type="button"
+                style={{ ...button, padding: "2px 8px", fontSize: 11 }}
+                onClick={() => setFolderPick((p) => (p ? null : new Set()))}
+              >
+                {folderPick ? "Cancel" : "Select"}
+              </button>
+            )}
+          </div>
+          {folderPick && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", padding: "0 8px 8px" }}>
+              <button type="button" style={{ ...button, padding: "2px 8px", fontSize: 11 }} onClick={() => setFolderPick(new Set(folders.map((f) => f.id)))}>
+                All
+              </button>
+              <button
+                type="button"
+                style={{ ...button, padding: "2px 8px", fontSize: 11 }}
+                onClick={() => setFolderPick(new Set(folders.filter(isEmptyFolder).map((f) => f.id)))}
+                title="Folders with no test cases and no recorded tests"
+              >
+                Empty
+              </button>
+              <button type="button" style={{ ...button, padding: "2px 8px", fontSize: 11 }} onClick={() => setFolderPick(new Set())}>
+                None
+              </button>
+              <button
+                type="button"
+                disabled={!folderPick.size}
+                onClick={deletePicked}
+                style={{ ...button, padding: "2px 8px", fontSize: 11, color: "var(--tr-rec)", opacity: folderPick.size ? 1 : 0.5 }}
+              >
+                Delete {folderPick.size || ""}
+              </button>
+            </div>
+          )}
           {/* Unfiled cases have no entry of their own: they show under All Test Cases. */}
           {[{ id: "", name: "All Test Cases", count: cases.length }, ...folders.map((f) => ({ ...f, count: countIn(f.id) }))].map((f) =>
             editingFolder === f.id ? (
@@ -347,7 +403,9 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                 onSelect={() => setFilters((x) => ({ ...x, folder: f.id }))}
                 // "All Test Cases" is a view, not a folder: it cannot be renamed or deleted.
                 onEdit={f.id ? () => setEditingFolder(f.id) : null}
-                onDelete={f.id ? () => deleteFolder(f) : null}
+                onDelete={f.id ? () => deleteFolders([f]) : null}
+                picked={folderPick && f.id ? folderPick.has(f.id) : null}
+                onPick={() => togglePick(f.id)}
               />
             ),
           )}
@@ -572,9 +630,15 @@ const menuItem = {
 };
 
 /** One folder in the list: its name and count, with rename and delete on hover. */
-function FolderRow({ folder: f, active, onSelect, onEdit, onDelete }) {
+/**
+ * One folder in the Folders panel. While bulk-selecting (`picked` is a
+ * boolean), it carries a checkbox and hides rename/delete, so a click meant to
+ * pick a folder cannot delete it.
+ */
+function FolderRow({ folder: f, active, onSelect, onEdit, onDelete, picked, onPick }) {
   const [hover, setHover] = useState(false);
-  const showActions = (hover || active) && (onEdit || onDelete);
+  const picking = typeof picked === "boolean";
+  const showActions = !picking && (hover || active) && (onEdit || onDelete);
   const iconBtn = { background: "none", border: "none", padding: "2px 4px", cursor: "pointer", color: "var(--tr-dim)", fontSize: 12, lineHeight: 1, borderRadius: 4 };
   return (
     <div
@@ -584,6 +648,15 @@ function FolderRow({ folder: f, active, onSelect, onEdit, onDelete }) {
       onBlur={() => setHover(false)}
       style={{ display: "flex", alignItems: "center", borderRadius: 6, background: active ? "var(--tr-hover-2)" : hover ? "var(--tr-hover)" : "transparent" }}
     >
+      {picking && (
+        <input
+          type="checkbox"
+          checked={picked}
+          onChange={onPick}
+          aria-label={`Select folder ${f.name}`}
+          style={{ marginLeft: 8, cursor: "pointer" }}
+        />
+      )}
       <button
         type="button"
         aria-current={active ? "true" : undefined}

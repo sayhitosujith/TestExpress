@@ -5160,9 +5160,14 @@ export default function TestRunner() {
       projects.map((p) => ({ ...p, suites: p.suites.map((s) => (s.id === suiteId ? { ...s, name } : s)) })),
     );
   // The suite's recorded tests are kept, moved to Unfiled, never deleted with it.
-  const removeSuite = (suiteId) => {
-    unfileTests([suiteId]);
-    saveProjects(projects.map((p) => ({ ...p, suites: p.suites.filter((s) => s.id !== suiteId) })));
+  // Takes a list and writes once: calling a single-suite version in a loop
+  // would have each call save from the same stale `projects`, so only the last
+  // deletion would survive.
+  const removeSuites = (suiteIds) => {
+    const gone = new Set(suiteIds);
+    if (!gone.size) return;
+    unfileTests(suiteIds);
+    saveProjects(projects.map((p) => ({ ...p, suites: p.suites.filter((s) => !gone.has(s.id)) })));
   };
 
   const renameSuite = (project, suite) => {
@@ -5177,7 +5182,7 @@ export default function TestRunner() {
       ? `\n\nIts ${count} test case${count === 1 ? "" : "s"} will be kept and moved to Unfiled.`
       : "";
     if (!window.confirm(`Delete suite "${suite.name}"?${warning}`)) return;
-    removeSuite(suite.id);
+    removeSuites([suite.id]);
   };
 
   // File (or re-file) an existing recording, landing it at the bottom of the
@@ -6784,7 +6789,7 @@ export default function TestRunner() {
               projects={projects}
               onCreateFolder={createCaseFolder}
               onRenameFolder={setSuiteName}
-              onDeleteFolder={removeSuite}
+              onDeleteFolders={removeSuites}
             />
           ) : view === "plans" ? (
             <TestPlansView
