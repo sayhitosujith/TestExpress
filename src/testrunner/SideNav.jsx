@@ -59,7 +59,10 @@ const groupTitle = {
  * @param {object} props
  * @param {{title: string, items: {key: string, label: string, icon: JSX.Element,
  *   onClick: () => void, active?: boolean, disabled?: boolean, hint?: string,
- *   badge?: JSX.Element|null}[]}[]} props.groups the links, grouped.
+ *   badge?: JSX.Element|null, badgeInline?: boolean}[]}[]} props.groups the
+ *   links, grouped. A badge sits at the row's right edge, where counts line up;
+ *   badgeInline puts it right after the label instead, for a status beside the
+ *   word it qualifies.
  * @param {object} [props.footer] one item, in the same shape, pinned to the
  *   bottom of the nav (Connect), apart from the page links above it.
  * @param {boolean} props.open whether the phone drawer is open.
@@ -201,7 +204,7 @@ function NavItem({ item: it, iconOnly, onNavigate }) {
       <span style={{ display: "inline-flex", flexShrink: 0, color: "var(--tr-soft)" }}>{it.icon}</span>
       {!iconOnly && (
         <>
-          <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{it.label}</span>
+          <span style={{ flex: it.badgeInline ? "0 1 auto" : 1, overflow: "hidden", textOverflow: "ellipsis" }}>{it.label}</span>
           {it.badge}
         </>
       )}

@@ -6387,10 +6387,14 @@ export default function TestRunner() {
             // Signed in reads as connected; the dot is the state, the word says it
             // for anyone who cannot tell green from grey.
             label: user ? "Connected" : "Connect",
+            // Beside the word rather than at the row's edge, and pulsing: a live
+            // connection, not a count.
+            badgeInline: true,
             badge: user ? (
               <span
                 aria-hidden="true"
-                style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: "var(--tr-pass)", boxShadow: "0 0 0 3px color-mix(in srgb, var(--tr-pass) 20%, transparent)" }}
+                className="tr-livedot"
+                style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: "var(--tr-pass)" }}
               />
             ) : null,
             // A cloud, with a check once signed in: the account lives on the
@@ -14742,6 +14746,13 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
   style.textContent =
     "@keyframes trspin{to{transform:rotate(360deg)}}" +
     "@keyframes recpulse{0%,100%{opacity:1}50%{opacity:0.35}}" +
+    // The Connected dot: a ring that grows out of it and fades, like a signal.
+    // Held still for anyone who has asked the system for less motion.
+    "@keyframes trlivering{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--tr-pass) 55%,transparent)}" +
+    "70%{box-shadow:0 0 0 6px color-mix(in srgb,var(--tr-pass) 0%,transparent)}" +
+    "100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--tr-pass) 0%,transparent)}}" +
+    ".tr-livedot{animation:trlivering 2s ease-out infinite}" +
+    "@media (prefers-reduced-motion:reduce){.tr-livedot{animation:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--tr-pass) 20%,transparent)}}" +
     // Rename and delete are rare and destructive; they collapse to nothing
     // until the row is hovered, which is the width the name needs. Collapsed
     // with max-width rather than display:none on purpose — the buttons stay in
