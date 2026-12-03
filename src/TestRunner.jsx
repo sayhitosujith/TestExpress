@@ -6393,11 +6393,12 @@ export default function TestRunner() {
                 style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: "var(--tr-pass)", boxShadow: "0 0 0 3px color-mix(in srgb, var(--tr-pass) 20%, transparent)" }}
               />
             ) : null,
+            // A cloud, with a check once signed in: the account lives on the
+            // TestExpress server, which is what "connected" means here.
             icon: (
               <Icon size={15}>
-                <path d="M9 7V3M15 7V3" />
-                <path d="M6 7h12v4a6 6 0 0 1-12 0z" />
-                <path d="M12 17v4" />
+                <path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5a4.5 4.5 0 0 1-.5 9.5z" />
+                {user && <path d="M9.5 13.2l1.8 1.8 3.4-3.4" />}
               </Icon>
             ),
             hint: user
