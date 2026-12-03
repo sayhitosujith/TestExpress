@@ -67,8 +67,8 @@ export function DataResetTab() {
           hint={
             <>
               Deletes every record except accounts, plans, connectors and app settings: tests, projects, runs, test
-              cases, data sets, schedules, patients, appointments, doctors, logs, checkouts, plan history, team
-              memberships and API tokens. Every browser clears its own copy the next time it loads or syncs.{" "}
+              cases, data sets, schedules, patients, appointments, doctors, logs, activity (including log-ins as
+              another account), checkouts, plan history, team memberships and API tokens. Every browser clears its own copy the next time it loads or syncs.{" "}
               <b>This cannot be undone</b>, and it applies to the database this server is connected to.
             </>
           }

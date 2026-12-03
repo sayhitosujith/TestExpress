@@ -1,11 +1,10 @@
 // Super Admin → Settings → Data: delete every record except what signing in
 // needs, in one action.
 //
-// Kept: accounts (registrations), plans, connectors, app settings, the
-// deleted-accounts archive (restoring an account reads it) and the
-// impersonation log (the audit trail that makes "log in as" acceptable).
-// Everything else (test runner data, clinic data, logs, checkouts, plan
-// history, team memberships, API tokens) is deleted.
+// Kept: accounts (registrations), plans, connectors, app settings and the
+// deleted-accounts archive (restoring an account reads it). Everything else
+// (test runner data, clinic data, logs including the "log in as" history,
+// checkouts, plan history, team memberships, API tokens) is deleted.
 //
 // Deleting the server's copy is not enough on its own. Every browser holds
 // these collections in localStorage and its sync loop would upsert them
@@ -36,6 +35,10 @@ const PG_TABLES = [
   'plan_changes',
   'team_members',
   'api_tokens',
+  // The Activity panel's "log-ins as another account". Cleared on request,
+  // although it is the audit trail for impersonation; the wipe's own entry in
+  // action_logs still records who cleared it.
+  'impersonations',
 ];
 
 // The local SQLite file: the audit log, the legacy appointment and patient
