@@ -6794,6 +6794,7 @@ export default function TestRunner() {
           ) : view === "plans" ? (
             <TestPlansView
               tests={recorded}
+              runs={runs}
               folders={caseFolders}
               suiteNameOf={suiteNameOf}
               onRun={(tests, name) => runTests(tests, `Plan: ${name}`)}

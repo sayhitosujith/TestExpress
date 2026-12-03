@@ -234,6 +234,32 @@ export function planManualCases(plan, cases, tests) {
 }
 
 /**
+ * How far a plan has got: its automated tests by their latest run, with its
+ * manual cases counted in the total but never as executed (nothing records a
+ * verdict for them). Executed can therefore never exceed the total.
+ *
+ * @param {object} plan
+ * @param {object[]} tests the recorded tests.
+ * @param {object[]} cases the written test cases.
+ * @param {Object<string, object[]>} runs run history per test id.
+ * @param {(test: object) => string[]} tagsOf a test's tags.
+ * @returns {{total: number, executed: number, passed: number, failed: number, automated: object[], manual: object[]}}
+ */
+export function planProgress(plan, tests, cases, runs, tagsOf) {
+  const automated = planTests(plan, tests, tagsOf, cases);
+  const manual = planManualCases(plan, cases, tests);
+  let passed = 0;
+  let failed = 0;
+  automated.forEach((t) => {
+    const latest = latestOf(runs, t.id);
+    if (!latest) return;
+    if (latest.status === "failed") failed += 1;
+    else passed += 1;
+  });
+  return { total: automated.length + manual.length, executed: passed + failed, passed, failed, automated, manual };
+}
+
+/**
  * The most recent executions: one row per batch run, one per lone test run.
  *
  * A batch is the reports stamped with the same `batch.id` (a suite, project

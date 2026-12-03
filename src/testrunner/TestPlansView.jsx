@@ -1,9 +1,29 @@
-import { useMemo, useState } from "react";
-import { planManualCases, planTests } from "./dashboardStats";
+import { useEffect, useMemo, useState } from "react";
+import { planManualCases, planProgress, planTests } from "./dashboardStats";
 import { tagsOf } from "./spec";
 import { loadCases, loadPlans, persistPlans } from "./store";
 import { automationOf, normalizeCase } from "./testCases";
-import { EmptyNote, PageHeader, Pill, ago, button, card, cardTitle, input, muted, plural, primaryButton } from "./viewKit";
+import { EmptyNote, PageHeader, Pill, button, card, cardTitle, input, muted, pct, plural, primaryButton } from "./viewKit";
+
+/** A plan's lifecycle, in the order the status tabs list it. */
+const PLAN_STATUSES = ["Draft", "Active", "Completed", "Archived"];
+const STATUS_COLOR = { Draft: "var(--tr-dim)", Active: "var(--tr-info)", Completed: "var(--tr-pass)", Archived: "var(--tr-dim)" };
+
+/** A plan's status. Plans saved before statuses existed were in use, so they read as Active. */
+const statusOf = (plan) => (PLAN_STATUSES.includes(plan.status) ? plan.status : "Active");
+
+const keyNumber = (plan) => Number(String(plan.key || "").replace(/^TP-/, "")) || 0;
+
+/** The next free plan key, TP-1, TP-2…, never reusing a deleted plan's. */
+const nextPlanKey = (plans) => `TP-${Math.max(0, ...plans.map(keyNumber)) + 1}`;
+
+/** Gives keyless plans (saved before keys existed) one each, in creation order. */
+function withKeys(plans) {
+  let next = Math.max(0, ...plans.map(keyNumber));
+  const order = [...plans].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  const keys = new Map(order.filter((p) => !p.key).map((p) => [p.id, `TP-${(next += 1)}`]));
+  return plans.map((p) => (keys.has(p.id) ? { ...p, key: keys.get(p.id) } : p));
+}
 
 /**
  * Test Management → Test Plans: named sets of tests (picked one by one, by
@@ -16,20 +36,27 @@ import { EmptyNote, PageHeader, Pill, ago, button, card, cardTitle, input, muted
  * runs through the recorded test it is automated by; a manual case has nothing
  * to play, so it stays in the plan and is counted rather than run.
  *
+ * Plans list as cards (key, version, sprint, status, progress by each test's
+ * latest run), searchable and filtered by status, with bulk delete.
+ *
  * @param {object} props
  * @param {object[]} props.tests the recorded tests.
+ * @param {Object<string, object[]>} props.runs run history per test id, for each plan's progress.
  * @param {{id: string, name: string}[]} props.folders the test-case folders.
  * @param {(suiteId: string) => string} props.suiteNameOf a suite's display name.
  * @param {(tests: object[], label: string) => void} props.onRun runs tests as one batch.
  * @param {boolean} props.busy whether a run is already in progress.
  */
-export default function TestPlansView({ tests, folders, suiteNameOf, onRun, busy }) {
-  const [plans, setPlans] = useState(loadPlans);
+export default function TestPlansView({ tests, runs, folders, suiteNameOf, onRun, busy }) {
+  const [plans, setPlans] = useState(() => withKeys(loadPlans()));
   // Read once on opening: test cases are edited on their own page, and this
   // view is remounted whenever you come back to it.
   const [cases] = useState(() => loadCases().map(normalizeCase));
   const [editing, setEditing] = useState(null); // null | "new" | plan id
   const [error, setError] = useState(null);
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("all");
+  const [picked, setPicked] = useState(null); // null when not bulk-selecting, else plan ids
 
   const save = (next) => {
     const reason = persistPlans(next);
@@ -37,6 +64,40 @@ export default function TestPlansView({ tests, folders, suiteNameOf, onRun, busy
     if (!reason) setPlans(next);
     return !reason;
   };
+
+  // Plans saved before keys existed get theirs once, in creation order, and
+  // keep them: a key that moved when another plan was deleted would be useless
+  // as a reference.
+  useEffect(() => {
+    if (loadPlans().some((p) => !p.key)) persistPlans(plans);
+    // Only on opening: after that every save carries the keys.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const q = query.trim().toLowerCase();
+  const matchesQuery = (p) =>
+    !q || [p.name, p.description, p.key, p.version, p.sprint].some((v) => String(v || "").toLowerCase().includes(q));
+  const searched = plans.filter(matchesQuery);
+  const shown = searched.filter((p) => status === "all" || statusOf(p) === status);
+  const countOf = (s) => (s === "all" ? searched.length : searched.filter((p) => statusOf(p) === s).length);
+
+  // One delete path for one plan or many, with one confirmation either way.
+  const removePlans = (ids) => {
+    if (!ids.length) return false;
+    const gone = new Set(ids);
+    const one = ids.length === 1 && plans.find((p) => p.id === ids[0]);
+    const what = one ? `the plan "${one.name}"` : plural(ids.length, "plan");
+    if (!window.confirm(`Delete ${what}? ${ids.length === 1 ? "Its" : "Their"} tests and test cases are not affected.`)) return false;
+    return save(plans.filter((p) => !gone.has(p.id)));
+  };
+
+  const togglePick = (id) =>
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   if (editing) {
     const plan = editing === "new" ? null : plans.find((p) => p.id === editing);
@@ -56,84 +117,185 @@ export default function TestPlansView({ tests, folders, suiteNameOf, onRun, busy
           const now = Date.now();
           const next = plan
             ? plans.map((p) => (p.id === plan.id ? { ...p, ...fields, updatedAt: now } : p))
-            : [...plans, { id: `plan-${now}`, ...fields, createdAt: now, updatedAt: now }];
+            : [...plans, { id: `plan-${now}`, key: nextPlanKey(plans), ...fields, createdAt: now, updatedAt: now }];
           if (save(next)) setEditing(null);
         }}
       />
     );
   }
 
+  const small = { ...button, padding: "4px 10px", fontSize: 12 };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <PageHeader title="Test Plans" subtitle="Named sets of tests and test cases that run together as one execution">
+      <PageHeader title="Test Plans" subtitle="Manage test plans, cycles and execution">
+        {plans.length > 0 && (
+          <button type="button" style={button} onClick={() => setPicked((p) => (p ? null : new Set()))}>
+            {picked ? "Cancel" : "Select"}
+          </button>
+        )}
         <button type="button" style={primaryButton} onClick={() => setEditing("new")}>
           + New plan
         </button>
       </PageHeader>
       {error && <div style={{ ...muted, color: "var(--tr-rec)" }}>{error}</div>}
+
+      {plans.length > 0 && (
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+          <input
+            style={{ ...input, flex: "1 1 280px" }}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search plans by name, key, version or sprint"
+            aria-label="Search plans"
+          />
+          <div role="tablist" aria-label="Plan status" style={{ ...card, padding: 3, display: "flex", gap: 2 }}>
+            {["all", ...PLAN_STATUSES].map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="tab"
+                aria-selected={status === s}
+                onClick={() => setStatus(s)}
+                style={{
+                  border: "none",
+                  borderRadius: 6,
+                  padding: "4px 10px",
+                  fontSize: 12,
+                  fontFamily: "inherit",
+                  cursor: "pointer",
+                  fontWeight: status === s ? 700 : 500,
+                  background: status === s ? "var(--tr-hover-2)" : "transparent",
+                  color: status === s ? "var(--tr-text)" : "var(--tr-text-2)",
+                }}
+              >
+                {s === "all" ? "All" : s} <span style={muted}>{countOf(s)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {picked && (
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={muted}>{plural(picked.size, "plan")} selected</span>
+          <button type="button" style={small} onClick={() => setPicked(new Set(shown.map((p) => p.id)))}>
+            All shown
+          </button>
+          <button type="button" style={small} onClick={() => setPicked(new Set())}>
+            None
+          </button>
+          <button
+            type="button"
+            disabled={!picked.size}
+            style={{ ...small, color: "var(--tr-rec)", opacity: picked.size ? 1 : 0.5 }}
+            onClick={() => removePlans([...picked]) && setPicked(null)}
+          >
+            Delete {picked.size || ""}
+          </button>
+        </div>
+      )}
+
       {!plans.length ? (
         <EmptyNote>No plans yet. A plan is a named set of tests and test cases, for example a smoke pack or a release checklist.</EmptyNote>
+      ) : !shown.length ? (
+        <EmptyNote>No plans match.</EmptyNote>
       ) : (
-        plans.map((plan) => {
-          const resolved = planTests(plan, tests, tagsOf, cases);
-          const manual = planManualCases(plan, cases, tests);
-          const caseCount = (plan.caseIds || []).length;
-          return (
-            <section key={plan.id} style={card} aria-label={`Plan: ${plan.name}`}>
-              <div style={{ display: "flex", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
-                <div style={{ flex: "1 1 300px", minWidth: 0 }}>
-                  <div style={{ fontSize: 14, fontWeight: 800, color: "var(--tr-text)" }}>{plan.name}</div>
-                  <div style={{ ...muted, marginTop: 3 }}>
-                    {plural(resolved.length, "automated test")}
-                    {manual.length > 0 && ` · ${plural(manual.length, "manual case")}`} · updated {ago(plan.updatedAt)}
-                  </div>
-                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 8 }}>
-                    {(plan.tags || []).map((tag) => (
-                      <Pill key={tag} color="var(--tr-accent)">
-                        tag: {tag}
-                      </Pill>
-                    ))}
-                    {(plan.testIds || []).length > 0 && <Pill>{plural(plan.testIds.length, "picked test")}</Pill>}
-                    {caseCount > 0 && <Pill color="var(--tr-info)">{plural(caseCount, "test case")}</Pill>}
-                  </div>
-                </div>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button
-                    type="button"
-                    style={{ ...primaryButton, opacity: busy || !resolved.length ? 0.5 : 1 }}
-                    disabled={busy || !resolved.length}
-                    title={
-                      busy
-                        ? "A run is already in progress"
-                        : !resolved.length
-                          ? "Nothing in this plan is automated yet"
-                          : `Run ${plural(resolved.length, "test")}${manual.length ? ` (${plural(manual.length, "manual case")} not run)` : ""}`
-                    }
-                    onClick={() => onRun(resolved, plan.name)}
-                  >
-                    ▶ Run plan
-                  </button>
-                  <button type="button" style={button} onClick={() => setEditing(plan.id)}>
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    style={{ ...button, color: "var(--tr-rec)" }}
-                    onClick={() => {
-                      if (window.confirm(`Delete the plan "${plan.name}"? Its tests are not affected.`)) {
-                        save(plans.filter((p) => p.id !== plan.id));
-                      }
-                    }}
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            </section>
-          );
-        })
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(380px, 1fr))", gap: 12 }}>
+          {shown.map((plan) => (
+            <PlanCard
+              key={plan.id}
+              plan={plan}
+              progress={planProgress(plan, tests, cases, runs, tagsOf)}
+              busy={busy}
+              picked={picked ? picked.has(plan.id) : null}
+              onPick={() => togglePick(plan.id)}
+              onOpen={() => setEditing(plan.id)}
+              onRun={(list) => onRun(list, plan.name)}
+              onDelete={() => removePlans([plan.id])}
+            />
+          ))}
+        </div>
       )}
     </div>
+  );
+}
+
+/**
+ * One plan as a card: key, version, sprint and status; how much of it has run
+ * and passed; and its actions. While bulk-selecting (`picked` is a boolean) it
+ * carries a checkbox instead of actions, so picking a plan cannot delete it.
+ */
+function PlanCard({ plan, progress: pr, busy, picked, onPick, onOpen, onRun, onDelete }) {
+  const picking = typeof picked === "boolean";
+  const status = statusOf(plan);
+  const width = (n) => `${pr.total ? (n / pr.total) * 100 : 0}%`;
+  const runTitle = busy
+    ? "A run is already in progress"
+    : !pr.automated.length
+      ? "Nothing in this plan is automated yet"
+      : `Run ${plural(pr.automated.length, "test")}${pr.manual.length ? ` (${plural(pr.manual.length, "manual case")} not run)` : ""}`;
+  return (
+    <section
+      style={{ ...card, display: "flex", flexDirection: "column", gap: 8, outline: picked ? "2px solid var(--tr-accent)" : "none" }}
+      aria-label={`Plan: ${plan.name}`}
+    >
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+        {picking && <input type="checkbox" checked={picked} onChange={onPick} aria-label={`Select plan ${plan.name}`} style={{ marginTop: 3 }} />}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 14, fontWeight: 800, color: "var(--tr-text)" }}>{plan.name}</div>
+          {plan.description && <div style={{ ...muted, fontSize: 12, marginTop: 2 }}>{plan.description}</div>}
+        </div>
+      </div>
+      <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+        <Pill>{plan.key}</Pill>
+        {plan.version && <Pill>{plan.version}</Pill>}
+        {plan.sprint && <Pill>{plan.sprint}</Pill>}
+        <Pill color={STATUS_COLOR[status]}>{status}</Pill>
+        {(plan.tags || []).map((tag) => (
+          <Pill key={tag} color="var(--tr-accent)">
+            tag: {tag}
+          </Pill>
+        ))}
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", ...muted }}>
+        <span>{plural(pr.total, "test case")}</span>
+        <span>
+          {pr.executed}/{pr.total} executed ({pct(pr.executed, pr.total)}%)
+        </span>
+      </div>
+      <div style={{ display: "flex", height: 6, borderRadius: 3, overflow: "hidden", background: "var(--tr-border)" }} aria-hidden="true">
+        <span style={{ width: width(pr.passed), background: "var(--tr-pass)" }} />
+        <span style={{ width: width(pr.failed), background: "var(--tr-rec)" }} />
+      </div>
+      <div style={{ display: "flex", gap: 10, fontSize: 11.5, fontWeight: 600 }}>
+        <span style={{ color: "var(--tr-pass)" }}>{pr.passed} passed</span>
+        <span style={{ color: "var(--tr-rec)" }}>{pr.failed} failed</span>
+        {pr.manual.length > 0 && <span style={muted}>{plural(pr.manual.length, "manual case")}</span>}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 2 }}>
+        <span style={{ ...muted, flex: 1 }}>{new Date(plan.createdAt || plan.updatedAt || Date.now()).toLocaleDateString()}</span>
+        {!picking && (
+          <>
+            <button type="button" style={{ ...button, color: "var(--tr-rec)" }} onClick={onDelete}>
+              Delete
+            </button>
+            <button
+              type="button"
+              style={{ ...button, opacity: busy || !pr.automated.length ? 0.5 : 1 }}
+              disabled={busy || !pr.automated.length}
+              title={runTitle}
+              onClick={() => onRun(pr.automated)}
+            >
+              ▶ Run
+            </button>
+            <button type="button" style={primaryButton} onClick={onOpen}>
+              Open plan
+            </button>
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -150,6 +312,14 @@ const rowStyle = { display: "flex", alignItems: "center", gap: 10, padding: "7px
 /** Creating or editing a plan: its name, its tags, hand-picked tests and test cases. */
 function PlanForm({ plan, tests, cases, folders, suiteNameOf, error, onCancel, onSave }) {
   const [name, setName] = useState(plan ? plan.name : "");
+  // A new plan starts as a draft; an existing one keeps the status it reads as.
+  const [meta, setMeta] = useState(() => ({
+    description: (plan && plan.description) || "",
+    version: (plan && plan.version) || "",
+    sprint: (plan && plan.sprint) || "",
+    status: plan ? statusOf(plan) : "Draft",
+  }));
+  const setField = (field) => (e) => setMeta((m) => ({ ...m, [field]: e.target.value }));
   const [tags, setTags] = useState(() => new Set(plan ? plan.tags || [] : []));
   const [ids, setIds] = useState(() => new Set(plan ? plan.testIds || [] : []));
   const [caseIds, setCaseIds] = useState(() => new Set(plan ? plan.caseIds || [] : []));
@@ -170,7 +340,14 @@ function PlanForm({ plan, tests, cases, folders, suiteNameOf, error, onCancel, o
         e.preventDefault();
         if (!name.trim()) return setProblem("Give the plan a name.");
         if (!resolved.length && !caseIds.size) return setProblem("Pick at least one test, tag or test case.");
-        onSave({ name: name.trim(), ...draft });
+        onSave({
+          name: name.trim(),
+          description: meta.description.trim(),
+          version: meta.version.trim(),
+          sprint: meta.sprint.trim(),
+          status: meta.status,
+          ...draft,
+        });
       }}
     >
       <PageHeader
@@ -191,6 +368,30 @@ function PlanForm({ plan, tests, cases, folders, suiteNameOf, error, onCancel, o
           <span style={cardTitle}>Name</span>
           <input style={input} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Smoke pack, Release 2.4 checklist" />
         </label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 12 }}>
+          <span style={cardTitle}>Description</span>
+          <input style={input} value={meta.description} onChange={setField("description")} placeholder="What this plan verifies" />
+        </label>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12, marginTop: 12 }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <span style={cardTitle}>Version</span>
+            <input style={input} value={meta.version} onChange={setField("version")} placeholder="e.g. V1.1" />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <span style={cardTitle}>Sprint</span>
+            <input style={input} value={meta.sprint} onChange={setField("sprint")} placeholder="e.g. Sprint 2" />
+          </label>
+          <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <span style={cardTitle}>Status</span>
+            <select style={input} value={meta.status} onChange={setField("status")}>
+              {PLAN_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </section>
 
       <section style={card}>
