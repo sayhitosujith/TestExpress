@@ -15,6 +15,7 @@ import {
   ChevronUpIcon,
   ClockIcon,
   ComputerDesktopIcon,
+  CloudArrowUpIcon,
   Cog6ToothIcon,
   EnvelopeIcon,
   ExclamationTriangleIcon,
@@ -101,7 +102,7 @@ import SuperAdminDashboard from "./SuperAdminDashboard";
 import { fullName } from "./accountName";
 // The Settings dialog's cards and its system tabs, shared in content with the
 // Test Runner's Settings -- see ./SuperAdminSystemTabs.
-import { ConnectorsTab, GroupRow, LlmTab, SessionsTab, SettingsGroup, SkillsTab } from "./SuperAdminSystemTabs";
+import { ConnectorsTab, DeploymentsTab, GroupRow, LlmTab, SessionsTab, SettingsGroup, SkillsTab } from "./SuperAdminSystemTabs";
 // Connecting apps from a catalog (Jira, Slack, GitHub, TestRail).
 import ConnectedApps from "./SuperAdminConnectors";
 
@@ -1205,6 +1206,13 @@ function UserSettingsModal({
       Glyph: ComputerDesktopIcon,
       description: "Browsers the backend has open for recordings and playbacks, for every account.",
       body: <SessionsTab />,
+    },
+    {
+      id: "deployments",
+      label: "Deployments",
+      Glyph: CloudArrowUpIcon,
+      description: "Where the frontend, backend and database are hosted, with a link to each host's deploys.",
+      body: <DeploymentsTab />,
     },
   ];
   const active = sections.find((x) => x.id === tab) || sections[0];

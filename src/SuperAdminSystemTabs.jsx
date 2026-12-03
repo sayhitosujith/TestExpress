@@ -1,11 +1,11 @@
 import React, { useState } from "react";
 import { closeBrowserSession, getLlmInfo, listBrowserSessions } from "./api/runnerInfo";
-import { ageLabel, loadConnectors, useLoaded } from "./settingsFeeds";
+import { DEPLOY_PARTS, ageLabel, loadConnectors, useDeployments, useLoaded } from "./settingsFeeds";
 import { browserLabel } from "./trRemote";
 
 /**
  * The Super Admin Settings dialog's building blocks and its system tabs
- * (LLM, Skills, Connectors, Browser Sessions).
+ * (LLM, Skills, Connectors, Browser Sessions, Deployments).
  *
  * The same content as the Test Runner's tabs, drawn in this page's Tailwind
  * style; the data comes from ./settingsFeeds so both dialogs agree.
@@ -228,6 +228,115 @@ export function SessionsTab() {
             ))}
           </SettingsGroup>
         ))}
+      {error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>}
+    </div>
+  );
+}
+
+/**
+ * Deployments: where the frontend, backend and database are hosted, with a
+ * link to each host's deploys. This dialog is only ever open to a Super Admin,
+ * so the links are editable here; the server checks the role again on save.
+ */
+export function DeploymentsTab() {
+  const { info, editing, draft, setDraft, busy, error, startEdit, cancel, save } = useDeployments();
+  const button =
+    "inline-flex items-center gap-1.5 rounded-md border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50";
+  const state = feedState(info);
+  if (state) return state;
+  const { deployments, editable } = info.data;
+
+  return (
+    <div className="space-y-3">
+      {!editable && (
+        <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+          These links cannot be changed until the server has a database (DATABASE_URL).
+        </p>
+      )}
+      <SettingsGroup>
+        {DEPLOY_PARTS.map((p) => {
+          const d = deployments[p.id];
+          return (
+            <div key={p.id} className="flex flex-wrap items-center gap-4 px-4 py-4">
+              <div
+                aria-hidden="true"
+                className="grid h-10 w-10 flex-shrink-0 place-items-center rounded-lg border text-xs font-extrabold tracking-wide"
+                style={{
+                  color: p.color,
+                  background: `color-mix(in srgb, ${p.color} 14%, transparent)`,
+                  borderColor: `color-mix(in srgb, ${p.color} 35%, transparent)`,
+                }}
+              >
+                {p.tier}
+              </div>
+              <div className="min-w-[260px] flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-gray-900 dark:text-gray-100">
+                  {p.host}
+                  <span className="rounded-full border border-gray-300 dark:border-gray-600 px-2 py-px text-[10px] font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                    {p.layer}
+                  </span>
+                  {d.custom && (
+                    <span className="rounded-full border border-sky-300 dark:border-sky-700 px-2 py-px text-[10px] font-bold uppercase tracking-wide text-sky-700 dark:text-sky-300">
+                      Custom link
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs text-gray-500 dark:text-gray-400">{p.hint}</div>
+                {editing === p.id ? (
+                  <form
+                    className="flex flex-wrap gap-2 pt-1"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      save(p.id, draft.trim());
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={(e) => e.key === "Escape" && cancel()}
+                      placeholder="https://"
+                      spellCheck={false}
+                      aria-label={`${p.host} deploy dashboard link`}
+                      className="min-w-[280px] flex-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-2.5 py-1.5 font-mono text-xs text-gray-800 dark:text-gray-100"
+                    />
+                    <button type="submit" disabled={busy} className="rounded-md bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-50">
+                      {busy ? "Saving…" : "Save"}
+                    </button>
+                    <button type="button" onClick={cancel} className={button}>
+                      Cancel
+                    </button>
+                  </form>
+                ) : (
+                  <div
+                    title={d.url}
+                    className="truncate rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 px-2 py-1 font-mono text-[11.5px] text-gray-600 dark:text-gray-300"
+                  >
+                    {d.url}
+                  </div>
+                )}
+              </div>
+              {editing !== p.id && (
+                <div className="flex flex-shrink-0 items-center gap-2">
+                  {editable && d.custom && (
+                    <button type="button" disabled={busy} onClick={() => save(p.id, "")} title="Go back to the built-in link" className={button}>
+                      Reset
+                    </button>
+                  )}
+                  {editable && (
+                    <button type="button" onClick={() => startEdit(p.id, d.url)} className={button}>
+                      Edit
+                    </button>
+                  )}
+                  <a href={d.url} target="_blank" rel="noopener noreferrer" title={`Open the ${p.host} deploys in a new tab`} className={button}>
+                    View deploys ↗
+                  </a>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </SettingsGroup>
       {error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error}</p>}
     </div>
   );

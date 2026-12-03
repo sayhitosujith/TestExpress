@@ -7,7 +7,7 @@ import { useBranding } from "./appBranding";
 import { useAuth } from "./context/AuthContext";
 import { updateMyProfile } from "./api/auth";
 import { closeBrowserSession, getLlmInfo, listBrowserSessions } from "./api/runnerInfo";
-import { ageLabel, loadConnectors, useLoaded } from "./settingsFeeds";
+import { DEPLOY_PARTS, ageLabel, loadConnectors, useDeployments, useLoaded } from "./settingsFeeds";
 import { fileToAvatarDataUrl } from "./avatarImage";
 import useSwitchBack from "./useSwitchBack";
 // Asked rather than hardcoded: the same table the router guards /SuperAdmin
@@ -10422,6 +10422,164 @@ function ConnectorActions({ entry, connection, configured, encryptionReady, onEd
  * matching env var. Other roles get no controls, because these credentials
  * serve the whole organisation (and /api/connectors refuses them anyway).
  */
+const deploy = {
+  row: { display: "flex", alignItems: "center", gap: 14, padding: "16px 18px", flexWrap: "wrap" },
+  tile: (color) => ({
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    flexShrink: 0,
+    display: "grid",
+    placeItems: "center",
+    fontSize: 12,
+    fontWeight: 800,
+    letterSpacing: "0.04em",
+    color,
+    background: `color-mix(in srgb, ${color} 14%, transparent)`,
+    border: `1px solid color-mix(in srgb, ${color} 35%, transparent)`,
+  }),
+  body: { flex: "1 1 280px", minWidth: 0, display: "flex", flexDirection: "column", gap: 4 },
+  title: { display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, fontWeight: 700, color: "var(--tr-text)" },
+  tag: {
+    fontSize: 10,
+    fontWeight: 700,
+    letterSpacing: "0.06em",
+    textTransform: "uppercase",
+    color: "var(--tr-dim)",
+    border: "1px solid var(--tr-border)",
+    borderRadius: 999,
+    padding: "1px 7px",
+  },
+  hint: { fontSize: 12, color: "var(--tr-dim)" },
+  url: {
+    marginTop: 4,
+    fontFamily: mono,
+    fontSize: 11.5,
+    color: "var(--tr-text-2)",
+    background: "var(--tr-sunken)",
+    border: "1px solid var(--tr-border)",
+    borderRadius: 6,
+    padding: "5px 8px",
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  actions: { display: "flex", gap: 8, alignItems: "center", flexShrink: 0 },
+};
+
+/**
+ * Deployments: a link to each host's deploy dashboard. Everyone signed in can
+ * open them; only a Super Admin can change where they point, and the server
+ * enforces the same (PUT /api/settings/deployments).
+ *
+ * @param {{canEdit: boolean}} props
+ */
+function DeploymentsPanel({ canEdit }) {
+  const { info, editing, draft, setDraft, busy, error, startEdit, cancel, save } = useDeployments();
+
+  const state = loadState(info);
+  if (state) return state;
+  const { deployments, editable } = info.data;
+  const mayEdit = canEdit && editable;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {canEdit && !editable && (
+        <div style={{ ...S.dataWarn, margin: 0 }}>
+          <span>⚠</span>
+          <span>These links cannot be changed until the server has a database (DATABASE_URL).</span>
+        </div>
+      )}
+      <div style={S.setGroup}>
+        {DEPLOY_PARTS.map((p, i) => {
+          const d = deployments[p.id];
+          return (
+            <div key={p.id} style={{ ...deploy.row, borderTop: i ? "1px solid var(--tr-border)" : "none" }}>
+              <div style={deploy.tile(p.color)} aria-hidden="true">
+                {p.tier}
+              </div>
+              <div style={deploy.body}>
+                <div style={deploy.title}>
+                  {p.host}
+                  <span style={deploy.tag}>{p.layer}</span>
+                  {d.custom && <span style={{ ...deploy.tag, color: "var(--tr-accent)", borderColor: "var(--tr-accent-line)" }}>Custom link</span>}
+                </div>
+                <div style={deploy.hint}>{p.hint}</div>
+                {editing === p.id ? (
+                  <form
+                    style={{ display: "flex", gap: 8, marginTop: 6, flexWrap: "wrap" }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      save(p.id, draft.trim());
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={(e) => e.key === "Escape" && cancel()}
+                      placeholder="https://"
+                      spellCheck={false}
+                      style={{ ...S.dataInput, flex: "1 1 320px", fontFamily: mono, fontSize: 12 }}
+                      aria-label={`${p.host} deploy dashboard link`}
+                    />
+                    <button type="submit" style={{ ...S.btn, ...S.btnAccent, opacity: busy ? 0.5 : 1 }} disabled={busy}>
+                      {busy ? "Saving…" : "Save"}
+                    </button>
+                    <button type="button" style={{ ...S.btn, ...S.btnGhost }} onClick={cancel}>
+                      Cancel
+                    </button>
+                  </form>
+                ) : (
+                  <div style={deploy.url} title={d.url}>
+                    {d.url}
+                  </div>
+                )}
+              </div>
+              {editing !== p.id && (
+                <div style={deploy.actions}>
+                  {mayEdit && d.custom && (
+                    <button type="button" style={{ ...S.btn, ...S.btnGhost }} disabled={busy} onClick={() => save(p.id, "")} title="Go back to the built-in link">
+                      Reset
+                    </button>
+                  )}
+                  {mayEdit && (
+                    <button
+                      type="button"
+                      style={{ ...S.btn, ...S.btnGhost }}
+                      onClick={() => startEdit(p.id, d.url)}
+                    >
+                      Edit
+                    </button>
+                  )}
+                  <a
+                    href={d.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon, textDecoration: "none" }}
+                    title={`Open the ${p.host} deploys in a new tab`}
+                  >
+                    View deploys
+                    <Icon size={12}>
+                      <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+                    </Icon>
+                  </a>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {error && (
+        <div style={{ ...S.dataWarn, margin: 0 }}>
+          <span>⚠</span>
+          <span>{error}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ConnectorsPanel({ canManage }) {
   const info = useLoaded(loadConnectors);
   const admin = useLoaded(() => (canManage ? getConnectors() : Promise.resolve(null)));
@@ -11252,6 +11410,13 @@ function UserSettingsModal({
           </section>
         </>
       ),
+    },
+    {
+      id: "deployments",
+      label: "Deployments",
+      Glyph: DeployIcon,
+      description: "Where the frontend, backend and database are hosted, with a link to each host's deploys.",
+      body: <DeploymentsPanel canEdit={isAdmin} />,
     },
     {
       id: "activity",
@@ -12811,6 +12976,16 @@ function SequentialIcon(props) {
 }
 
 // Self-healing off: what was recorded is what runs.
+function DeployIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M12 3v12" />
+      <path d="m7 8 5-5 5 5" />
+      <path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+    </Icon>
+  );
+}
+
 function LockIcon(props) {
   return (
     <Icon {...props}>

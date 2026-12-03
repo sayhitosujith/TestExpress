@@ -4,6 +4,56 @@
 import { useEffect, useState } from "react";
 import { getQaseStatus } from "./api/qase";
 import { getSheetsStatus } from "./api/sheets";
+import { getDeployments, putDeployments } from "./api/settings";
+
+/**
+ * The three hosted halves of the installation, in the order a request crosses
+ * them. The colour is each host's own, so its tile is recognisable at a glance.
+ */
+export const DEPLOY_PARTS = [
+  { id: "frontend", tier: "FE", layer: "Frontend", host: "Netlify", color: "#00ad9f", hint: "The web app. Builds and deploys from main." },
+  { id: "backend", tier: "BE", layer: "Backend", host: "Render", color: "#6d4aff", hint: "The API server. Deploys from main." },
+  { id: "database", tier: "DB", layer: "Database", host: "Neon", color: "#00b386", hint: "Postgres, on the production branch." },
+];
+
+/**
+ * The deployment links and the state of editing one, shared by both Settings
+ * dialogs so they save the same way. Whether editing is offered is the
+ * caller's decision; the server refuses a save from anyone but a Super Admin.
+ *
+ * @returns {{info: ReturnType<typeof useLoaded>, editing: string|null,
+ *   draft: string, setDraft: (v: string) => void, busy: boolean,
+ *   error: string|null, startEdit: (part: string, url: string) => void,
+ *   cancel: () => void, save: (part: string, value: string) => Promise<void>}}
+ */
+export function useDeployments() {
+  const info = useLoaded(getDeployments);
+  const [editing, setEditing] = useState(null); // part id being edited
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+
+  const startEdit = (part, url) => {
+    setDraft(url);
+    setError(null);
+    setEditing(part);
+  };
+  // An empty value puts the link back to its built-in default.
+  const save = async (part, value) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await putDeployments({ [part]: value });
+      setEditing(null);
+      info.reload();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { info, editing, draft, setDraft, busy, error, startEdit, cancel: () => setEditing(null), save };
+}
 
 /**
  * Loads `load` once and tracks its outcome.

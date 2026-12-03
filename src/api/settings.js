@@ -53,3 +53,35 @@ export async function putBranding(patch) {
     throw error;
   }
 }
+
+const DEPLOYMENTS = `${API_BASE}/api/settings/deployments`;
+
+/**
+ * Where the frontend, backend and database are hosted: a link to each host's
+ * deploy dashboard, plus whether this install can store changes to them.
+ *
+ * @returns {Promise<{deployments: Record<"frontend"|"backend"|"database", {url: string, custom: boolean}>, editable: boolean}>}
+ */
+export async function getDeployments() {
+  try {
+    const { data } = await axios.get(DEPLOYMENTS);
+    return data;
+  } catch (err) {
+    throw new Error(apiMessage(err, "Could not load the deployment links"));
+  }
+}
+
+/**
+ * Changes deployment links for everyone. Needs a Super Admin session. A patch:
+ * only the links sent change, and an empty one goes back to its default.
+ *
+ * @param {{frontend?: string, backend?: string, database?: string}} patch
+ */
+export async function putDeployments(patch) {
+  try {
+    const { data } = await axios.put(DEPLOYMENTS, patch);
+    return data;
+  } catch (err) {
+    throw new Error(apiMessage(err, "Could not save the deployment links"));
+  }
+}

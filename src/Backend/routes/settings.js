@@ -173,4 +173,97 @@ router.put(
   },
 );
 
+// ---- deployments ---------------------------------------------------------
+//
+// Where the three halves of the installation are hosted, as links to each
+// host's deploy dashboard. Same split as branding, with one difference: the
+// read needs a session. These name infrastructure (service and branch ids), so
+// they are for signed-in people, not every visitor of the landing page. The
+// write needs a Super Admin, like everything else stored here.
+
+const DEPLOY_KEYS = {
+  frontend: 'deploy_frontend_url',
+  backend: 'deploy_backend_url',
+  database: 'deploy_database_url',
+};
+
+// What each link is until a Super Admin changes it. Kept here, not in the
+// browser, so a changed link and an unchanged one come from the same place.
+const DEPLOY_DEFAULTS = {
+  frontend: 'https://app.netlify.com/projects/testexpressin/deploys',
+  backend: 'https://dashboard.render.com/web/srv-daolup6gekts73apbah0/deploys',
+  database: 'https://console.neon.tech/app/projects/frosty-star-04027676/branches/br-raspy-sound-za4elhrj',
+};
+
+const URL_MAX = 500;
+
+/**
+ * Why `value` is not a usable dashboard link, or null when it is (or is empty,
+ * which restores the default). https only: the value becomes an href on every
+ * signed-in screen, and anything else -- javascript: above all -- is how a
+ * stored link turns into a script.
+ */
+function deployUrlProblem(value) {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'string' || value.length > URL_MAX) return `A link must be a URL under ${URL_MAX} characters.`;
+  try {
+    if (new URL(value).protocol !== 'https:') return 'A link must start with https://.';
+  } catch {
+    return 'That is not a valid URL.';
+  }
+  return null;
+}
+
+/** Each link as stored, else its default, with whether it was changed. */
+async function readDeployments() {
+  // No database: the defaults are still the right answer, just not editable.
+  const stored = isConfigured() ? await getSettings(Object.values(DEPLOY_KEYS)) : {};
+  const out = {};
+  for (const [part, key] of Object.entries(DEPLOY_KEYS)) {
+    out[part] = { url: stored[key] || DEPLOY_DEFAULTS[part], custom: Boolean(stored[key]) };
+  }
+  return { deployments: out, editable: isConfigured() };
+}
+
+// GET /api/settings/deployments
+router.get('/deployments', authenticate, async (req, res) => {
+  try {
+    res.json(await readDeployments());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT /api/settings/deployments  { frontend?, backend?, database? }
+// A patch, like branding: only the links sent are touched; an empty one goes
+// back to its default.
+router.put('/deployments', requireConfig, authenticate, requireRole(...PRIVILEGED_ROLES), async (req, res) => {
+  const body = req.body;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    res.status(400).json({ error: 'A deployments patch object is required.' });
+    return;
+  }
+  const patch = {};
+  for (const [part, key] of Object.entries(DEPLOY_KEYS)) {
+    if (!(part in body)) continue;
+    const value = String(body[part] ?? '').trim();
+    const problem = deployUrlProblem(value);
+    if (problem) {
+      res.status(400).json({ error: `${part}: ${problem}` });
+      return;
+    }
+    patch[key] = value || null;
+  }
+  if (!Object.keys(patch).length) {
+    res.status(400).json({ error: 'Nothing to change: send frontend, backend or database.' });
+    return;
+  }
+  try {
+    await putSettings(patch);
+    res.json(await readDeployments());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 module.exports = router;
