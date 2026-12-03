@@ -89,17 +89,18 @@ export function useDeployments() {
  * Loads `load` once and tracks its outcome.
  *
  * @param {() => Promise<any>} load the request to make.
- * @returns {{data: any, error: string|null, loading: boolean, reload: () => void}}
+ * @returns {{data: any, error: string|null, loading: boolean, loadedAt: number|null, reload: () => void}}
+ *   `loadedAt` is when the last successful load finished, for "checked at" labels.
  */
 export function useLoaded(load) {
-  const [state, setState] = useState({ data: null, error: null, loading: true });
+  const [state, setState] = useState({ data: null, error: null, loading: true, loadedAt: null });
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
     let live = true;
     setState((st) => ({ ...st, loading: true }));
     load()
-      .then((data) => live && setState({ data, error: null, loading: false }))
-      .catch((err) => live && setState({ data: null, error: err.message, loading: false }));
+      .then((data) => live && setState({ data, error: null, loading: false, loadedAt: Date.now() }))
+      .catch((err) => live && setState((st) => ({ data: null, error: err.message, loading: false, loadedAt: st.loadedAt })));
     return () => {
       live = false;
     };

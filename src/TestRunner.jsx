@@ -10563,13 +10563,41 @@ function DeployStatusLine({ status: st }) {
 function DeploymentsPanel({ canEdit }) {
   const { info, editing, draft, setDraft, busy, error, startEdit, cancel, save } = useDeployments();
 
+  // Above the loading/error state, so a failed check can be retried from here.
+  const refresh = (
+    <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8 }}>
+      {info.loadedAt && <span style={S.setRowHint}>Checked {new Date(info.loadedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
+      <button
+        type="button"
+        onClick={info.reload}
+        disabled={info.loading}
+        title="Check each host's live status and version again"
+        style={{ ...S.btn, display: "inline-flex", alignItems: "center", gap: 6, opacity: info.loading ? 0.6 : 1 }}
+      >
+        <Icon size={13}>
+          <path d="M21 12a9 9 0 1 1-2.6-6.4" />
+          <path d="M21 4v5h-5" />
+        </Icon>
+        {info.loading ? "Refreshing…" : "Refresh"}
+      </button>
+    </div>
+  );
+
   const state = loadState(info);
-  if (state) return state;
+  if (state) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {refresh}
+        {state}
+      </div>
+    );
+  }
   const { deployments, editable } = info.data;
   const mayEdit = canEdit && editable;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {refresh}
       {canEdit && !editable && (
         <div style={{ ...S.dataWarn, margin: 0 }}>
           <span>⚠</span>

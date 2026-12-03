@@ -269,12 +269,39 @@ export function DeploymentsTab() {
   const { info, editing, draft, setDraft, busy, error, startEdit, cancel, save } = useDeployments();
   const button =
     "inline-flex items-center gap-1.5 rounded-md border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50";
+
+  // Above the loading/error state, so a failed check can be retried from here.
+  const refresh = (
+    <div className="flex items-center justify-end gap-2">
+      {info.loadedAt && (
+        <span className="text-xs text-gray-500 dark:text-gray-400">
+          Checked {new Date(info.loadedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+        </span>
+      )}
+      <button type="button" className={button} onClick={info.reload} disabled={info.loading} title="Check each host's live status and version again">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.6-6.4" />
+          <path d="M21 4v5h-5" />
+        </svg>
+        {info.loading ? "Refreshing…" : "Refresh"}
+      </button>
+    </div>
+  );
+
   const state = feedState(info);
-  if (state) return state;
+  if (state) {
+    return (
+      <div className="space-y-3">
+        {refresh}
+        {state}
+      </div>
+    );
+  }
   const { deployments, editable } = info.data;
 
   return (
     <div className="space-y-3">
+      {refresh}
       {!editable && (
         <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
           These links cannot be changed until the server has a database (DATABASE_URL).
