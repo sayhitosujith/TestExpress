@@ -7041,7 +7041,7 @@ export default function TestRunner() {
             </svg>
           </a>
           <a
-            href="https://linkedin.com/company/testexpress"
+            href="https://www.linkedin.com/in/test-express-b365b2438/"
             target="_blank"
             rel="noreferrer"
             aria-label="LinkedIn"
