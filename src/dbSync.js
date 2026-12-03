@@ -27,10 +27,11 @@
 //
 // Boot reads are deliberately narrow. sheetsSync claims that job whenever a sheet
 // is configured, and two engines writing the same keys would fight, so this module
-// only fills the gap: hydrateMissing() populates collections this browser has
-// never had (no baseline entry), which cannot collide with anything. A collection
-// it has synced and the user then emptied is a deletion, and is left empty. pullCollections() overwrites
-// wholesale and stays an explicit, opt-in restore.
+// only fills the gap: hydrateUnseen() adds records this browser has never seen
+// (key neither local nor in the baseline), which cannot collide with anything. A
+// record it has synced and the user then deleted is in the baseline, and stays
+// deleted. pullCollections() overwrites wholesale and stays an explicit, opt-in
+// restore.
 import {
   getRegistrationsStatus,
   saveRegistrations,
@@ -420,51 +421,87 @@ export async function pullCollections() {
 }
 
 /**
- * Fills in, from the database, only the collections this browser holds nothing
- * for. Returns what it loaded.
+ * Adds, from the database, the records this browser has never seen: ones made
+ * in another browser (localhost, a colleague's machine) since this one last
+ * synced. Returns what it loaded.
  *
  * Boot hydration is normally sheetsSync's job (see the note at the top of this
  * file), but that engine does nothing at all when no spreadsheet is configured —
- * and then a browser with empty localStorage shows no data even though the
- * database is full. Worse, sign-in reads `registeredUsers` straight out of
- * localStorage, so an unhydrated browser cannot log in against registrations
- * that plainly exist.
+ * and then a browser shows only what it wrote itself, even though the database
+ * holds more. Sign-in also reads `registeredUsers` straight out of localStorage,
+ * so an unhydrated browser cannot log in against registrations that exist.
  *
- * Restricted to keys that are empty locally, which is what makes it safe to run
- * whether or not a sheet is configured: a collection this browser already has is
- * never overwritten, so a local edit that has not been pushed yet cannot be lost.
- * Unlike pullCollections(), this can never clobber.
+ * A record is unseen when its key is neither held locally nor in this browser's
+ * baseline. The baseline is what makes it safe: a key there that is missing
+ * locally was deleted here, possibly with the deletion still on its way, and
+ * refilling it is what once brought every deleted test case back on refresh.
+ * Local records are never overwritten, so an unpushed edit cannot be lost —
+ * unlike pullCollections(), this can never clobber.
+ *
+ * Collections with no keyOf cannot tell records apart, so they keep the
+ * whole-collection rule: filled only when empty and never synced here.
  */
-export async function hydrateMissing() {
+export async function hydrateUnseen() {
   baseline = loadBaseline();
   const loaded = [];
   for (const collection of COLLECTIONS) {
-    if (readLocal(collection).length) continue;
-    // Empty, but this browser has synced it before: the user emptied it, and the
-    // deletion is still on its way to the database. Refilling it here is what
-    // brought every deleted test case back on refresh. Read-only collections are
-    // the exception -- the server owns them, and sign-in needs registrations.
-    if (!collection.readOnly && baseline.has(collection.key)) continue;
     try {
-      const rows = await collection.pull();
-      if (!rows.length) continue;
-      const json = JSON.stringify(rows);
-      localStorage.setItem(collection.key, JSON.stringify(storedShape(collection, rows)));
-      // Recorded so the first push does not re-upload what was just pulled, with
-      // the server keys of what arrived so that deleting it later reaches the
-      // database. A collection with no keyOf records none: an empty list
-      // authorises no deletions, which is the safe direction.
-      baseline.set(collection.key, {
-        hash: hashOf(json),
-        keys: collection.keyOf ? rows.map(collection.keyOf).filter(Boolean) : [],
-      });
-      loaded.push({ collection: collection.name, count: rows.length });
+      const count = collection.keyOf
+        ? await mergeUnseen(collection)
+        : await fillIfNeverSynced(collection);
+      if (count) loaded.push({ collection: collection.name, count });
     } catch (err) {
       console.warn(`[dbSync] hydrate ${collection.name} failed:`, err.message);
     }
   }
   if (loaded.length) saveBaseline();
   return loaded;
+}
+
+// Ordered collections carry a position while in the database (see withPosition).
+// Unseen records go after this browser's own, in the order their author kept,
+// and the whole list is renumbered so the two sets cannot interleave.
+const appendRecords = (local, unseen) => {
+  const ordered = [...local, ...unseen].some((row) => row && row.position !== undefined);
+  return ordered
+    ? withPosition([...inPositionOrder(local), ...inPositionOrder(unseen)])
+    : [...local, ...unseen];
+};
+
+async function mergeUnseen(collection) {
+  const local = readLocal(collection);
+  const known = baseline.get(collection.key);
+  const seen = new Set([...local.map(collection.keyOf), ...(known ? known.keys : [])]);
+  const unseen = (await collection.pull()).filter((row) => {
+    const key = collection.keyOf(row);
+    return key && !seen.has(key);
+  });
+  if (!unseen.length) return 0;
+
+  localStorage.setItem(collection.key, JSON.stringify(storedShape(collection, appendRecords(local, unseen))));
+  // The new keys join the baseline so deleting one of these later reaches the
+  // database. The hash is kept, so a browser that also holds records of its own
+  // still pushes them; one that held nothing now matches the database exactly,
+  // and recording that saves re-uploading every record it just pulled.
+  const fresh = !local.length && !known;
+  baseline.set(collection.key, {
+    hash: fresh ? hashOf(JSON.stringify(readLocal(collection))) : known ? known.hash : "",
+    keys: [...(known ? known.keys : local.map(collection.keyOf)), ...unseen.map(collection.keyOf)],
+  });
+  return unseen.length;
+}
+
+async function fillIfNeverSynced(collection) {
+  if (readLocal(collection).length) return 0;
+  // Read-only collections are the exception -- the server owns them, and
+  // sign-in needs registrations.
+  if (!collection.readOnly && baseline.has(collection.key)) return 0;
+  const rows = await collection.pull();
+  if (!rows.length) return 0;
+  localStorage.setItem(collection.key, JSON.stringify(storedShape(collection, rows)));
+  // No keys: an empty list authorises no deletions, the safe direction.
+  baseline.set(collection.key, { hash: hashOf(JSON.stringify(rows)), keys: [] });
+  return rows.length;
 }
 
 let timer = null;

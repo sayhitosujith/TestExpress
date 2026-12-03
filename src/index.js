@@ -38,7 +38,7 @@ import SuperAdmin from './SuperAdmin';
 import TestRunner from './TestRunner';
 import Healer from './Healer';
 import { startSheetsSync } from './sheetsSync';
-import { startDbSync, hydrateMissing } from './dbSync';
+import { startDbSync, hydrateUnseen } from './dbSync';
 import { applyPendingWipe, installDataWipeGuard } from './dataWipe';
 // Deletes plaintext passwords left in this browser by builds that compared them
 // client-side. Runs before anything reads registeredUsers.
@@ -226,7 +226,7 @@ async function loadBootData() {
   const remaining = deadline - Date.now();
   if (remaining <= 0) return;
   try {
-    const loaded = await withDeadline(hydrateMissing(), remaining);
+    const loaded = await withDeadline(hydrateUnseen(), remaining);
     if (Array.isArray(loaded) && loaded.length) {
       console.info("[dbSync] hydrated from database:", loaded);
     }
