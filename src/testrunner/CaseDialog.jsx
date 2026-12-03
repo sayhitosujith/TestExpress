@@ -166,6 +166,12 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, p
               {editing ? (
                 <select style={input} value={draft.linkedTestId || ""} onChange={set("linkedTestId")}>
                   <option value="">Nothing yet (manual)</option>
+                  {/* This lists recorded tests, not people: say so when there are none, or the empty list reads as broken. */}
+                  {!tests.length && (
+                    <option value="" disabled>
+                      No recorded tests yet: record one with AI Recorder to link it here
+                    </option>
+                  )}
                   {tests.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name}
