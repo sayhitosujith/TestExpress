@@ -158,6 +158,23 @@ export function stampLink(prev, next, now) {
   return prev && prev.linkedTestId === next.linkedTestId ? next : { ...next, linkedAt: now };
 }
 
+/**
+ * A new hand-written case from the dialog's fields: the next TC number, the
+ * creator, timestamps and link stamp. The one way a case is created by hand,
+ * shared by the Test Cases page and the plan form, so both number alike.
+ *
+ * @param {object} fields what the case dialog collected.
+ * @param {object[]} cases the existing cases, for the next TC number.
+ * @param {string|null} createdBy the signed-in user's email.
+ * @param {number} [now=Date.now()]
+ * @returns {object} a normalized case.
+ */
+export function createCase(fields, cases, createdBy, now = Date.now()) {
+  return normalizeCase(
+    stampLink(null, { ...fields, id: `case-${now}`, key: nextKey(cases), source: "manual", createdAt: now, updatedAt: now, createdBy }, now),
+  );
+}
+
 export const automationOf = (c, testIds) => (c.linkedTestId && testIds.has(c.linkedTestId) ? "automated" : "manual");
 
 /**

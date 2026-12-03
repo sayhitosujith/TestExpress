@@ -17,8 +17,8 @@ import {
   casesFromCsv,
   casesFromTests,
   casesToCsv,
+  createCase,
   filterCases,
-  nextKey,
   normalizeCase,
   optionOf,
   parseCsv,
@@ -136,15 +136,9 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
   const saveCase = (fields) => {
     const now = Date.now();
     const existing = dialog && dialog.id ? cases.find((c) => c.id === dialog.id) : null;
-    const record = normalizeCase(
-      stampLink(
-        existing,
-        existing
-          ? { ...existing, ...fields, updatedAt: now }
-          : { ...fields, id: `case-${now}`, key: nextKey(cases), source: "manual", createdAt: now, updatedAt: now, createdBy: userEmail },
-        now,
-      ),
-    );
+    const record = existing
+      ? normalizeCase(stampLink(existing, { ...existing, ...fields, updatedAt: now }, now))
+      : createCase(fields, cases, userEmail, now);
     // Closes on success, leaving the confirmation on the page; on a failed save
     // the dialog stays open with the edits, so nothing typed is lost.
     if (commit(existing ? cases.map((c) => (c.id === record.id ? record : c)) : [record, ...cases], existing ? `✓ Saved ${record.key}: ${record.title}` : `✓ Created ${record.key}: ${record.title}`)) {

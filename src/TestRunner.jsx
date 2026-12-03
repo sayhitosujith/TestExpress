@@ -6795,6 +6795,7 @@ export default function TestRunner() {
             <TestPlansView
               tests={recorded}
               runs={runs}
+              userEmail={user ? user.email : null}
               folders={caseFolders}
               suiteNameOf={suiteNameOf}
               onRun={(tests, name) => runTests(tests, `Plan: ${name}`)}
