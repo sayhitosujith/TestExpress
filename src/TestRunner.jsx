@@ -6267,18 +6267,6 @@ export default function TestRunner() {
                   onClick: () => setView("plans"),
                 },
                 {
-                  key: "aigen",
-                  label: "AI Test Gen",
-                  icon: <Icon size={15}><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></Icon>,
-                  hint: "Generate a test case from a user story",
-                  // Into the suite you are looking at, else Unfiled.
-                  onClick: () =>
-                    setNewTest({
-                      suiteId: current && suiteIndex.has(current.suiteId) ? current.suiteId : null,
-                      how: "story",
-                    }),
-                },
-                {
                   key: "sources",
                   label: "Sources",
                   icon: <Icon size={15}><path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z" /><path d="M4 19V5" /><path d="M9 7h6" /></Icon>,
@@ -6720,6 +6708,29 @@ export default function TestRunner() {
 
         {/* Center: the selected test's steps */}
         <main className={`tr-main${detailOpen ? "" : " is-collapsed"}`} style={S.main}>
+          {/* Its own row rather than inside each view's header: the headers are
+              built differently and several already carry actions on the right,
+              so one row here is the same place on every page and collides with
+              none of them. */}
+          <div style={S.pageTools}>
+            <button
+              type="button"
+              style={{ ...S.btn, ...S.btnAccent, ...S.btnIcon }}
+              title="Generate a test case from a user story"
+              // Into the suite you are looking at, else Unfiled.
+              onClick={() =>
+                setNewTest({
+                  suiteId: current && suiteIndex.has(current.suiteId) ? current.suiteId : null,
+                  how: "story",
+                })
+              }
+            >
+              <Icon size={14}>
+                <path d="M13 2 4 14h7l-1 8 9-12h-7z" />
+              </Icon>
+              AI Test Gen
+            </button>
+          </div>
           {view === "cases" ? (
             <TestCasesView
               tests={recorded}
@@ -14277,7 +14288,8 @@ const S = {
     overflowY: "auto",
   },
   emptyState: {
-    height: "100%",
+    // Less the page-tools row above it, so centring it does not scroll the page.
+    height: "calc(100% - 44px)",
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
@@ -14285,6 +14297,7 @@ const S = {
     textAlign: "center",
     padding: 24,
   },
+  pageTools: { display: "flex", justifyContent: "flex-end", gap: 8, marginBottom: 10 },
   mainHead: { marginBottom: 18 },
   mainTitle: { fontSize: 18, fontWeight: 800 },
   mainDesc: { fontSize: 13, color: "var(--tr-dim)", marginTop: 3 },

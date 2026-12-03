@@ -28,6 +28,9 @@ import { getPeople } from "../api/corporate";
 import { CASES_KEY, loadCases, persistCases } from "./store";
 import { EmptyNote, Pill, Verdict, button, card, input, muted, plural, primaryButton, td, th } from "./viewKit";
 
+// Rows per page of the case table.
+const PAGE_SIZE = 10;
+
 /**
  * Test Management → Test Cases: the written test cases, organised in folders,
  * filtered, edited in bulk, and moved in and out as CSV.
@@ -98,6 +101,13 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
   const folderName = (id) => (folders.find((f) => f.id === id) || { name: "" }).name;
   const stats = caseStats(cases, testIds);
   const shown = useMemo(() => filterCases(cases, filters, testIds, folderIds), [cases, filters, testIds, folderIds]);
+  const [page, setPage] = useState(1);
+  const pageCount = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
+  // A new filter starts from the first page; it is a different list.
+  useEffect(() => setPage(1), [filters]);
+  // Deleting the last rows of the last page would otherwise leave an empty page.
+  useEffect(() => setPage((p) => Math.min(p, pageCount)), [pageCount]);
+  const pageRows = shown.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const allTags = useMemo(() => [...new Set(cases.flatMap((c) => c.tags))].sort(), [cases]);
   // Everyone a case can be assigned to: the organisation, plus anybody a case
   // is already assigned to who has since left it, so their cases stay findable.
@@ -427,7 +437,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                   </tr>
                 </thead>
                 <tbody>
-                  {shown.map((c) => {
+                  {pageRows.map((c) => {
                     const history = caseRuns(c, runs);
                     const automation = optionOf(AUTOMATION, automationOf(c, testIds));
                     const pill = (list, v) => <Pill color={optionOf(list, v).color}>{optionOf(list, v).label}</Pill>;
@@ -487,6 +497,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                   )}
                 </tbody>
               </table>
+              <Pager page={page} pageCount={pageCount} total={shown.length} onPage={setPage} />
             </div>
           )}
         </div>
@@ -644,5 +655,50 @@ function RenameFolderForm({ folder, onSave, onCancel }) {
         </button>
       </div>
     </form>
+  );
+}
+
+/** Pages the given page numbers onto: 1 … p-1 p p+1 … last, with gaps as null. */
+function pageWindow(page, pageCount) {
+  const keep = new Set([1, pageCount, page - 1, page, page + 1].filter((n) => n >= 1 && n <= pageCount));
+  const out = [];
+  [...keep].sort((a, b) => a - b).forEach((n, i, all) => {
+    if (i && n - all[i - 1] > 1) out.push(null);
+    out.push(n);
+  });
+  return out;
+}
+
+/** The pager under the case table: which rows are showing, and the way to the others. */
+function Pager({ page, pageCount, total, onPage }) {
+  if (!total) return null;
+  const from = (page - 1) * PAGE_SIZE + 1;
+  const to = Math.min(page * PAGE_SIZE, total);
+  const pageBtn = (active) => ({ ...button, minWidth: 30, padding: "4px 8px", ...(active ? { background: "var(--tr-accent-solid)", borderColor: "var(--tr-accent-solid)", color: "#fff", fontWeight: 700 } : {}) });
+  return (
+    <nav aria-label="Test case pages" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", padding: "10px 14px", borderTop: "1px solid var(--tr-border)" }}>
+      <span style={muted}>
+        Showing {from}–{to} of {plural(total, "test case")}
+      </span>
+      {pageCount > 1 && (
+        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <button type="button" style={{ ...button, padding: "4px 10px", opacity: page === 1 ? 0.5 : 1 }} disabled={page === 1} onClick={() => onPage(page - 1)}>
+            ‹ Prev
+          </button>
+          {pageWindow(page, pageCount).map((n, i) =>
+            n === null ? (
+              <span key={`gap${i}`} style={{ ...muted, padding: "0 4px" }}>…</span>
+            ) : (
+              <button key={n} type="button" style={pageBtn(n === page)} aria-current={n === page ? "page" : undefined} onClick={() => onPage(n)}>
+                {n}
+              </button>
+            ),
+          )}
+          <button type="button" style={{ ...button, padding: "4px 10px", opacity: page === pageCount ? 0.5 : 1 }} disabled={page === pageCount} onClick={() => onPage(page + 1)}>
+            Next ›
+          </button>
+        </div>
+      )}
+    </nav>
   );
 }
