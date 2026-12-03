@@ -106,4 +106,19 @@ const cases = createCollectionStore({
   ],
 });
 
-module.exports = { tests, projects, schedules, dataSets, cases };
+// Test plans (Test Management → Test Plans), with their manual results inside
+// the record. Keyed by id, not the TP number: two browsers that each made a
+// plan before syncing can both have a TP-1, and a shared link must name one.
+const plans = createCollectionStore({
+  table: 'testrunner_plans',
+  keyColumn: 'plan_id',
+  keyOf: byId,
+  keyHint: 'must have an id',
+  columns: [
+    { name: 'plan_key', from: (p) => p.key },
+    { name: 'name', from: (p) => p.name },
+    { name: 'status', from: (p) => p.status },
+  ],
+});
+
+module.exports = { tests, projects, schedules, dataSets, cases, plans };

@@ -4824,7 +4824,11 @@ export default function TestRunner() {
   const [selectedId, setSelectedId] = useState(() => loadRecorded()[0]?.id || null);
   // Which main view the left nav has on show. The dashboard is the landing
   // view; the explorer is the Project › Suite tree beside the selected test.
-  const [view, setView] = useState("dashboard"); // dashboard | explorer | results | cases | plans | sources | mapping | coverage | defects | files | git | reports
+  // A shared plan link (/TestRunner?plan=<id>) opens Test Plans on that plan.
+  // Read once and then dropped from the URL, so a reload or coming back to
+  // Test Plans later lands on the list, not the linked plan again.
+  const [linkedPlanId, setLinkedPlanId] = useState(() => new URLSearchParams(window.location.search).get("plan"));
+  const [view, setView] = useState(() => (linkedPlanId ? "plans" : "dashboard")); // dashboard | explorer | results | cases | plans | sources | mapping | coverage | defects | files | git | reports
   // Lifted out of UserMenu so the nav's Settings link can open the same modal.
   // false when closed, otherwise the section to open on ("account" for Profile).
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -6800,6 +6804,11 @@ export default function TestRunner() {
               suiteNameOf={suiteNameOf}
               onRun={(tests, name) => runTests(tests, `Plan: ${name}`)}
               busy={!!recorder || queue.length > 0}
+              openPlanId={linkedPlanId}
+              onLinkOpened={() => {
+                setLinkedPlanId(null);
+                navigate("/TestRunner", { replace: true });
+              }}
             />
           ) : view === "coverage" ? (
             <CoverageView tests={recorded} runs={runs} suiteNameOf={suiteNameOf} />

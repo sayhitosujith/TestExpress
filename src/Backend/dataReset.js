@@ -25,6 +25,7 @@ const PG_TABLES = [
   'testrunner_schedules',
   'testrunner_data_sets',
   'testrunner_cases',
+  'testrunner_plans',
   'appointments',
   'appointment_history',
   'patients',

@@ -44,6 +44,7 @@ import {
   testRunnerSchedules,
   testRunnerDataSets,
   testRunnerCases,
+  testRunnerPlans,
 } from "./api/testRunnerOnline";
 import {
   RECORDED_KEY,
@@ -51,6 +52,7 @@ import {
   SCHEDULES_KEY,
   TESTDATA_KEY,
   CASES_KEY,
+  PLANS_KEY,
 } from "./testrunner/store";
 
 // localStorage key -> the API that persists it. Mirrors TAB_KEYS in sheetsSync.js
@@ -154,6 +156,19 @@ export const COLLECTIONS = [
     status: testRunnerCases.status,
     push: testRunnerCases.push,
     pull: testRunnerCases.pull,
+    toRows: (stored) => (Array.isArray(stored) ? withPosition(stored) : []),
+    toStored: inPositionOrder,
+  },
+  {
+    // Test plans, manual results included, so a plan's link opens it for a
+    // teammate and a verdict recorded on one machine counts on every other.
+    name: "testrunner test plans",
+    key: PLANS_KEY,
+    slug: "testrunner/plans",
+    keyOf: byId,
+    status: testRunnerPlans.status,
+    push: testRunnerPlans.push,
+    pull: testRunnerPlans.pull,
     toRows: (stored) => (Array.isArray(stored) ? withPosition(stored) : []),
     toStored: inPositionOrder,
   },

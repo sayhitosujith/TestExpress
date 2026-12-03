@@ -1,4 +1,5 @@
 import { automationOf } from "./testCases";
+import { currentResults } from "./planModel";
 // The figures the Test Runner dashboard shows, derived from the recorded tests
 // and their run history.
 //
@@ -235,11 +236,11 @@ export function planManualCases(plan, cases, tests) {
 
 /**
  * How far a plan has got: its automated tests by their latest run, and its
- * manual cases by the verdict recorded for them in this plan (Execute
- * manually). A manual case with no verdict is untested. Every item counts
+ * manual cases by the verdict recorded for them in the plan's newest cycle
+ * (Execute manually). A manual case with no verdict is untested. Every item counts
  * once, so executed can never exceed the total.
  *
- * @param {object} plan its `manualResults` map case ids to { status: "passed"|"failed"|"blocked" }.
+ * @param {object} plan manual verdicts are read from its newest cycle (see planModel.js).
  * @param {object[]} tests the recorded tests.
  * @param {object[]} cases the written test cases.
  * @param {Object<string, object[]>} runs run history per test id.
@@ -250,7 +251,7 @@ export function planManualCases(plan, cases, tests) {
 export function planProgress(plan, tests, cases, runs, tagsOf) {
   const automated = planTests(plan, tests, tagsOf, cases);
   const manual = planManualCases(plan, cases, tests);
-  const results = (plan && plan.manualResults) || {};
+  const results = plan ? currentResults(plan) : {};
   let passed = 0;
   let failed = 0;
   let blocked = 0;

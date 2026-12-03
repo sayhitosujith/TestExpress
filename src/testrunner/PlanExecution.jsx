@@ -98,19 +98,21 @@ function ManualCase({ c, result, onRecord }) {
 
 /**
  * Execute manually: walk a plan's manual cases one by one and record Pass,
- * Fail or Blocked for each, with a note. Verdicts are kept on the plan, so the
- * same case can pass in one plan (release 1.1) and be untested in another.
+ * Fail or Blocked for each, with a note. Verdicts are kept per cycle, so the
+ * same case can fail in Cycle 1 and pass in the Cycle 2 retest, and per plan,
+ * so it can pass in release 1.1 and be untested in 1.2.
  *
  * @param {object} props
  * @param {object} props.plan the plan being executed.
+ * @param {{name: string, results: object}} props.cycle the cycle verdicts are recorded in.
  * @param {object[]} props.cases its manual cases (from planProgress().manual).
  * @param {(caseId: string, result: {status: string, note: string}|null) => void} props.onRecord
  *   records a verdict, or clears it with null.
- * @param {() => void} props.onBack returns to the plan list.
+ * @param {() => void} props.onBack returns to where execution was started.
  */
-export default function PlanExecution({ plan, cases, onRecord, onBack }) {
+export default function PlanExecution({ plan, cycle, cases, onRecord, onBack }) {
   const [filter, setFilter] = useState("all");
-  const results = plan.manualResults || {};
+  const results = cycle.results || {};
   const statusOf = (c) => (results[c.id] ? results[c.id].status : "untested");
   const shown = cases.filter((c) => filter === "all" || statusOf(c) === filter);
   const count = (value) => (value === "all" ? cases.length : cases.filter((c) => statusOf(c) === value).length);
@@ -119,11 +121,11 @@ export default function PlanExecution({ plan, cases, onRecord, onBack }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <PageHeader
-        title={`Execute "${plan.name}"`}
+        title={`Execute "${plan.name}" · ${cycle.name}`}
         subtitle={`${plan.key}${plan.version ? ` · ${plan.version}` : ""}${plan.sprint ? ` · ${plan.sprint}` : ""} · ${tested} of ${plural(cases.length, "manual case")} executed`}
       >
         <button type="button" style={button} onClick={onBack}>
-          ← Back to plans
+          ← Back
         </button>
       </PageHeader>
       <div role="tablist" aria-label="Filter by result" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
