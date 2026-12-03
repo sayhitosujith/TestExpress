@@ -3,7 +3,7 @@ import { planManualCases, planTests } from "./dashboardStats";
 import { ImportCasesDialog, portal } from "./PlanCaseImport";
 import { STATUS_COLOR, copyPlanLink, cycleCounts, cyclesOf, nextCycleName, statusOf } from "./planModel";
 import { tagsOf } from "./spec";
-import { PRIORITIES, TYPES, automationOf } from "./testCases";
+import { PRIORITIES, TYPES, automationOption } from "./testCases";
 import { EmptyNote, Pill, ago, button, card, cardTitle, input, muted, plural, primaryButton, td, th } from "./viewKit";
 
 const TABS = [
@@ -79,7 +79,7 @@ function CasesTab({ plan, tests, cases, folders, onUpdate, onReloadCases }) {
               {rows.map((c) => {
                 const priority = optionOf(PRIORITIES, c.priority);
                 const type = optionOf(TYPES, c.type);
-                const automated = automationOf(c, recorded) === "automated";
+                const automation = automationOption(c, recorded);
                 return (
                   <tr key={c.id}>
                     <td style={td}>
@@ -93,7 +93,7 @@ function CasesTab({ plan, tests, cases, folders, onUpdate, onReloadCases }) {
                       <Pill color={type.color}>{type.label}</Pill>
                     </td>
                     <td style={td}>
-                      <Pill color={automated ? "var(--tr-pass)" : "var(--tr-dim)"}>{automated ? "Automated" : "Manual"}</Pill>
+                      <Pill color={automation.color}>{automation.label}</Pill>
                     </td>
                     <td style={{ ...td, textAlign: "center" }}>
                       <button

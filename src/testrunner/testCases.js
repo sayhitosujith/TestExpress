@@ -49,8 +49,10 @@ export const SOURCES = [
   { value: "import", label: "Imported" },
   { value: "recorded", label: "From recording" },
 ];
+// Automated is a fixed green, not --tr-pass: that follows the theme colour, so
+// under a blue theme Automated read as just another blue pill.
 export const AUTOMATION = [
-  { value: "automated", label: "Automated", color: "var(--tr-pass)" },
+  { value: "automated", label: "Automated", color: "#16a34a" },
   { value: "manual", label: "Manual", color: "var(--tr-dim)" },
 ];
 
@@ -176,6 +178,9 @@ export function createCase(fields, cases, createdBy, now = Date.now()) {
 }
 
 export const automationOf = (c, testIds) => (c.linkedTestId && testIds.has(c.linkedTestId) ? "automated" : "manual");
+
+/** A case's automation as its AUTOMATION entry (label and colour), for a pill. */
+export const automationOption = (c, testIds) => AUTOMATION.find((o) => o.value === automationOf(c, testIds));
 
 /**
  * The header counts: total, % automated, and how many are Critical and High.

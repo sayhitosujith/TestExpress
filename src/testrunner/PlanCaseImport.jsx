@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { automationOf } from "./testCases";
+import { automationOption } from "./testCases";
 import { Pill, button, input, muted, plural, primaryButton } from "./viewKit";
 
 // The plan pages' case picking: the folder-grouped case list and the Import
@@ -98,7 +98,7 @@ export function CaseList({ cases, tests, folders, query: q, selected, onChange, 
             </div>
             {expanded &&
               g.cases.map((c) => {
-                const automated = automationOf(c, recorded) === "automated";
+                const automation = automationOption(c, recorded);
                 return (
                   <label key={c.id} style={{ ...rowStyle, paddingLeft: 28 }}>
                     <input type="checkbox" checked={selected.has(c.id)} onChange={() => toggleIn(onChange, c.id)} />
@@ -106,7 +106,7 @@ export function CaseList({ cases, tests, folders, query: q, selected, onChange, 
                     <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600, color: "var(--tr-text)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={c.title}>
                       {c.title}
                     </span>
-                    <Pill color={automated ? "var(--tr-pass)" : "var(--tr-dim)"}>{automated ? "Automated" : "Manual"}</Pill>
+                    <Pill color={automation.color}>{automation.label}</Pill>
                   </label>
                 );
               })}
