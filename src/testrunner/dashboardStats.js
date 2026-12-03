@@ -234,29 +234,39 @@ export function planManualCases(plan, cases, tests) {
 }
 
 /**
- * How far a plan has got: its automated tests by their latest run, with its
- * manual cases counted in the total but never as executed (nothing records a
- * verdict for them). Executed can therefore never exceed the total.
+ * How far a plan has got: its automated tests by their latest run, and its
+ * manual cases by the verdict recorded for them in this plan (Execute
+ * manually). A manual case with no verdict is untested. Every item counts
+ * once, so executed can never exceed the total.
  *
- * @param {object} plan
+ * @param {object} plan its `manualResults` map case ids to { status: "passed"|"failed"|"blocked" }.
  * @param {object[]} tests the recorded tests.
  * @param {object[]} cases the written test cases.
  * @param {Object<string, object[]>} runs run history per test id.
  * @param {(test: object) => string[]} tagsOf a test's tags.
- * @returns {{total: number, executed: number, passed: number, failed: number, automated: object[], manual: object[]}}
+ * @returns {{total: number, executed: number, passed: number, failed: number, blocked: number,
+ *   automated: object[], manual: object[]}}
  */
 export function planProgress(plan, tests, cases, runs, tagsOf) {
   const automated = planTests(plan, tests, tagsOf, cases);
   const manual = planManualCases(plan, cases, tests);
+  const results = (plan && plan.manualResults) || {};
   let passed = 0;
   let failed = 0;
+  let blocked = 0;
   automated.forEach((t) => {
     const latest = latestOf(runs, t.id);
     if (!latest) return;
     if (latest.status === "failed") failed += 1;
     else passed += 1;
   });
-  return { total: automated.length + manual.length, executed: passed + failed, passed, failed, automated, manual };
+  manual.forEach((c) => {
+    const status = results[c.id] && results[c.id].status;
+    if (status === "passed") passed += 1;
+    else if (status === "failed") failed += 1;
+    else if (status === "blocked") blocked += 1;
+  });
+  return { total: automated.length + manual.length, executed: passed + failed + blocked, passed, failed, blocked, automated, manual };
 }
 
 /**

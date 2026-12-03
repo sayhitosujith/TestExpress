@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { planManualCases, planProgress, planTests } from "./dashboardStats";
 import { tagsOf } from "./spec";
 import CaseDialog from "./CaseDialog";
+import PlanExecution from "./PlanExecution";
 import { loadCases, loadPlans, persistCases, persistPlans } from "./store";
 import { automationOf, createCase, normalizeCase } from "./testCases";
 import { EmptyNote, PageHeader, Pill, button, card, cardTitle, input, muted, pct, plural, primaryButton } from "./viewKit";
@@ -74,6 +75,19 @@ export default function TestPlansView({ tests, runs, folders, suiteNameOf, onRun
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [picked, setPicked] = useState(null); // null when not bulk-selecting, else plan ids
+  const [executing, setExecuting] = useState(null); // plan id being executed manually
+
+  /** Records (or with null, clears) a manual case's verdict in one plan, stamped with who and when. */
+  const recordResult = (planId, caseId, result) =>
+    save(
+      plans.map((p) => {
+        if (p.id !== planId) return p;
+        const manualResults = { ...(p.manualResults || {}) };
+        if (result) manualResults[caseId] = { ...result, at: Date.now(), by: userEmail || null };
+        else delete manualResults[caseId];
+        return { ...p, manualResults, updatedAt: Date.now() };
+      }),
+    );
 
   const save = (next) => {
     const reason = persistPlans(next);
@@ -115,6 +129,21 @@ export default function TestPlansView({ tests, runs, folders, suiteNameOf, onRun
       else next.add(id);
       return next;
     });
+
+  const running = executing && plans.find((p) => p.id === executing);
+  if (running) {
+    return (
+      <>
+        {error && <div style={{ ...muted, color: "var(--tr-rec)" }}>{error}</div>}
+        <PlanExecution
+          plan={running}
+          cases={planProgress(running, tests, cases, runs, tagsOf).manual}
+          onRecord={(caseId, result) => recordResult(running.id, caseId, result)}
+          onBack={() => setExecuting(null)}
+        />
+      </>
+    );
+  }
 
   if (editing) {
     const plan = editing === "new" ? null : plans.find((p) => p.id === editing);
@@ -233,6 +262,10 @@ export default function TestPlansView({ tests, runs, folders, suiteNameOf, onRun
               onOpen={() => setEditing(plan.id)}
               onRun={(list) => onRun(list, plan.name)}
               onDelete={() => removePlans([plan.id])}
+              onExecute={() => {
+                reloadCases();
+                setExecuting(plan.id);
+              }}
             />
           ))}
         </div>
@@ -246,7 +279,7 @@ export default function TestPlansView({ tests, runs, folders, suiteNameOf, onRun
  * and passed; and its actions. While bulk-selecting (`picked` is a boolean) it
  * carries a checkbox instead of actions, so picking a plan cannot delete it.
  */
-function PlanCard({ plan, progress: pr, busy, picked, onPick, onOpen, onRun, onDelete }) {
+function PlanCard({ plan, progress: pr, busy, picked, onPick, onOpen, onRun, onDelete, onExecute }) {
   const picking = typeof picked === "boolean";
   const status = statusOf(plan);
   const width = (n) => `${pr.total ? (n / pr.total) * 100 : 0}%`;
@@ -287,10 +320,12 @@ function PlanCard({ plan, progress: pr, busy, picked, onPick, onOpen, onRun, onD
       <div style={{ display: "flex", height: 6, borderRadius: 3, overflow: "hidden", background: "var(--tr-border)" }} aria-hidden="true">
         <span style={{ width: width(pr.passed), background: "var(--tr-pass)" }} />
         <span style={{ width: width(pr.failed), background: "var(--tr-rec)" }} />
+        <span style={{ width: width(pr.blocked), background: "var(--tr-warn)" }} />
       </div>
       <div style={{ display: "flex", gap: 10, fontSize: 11.5, fontWeight: 600 }}>
         <span style={{ color: "var(--tr-pass)" }}>{pr.passed} passed</span>
         <span style={{ color: "var(--tr-rec)" }}>{pr.failed} failed</span>
+        {pr.blocked > 0 && <span style={{ color: "var(--tr-warn)" }}>{pr.blocked} blocked</span>}
         {pr.manual.length > 0 && <span style={muted}>{plural(pr.manual.length, "manual case")}</span>}
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 2 }}>
@@ -308,6 +343,15 @@ function PlanCard({ plan, progress: pr, busy, picked, onPick, onOpen, onRun, onD
               onClick={() => onRun(pr.automated)}
             >
               ▶ Run
+            </button>
+            <button
+              type="button"
+              style={{ ...button, opacity: pr.manual.length ? 1 : 0.5 }}
+              disabled={!pr.manual.length}
+              title={pr.manual.length ? `Execute ${plural(pr.manual.length, "manual case")} by hand and record each result` : "This plan has no manual cases"}
+              onClick={onExecute}
+            >
+              ✓ Execute manually
             </button>
             <button type="button" style={primaryButton} onClick={onOpen}>
               Open plan
