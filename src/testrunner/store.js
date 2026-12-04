@@ -10,6 +10,8 @@
 // A recorded test is a serializable list of DOM interactions captured from the
 // live app running in a same-origin iframe. Playback replays them into that
 // iframe (record → save → play back), so it drives the real pages.
+import { normKey, rowValues } from "./testdata";
+
 export const RECORDED_KEY = "testrunner.recordedTests";
 
 // ---- writing under a full quota ------------------------------------------
@@ -170,6 +172,80 @@ export const TESTDATA_KEY = "testrunner.testData";
 // folderId, linkedTestId, steps: [{ action, expected, data }], ... }] — see
 // ./testCases.js for the full shape.
 export const CASES_KEY = "testrunner.testCases";
+
+// ---- test data -----------------------------------------------------------
+// The named values recordings refer to instead of the literal that was typed
+// while recording — see ./testrunner/testdata for the substitution rules and why
+// they live outside this file.
+//
+// Workspace-wide rather than per-test, because the point of a data set is that
+// several tests share it: changing the staging login should not mean editing
+// nine recordings. Which set is live is one choice here; a test that only ever
+// makes sense against a particular set pins it by id (test.dataSetId).
+//
+// Here rather than in TestRunner.jsx because the Test Cases editor maps a
+// step's test data to these sets too, and two loaders would normalise apart.
+
+const EMPTY_TEST_DATA = { sets: [], activeId: null };
+
+/** The workspace's test data sets, normalised: { sets, activeId }. */
+export const loadTestData = () => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(TESTDATA_KEY));
+    if (!parsed || typeof parsed !== "object") return EMPTY_TEST_DATA;
+    // Normalised on the way in, like the project tree: this file is exportable
+    // and therefore hand-editable, and every reader downstream indexes straight
+    // into `vars`. One set written without it would throw inside the editor.
+    const sets = (Array.isArray(parsed.sets) ? parsed.sets : [])
+      .filter((s) => s && s.id)
+      .map((s) => ({
+        ...s,
+        name: s.name || "Untitled",
+        vars: (Array.isArray(s.vars) ? s.vars : [])
+          .filter((v) => v && v.key)
+          .map((v) => ({
+            key: normKey(v.key),
+            value: v.value == null ? "" : String(v.value),
+            secret: !!v.secret,
+            // Marks a value as a column of the row table rather than one shared
+            // across every iteration — see ./testrunner/testdata.
+            perRow: !!v.perRow,
+          })),
+        // The row table, normalised for the same reason the vars are: this file
+        // is exportable and therefore hand-editable, and iterationsOf indexes
+        // straight into `values`. A row written without one would throw inside
+        // the grid. An id is minted when absent because React keys the rows by
+        // it and a hand-written file has no reason to have supplied one.
+        rows: (Array.isArray(s.rows) ? s.rows : [])
+          .filter((r) => r && typeof r === "object")
+          .map((r, i) => ({
+            id: r.id || `dr-${i}-${Math.random().toString(36).slice(2, 8)}`,
+            label: typeof r.label === "string" ? r.label : "",
+            // Absent means enabled: a row that arrives without the flag is one
+            // written before rows could be disabled, and silently skipping it
+            // would drop an iteration nobody asked to drop.
+            enabled: r.enabled !== false,
+            values: rowValues(r),
+          })),
+      }));
+    // An activeId naming a set that is gone would leave every test resolving
+    // against nothing while the UI showed a set selected.
+    const activeId = sets.some((s) => s.id === parsed.activeId)
+      ? parsed.activeId
+      : sets.length
+        ? sets[0].id
+        : null;
+    return { sets, activeId };
+  } catch (err) {
+    console.warn("[testData] test data could not be parsed:", err);
+    return EMPTY_TEST_DATA;
+  }
+};
+
+// Same contract as persistRecorded: null on success, a reason on failure. Worth
+// reporting rather than warning to the console — a data set that silently failed
+// to save takes every test that refers to it down with it on the next reload.
+export const persistTestData = (data) => writeJson(TESTDATA_KEY, data, "the test data sets");
 
 /** Written test cases, or [] when none are stored or the entry is unreadable. */
 export const loadCases = () => {

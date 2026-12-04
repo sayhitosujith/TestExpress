@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { PRIORITIES, REVIEWS, SOURCES, STATUSES, TYPES, optionOf } from "./testCases";
+import { loadTestData } from "./store";
+import TestDataPicker, { DataRefPreview } from "./TestDataPicker";
 import { Pill, button, cardTitle, input, muted, primaryButton } from "./viewKit";
 
 /**
@@ -41,6 +43,10 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, p
   });
   const [draft, setDraft] = useState(initial);
   const [problem, setProblem] = useState(null);
+  // Read once: the data sets do not change while a case is open, and the
+  // picker and the previews must agree on what they show.
+  const [testData] = useState(loadTestData);
+  const [mappingStep, setMappingStep] = useState(null); // index of the step whose data is being mapped
   const editing = mode === "edit";
 
   useEffect(() => {
@@ -234,24 +240,56 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, p
               {draft.steps.map((s, i) => (
                 <div key={i} style={{ display: "grid", gridTemplateColumns: stepCols(editing), gap: 8, padding: "8px 10px", borderTop: "1px solid var(--tr-border)", alignItems: "start" }}>
                   <span style={{ ...muted, paddingTop: editing ? 8 : 0 }}>{i + 1}</span>
-                  {["action", "expected", "data"].map((f) =>
-                    editing ? (
+                  {["action", "expected", "data"].map((f) => {
+                    const field = editing ? (
                       <textarea key={f} rows={1} style={{ ...input, resize: "vertical" }} value={s[f]} onChange={(e) => setStep(i, f, e.target.value)} aria-label={`Step ${i + 1} ${f}`} />
                     ) : (
                       <span key={f} style={{ fontSize: 12.5, color: s[f] ? "var(--tr-text-2)" : "var(--tr-muted)", whiteSpace: "pre-wrap" }}>
                         {s[f] || "—"}
                       </span>
-                    ),
-                  )}
+                    );
+                    if (f !== "data") return field;
+                    return (
+                      <div key={f} style={{ minWidth: 0 }}>
+                        {field}
+                        <DataRefPreview value={s.data} testData={testData} />
+                        {editing && (
+                          <button
+                            type="button"
+                            style={{ ...button, padding: "2px 8px", fontSize: 11.5, marginTop: 4 }}
+                            onClick={() => setMappingStep(mappingStep === i ? null : i)}
+                            title="Use a value from Test Data instead of typing it here"
+                          >
+                            🗄 Map from Test Data
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                   {editing && (
                     <button
                       type="button"
                       style={{ ...button, padding: "6px 9px" }}
-                      onClick={() => setDraft((d) => ({ ...d, steps: d.steps.filter((_, k) => k !== i) }))}
+                      onClick={() => {
+                        setMappingStep(null);
+                        setDraft((d) => ({ ...d, steps: d.steps.filter((_, k) => k !== i) }));
+                      }}
                       aria-label={`Remove step ${i + 1}`}
                     >
                       ✕
                     </button>
+                  )}
+                  {editing && mappingStep === i && (
+                    <div style={{ gridColumn: "1 / -1" }}>
+                      <TestDataPicker
+                        testData={testData}
+                        onPick={(ref) => {
+                          setStep(i, "data", ref);
+                          setMappingStep(null);
+                        }}
+                        onClose={() => setMappingStep(null)}
+                      />
+                    </div>
                   )}
                 </div>
               ))}

@@ -55,8 +55,10 @@ const PAGE_SIZE = 10;
  *   creates a folder (a suite, in a new project when projectId is null); answers its id.
  * @param {(folderId: string, name: string) => void} props.onRenameFolder renames a folder (its suite).
  * @param {(folderIds: string[]) => void} props.onDeleteFolders deletes folders in one write; their recorded tests become unfiled.
+ * @param {(tests: object[], label: string) => void} props.onRun plays recorded tests back as one batch; each run lands in `runs`.
+ * @param {boolean} props.runBusy true while a recording or another batch is running, when a new run cannot start.
  */
-export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolders, onAddTests }) {
+export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolders, onAddTests, onRun, runBusy }) {
   const [cases, setCases] = useState(() => loadCases().map(normalizeCase));
   const [filters, setFilters] = useState({});
   const [selected, setSelected] = useState(() => new Set());
@@ -200,6 +202,14 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
     return commit(next) ? null : "The test was saved, but the case could not be linked: browser storage is full.";
   };
   const selectedManual = cases.filter((c) => selected.has(c.id) && automationOf(c, testIds) === "manual");
+  // A case runs as the recorded test it is automated by: its runs are that test's runs.
+  const testOf = (c) => (c.linkedTestId && (tests || []).find((t) => t.id === c.linkedTestId)) || null;
+  const selectedRunnable = cases.filter((c) => selected.has(c.id)).map(testOf).filter(Boolean);
+  const runCases = (list, label) => {
+    const unique = [...new Map(list.map((t) => [t.id, t])).values()];
+    if (unique.length) onRun(unique, label);
+  };
+  const busyTitle = "Another run or a recording is in progress. Wait for it to finish.";
 
   const remove = (ids) => {
     if (!ids.length) return;
@@ -486,6 +496,17 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                   </button>
                 </span>
               )}
+              {selectedRunnable.length > 0 && (
+                <button
+                  type="button"
+                  style={{ ...runBtn, padding: "6px 12px", fontSize: 12.5, opacity: runBusy ? 0.5 : 1 }}
+                  disabled={runBusy}
+                  onClick={() => runCases(selectedRunnable, `Test Cases: ${selectedRunnable.length} selected`)}
+                  title={runBusy ? busyTitle : "Play back the tests automating the selected cases"}
+                >
+                  ▶ Run {selectedRunnable.length}
+                </button>
+              )}
               <button type="button" style={{ ...button, color: "var(--tr-rec)" }} onClick={() => remove([...selected])}>
                 Delete
               </button>
@@ -549,10 +570,15 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                         <td style={td}>{pill(REVIEWS, c.review)}</td>
                         <td style={{ ...td, whiteSpace: "nowrap" }}>
                           {history.length ? (
-                            <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+                            <button
+                              type="button"
+                              style={{ display: "inline-flex", gap: 8, alignItems: "center", border: "none", background: "transparent", padding: 0, cursor: "pointer", font: "inherit" }}
+                              onClick={() => testOf(c) && onOpenTest(testOf(c))}
+                              title="Open the runs in Test Explorer"
+                            >
                               <Verdict latest={history[0]} />
-                              <span style={muted}>{plural(history.length, "run")}</span>
-                            </span>
+                              <span style={{ ...muted, textDecoration: "underline" }}>{plural(history.length, "run")}</span>
+                            </button>
                           ) : (
                             <span style={{ ...muted, fontStyle: "italic" }}>No runs</span>
                           )}
@@ -582,6 +608,26 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                           <button type="button" style={{ ...iconBtn, color: "var(--tr-rec)" }} title="Delete" aria-label={`Delete ${c.key}`} onClick={() => remove([c.id])}>
                             🗑
                           </button>
+                          {(() => {
+                            const test = testOf(c);
+                            const title = !test
+                              ? "Manual case: automate it first (⚡ Automate, or link a recorded test), or execute it in a Test Plan."
+                              : runBusy
+                                ? busyTitle
+                                : `Run ${test.name}`;
+                            return (
+                              <button
+                                type="button"
+                                style={{ ...runBtn, marginLeft: 6, opacity: test && !runBusy ? 1 : 0.45, cursor: test && !runBusy ? "pointer" : "not-allowed" }}
+                                disabled={!test || runBusy}
+                                title={title}
+                                aria-label={`Run ${c.key}`}
+                                onClick={() => runCases([test], `${c.key}: ${c.title}`)}
+                              >
+                                ▶ Run
+                              </button>
+                            );
+                          })()}
                           </div>
                         </td>
                       </tr>
@@ -674,6 +720,9 @@ function BetaTag() {
 
 // A BETA badge over its button, centred, each in its own space.
 const betaStack = { display: "inline-flex", flexDirection: "column", alignItems: "center", gap: 2, marginRight: 6 };
+// Run in a fixed green, like the Automated pill: --tr-pass follows the theme colour.
+const runBtn = { ...button, padding: "2px 9px", fontSize: 11.5, fontWeight: 700, color: "#16a34a", borderColor: "color-mix(in srgb, #16a34a 45%, transparent)", whiteSpace: "nowrap" };
+
 const automateBtn = {
   ...button,
   padding: "2px 8px",

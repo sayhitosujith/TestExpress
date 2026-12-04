@@ -25,6 +25,11 @@ export function storyOfCase(c) {
       lines.push(`${i + 1}. ${s.action || "Check the page"}${data}.${expected}`);
     });
   }
+  // Mapped test data stays a reference: playback fills it from Test Data, so a
+  // mapped password is never sent to the AI and never baked into the test.
+  if (lines.some((l) => /\{\{[^}]+\}\}/.test(l))) {
+    lines.push("Values written as {{name}} are test data references filled in when the test runs: use them exactly as written, braces included, and do not replace them with example values.");
+  }
   return lines.join("\n");
 }
 
