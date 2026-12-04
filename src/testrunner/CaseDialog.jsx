@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { startPageOf } from "../api/storyTest";
 import { PRIORITIES, REVIEWS, SOURCES, STATUSES, TYPES, optionOf } from "./testCases";
 import { loadTestData } from "./store";
 import TestDataPicker, { DataRefPreview } from "./TestDataPicker";
@@ -30,6 +31,7 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, p
     title: "",
     description: "",
     preconditions: "",
+    url: "",
     priority: "medium",
     type: "functional",
     status: "draft",
@@ -57,13 +59,29 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, p
 
   const set = (field) => (e) => setDraft((d) => ({ ...d, [field]: e.target.value || (field.endsWith("Id") || field === "assignee" ? null : "") }));
   const setStep = (i, field, v) => setDraft((d) => ({ ...d, steps: d.steps.map((s, k) => (k === i ? { ...s, [field]: v } : s)) }));
+  // Swaps step i with its neighbour (dir -1 up, +1 down). The data picker is
+  // closed because it is tied to a row index, which now holds another step.
+  const moveStep = (i, dir) => {
+    setMappingStep(null);
+    setDraft((d) => {
+      const j = i + dir;
+      if (j < 0 || j >= d.steps.length) return d;
+      const steps = [...d.steps];
+      [steps[i], steps[j]] = [steps[j], steps[i]];
+      return { ...d, steps };
+    });
+  };
   const linked = tests.find((t) => t.id === draft.linkedTestId) || null;
+  const startPage = startPageOf(draft.url, window.location.origin);
+  const badUrl = !!(draft.url || "").trim() && !startPage;
 
   const save = () => {
     if (!draft.title.trim()) return setProblem("A test case needs a title.");
+    if (badUrl) return setProblem("The URL is not a web address. Use e.g. https://www.naukri.com/ or /login.");
     onSave({
       ...draft,
       title: draft.title.trim(),
+      url: (draft.url || "").trim(),
       tags: draft.tags.split(",").map((t) => t.trim()).filter(Boolean),
       steps: draft.steps.filter((s) => s.action.trim() || s.expected.trim() || s.data.trim()),
     });
@@ -226,6 +244,23 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, p
           )}
           {text("description", "Description", 2)}
           {text("preconditions", "Preconditions", 2)}
+          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <span style={labelStyle}>URL</span>
+            {editing ? (
+              <>
+                <input style={input} type="text" inputMode="url" placeholder="https://www.naukri.com/ or /login" value={draft.url || ""} onChange={set("url")} aria-invalid={badUrl} />
+                <span style={badUrl ? { ...muted, color: "var(--tr-warn)" } : muted}>
+                  {badUrl ? "⚠ Not a web address." : "Run opens the browser here; Automate starts the written test here."}
+                </span>
+              </>
+            ) : startPage ? (
+              <a href={startPage.startUrl} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, color: "var(--tr-accent)", wordBreak: "break-all" }}>
+                {draft.url}
+              </a>
+            ) : (
+              <span style={{ fontSize: 13, color: "var(--tr-muted)" }}>—</span>
+            )}
+          </label>
 
           <div>
             <div style={{ ...cardTitle, marginBottom: 8 }}>Steps</div>
@@ -239,7 +274,19 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, p
               </div>
               {draft.steps.map((s, i) => (
                 <div key={i} style={{ display: "grid", gridTemplateColumns: stepCols(editing), gap: 8, padding: "8px 10px", borderTop: "1px solid var(--tr-border)", alignItems: "start" }}>
-                  <span style={{ ...muted, paddingTop: editing ? 8 : 0 }}>{i + 1}</span>
+                  {editing ? (
+                    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+                      <button type="button" style={moveBtn(i > 0)} disabled={i === 0} onClick={() => moveStep(i, -1)} title="Move up" aria-label={`Move step ${i + 1} up`}>
+                        ▲
+                      </button>
+                      <span style={muted}>{i + 1}</span>
+                      <button type="button" style={moveBtn(i < draft.steps.length - 1)} disabled={i === draft.steps.length - 1} onClick={() => moveStep(i, 1)} title="Move down" aria-label={`Move step ${i + 1} down`}>
+                        ▼
+                      </button>
+                    </div>
+                  ) : (
+                    <span style={muted}>{i + 1}</span>
+                  )}
                   {["action", "expected", "data"].map((f) => {
                     const field = editing ? (
                       <textarea key={f} rows={1} style={{ ...input, resize: "vertical" }} value={s[f]} onChange={(e) => setStep(i, f, e.target.value)} aria-label={`Step ${i + 1} ${f}`} />
@@ -332,4 +379,5 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, p
 }
 
 const labelStyle = { fontSize: 11, fontWeight: 600, color: "var(--tr-dim)", textTransform: "uppercase", letterSpacing: 0.3 };
-const stepCols = (editing) => (editing ? "24px 1fr 1fr 0.7fr 36px" : "24px 1fr 1fr 0.7fr");
+const stepCols = (editing) => (editing ? "28px 1fr 1fr 0.7fr 36px" : "24px 1fr 1fr 0.7fr");
+const moveBtn = (enabled) => ({ border: "1px solid var(--tr-border)", borderRadius: 6, background: "var(--tr-panel)", color: "var(--tr-text-2)", fontSize: 9, lineHeight: 1, padding: "3px 6px", cursor: enabled ? "pointer" : "default", opacity: enabled ? 1 : 0.35 });

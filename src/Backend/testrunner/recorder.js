@@ -1,5 +1,7 @@
 'use strict';
 
+const { pickInPage } = require('../../testrunner/pwLocator');
+
 // The  half of the real-browser recorder.
 //
 // `installRecorder` is handed to Playwright's page.addInitScript(), which
@@ -104,9 +106,19 @@ function installRecorder() {
     }
     if (path.length) add('body > ' + path.join(' > '));
 
+    // The Playwright locator comes from the shared picker injected beside this
+    // script (see addRecorderScripts), so both engines pick it the same way.
+    var pw = null;
+    try {
+      pw = typeof window.__trPw === 'function' ? window.__trPw(el) : null;
+    } catch (e) {
+      /* a page that breaks the picker still records with its CSS selectors */
+    }
+
     return {
       selector: selectors[0] || null,
       selectors: selectors,
+      pw: pw,
       tag: tag,
       text: normText(el.textContent).slice(0, 80),
     };
@@ -314,4 +326,21 @@ function installRecorder() {
   }
 }
 
-module.exports = { installRecorder };
+
+// The Playwright locator picker, as an init script defining window.__trPw. A
+// separate script because installRecorder is serialised on its own and cannot
+// reach a module function, and the picker is shared with the iframe recorder.
+const PW_PICKER = { content: `window.__trPw = ${pickInPage.toString()};` };
+
+/**
+ * Installs everything a recorded page needs, picker first, on a browser
+ * context. One helper so every context that records or crawls gets both.
+ *
+ * @param {import('playwright').BrowserContext} context
+ */
+async function addRecorderScripts(context) {
+  await context.addInitScript(PW_PICKER);
+  await context.addInitScript(installRecorder);
+}
+
+module.exports = { installRecorder, addRecorderScripts };

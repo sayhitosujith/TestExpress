@@ -64,6 +64,7 @@ function collect(max) {
       name: el.getAttribute('name') || '',
       selector: loc.selector,
       selectors: loc.selectors,
+      pw: loc.pw || null,
       describe: loc.label || '',
     };
     if (tag === 'select') {

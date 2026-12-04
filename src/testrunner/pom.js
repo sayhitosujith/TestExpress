@@ -38,6 +38,7 @@ const {
   tagsOf,
 } = require('./spec');
 const { stepToAppium } = require('./mobileSpec');
+const { pwOf } = require('./pwLocator');
 
 // ---- identifiers ---------------------------------------------------------
 // Everything named here ends up as a class name, a member or a method in a file
@@ -375,6 +376,7 @@ function planPom(test, opts) {
       locator = {
         member: memberName(st, page.used),
         selector: sel,
+        pw: pwOf(st),
         alts: ((st.selectors || []).slice(1)),
         label: elementName(st),
       };
@@ -432,8 +434,10 @@ function playwrightPageClass(page, testName) {
       // The remaining candidates are kept beside the locator rather than beside
       // its uses: this is the one line that has to change when the first one
       // rots, so it is the line the alternatives belong on.
-      const note = l.alts.length ? `    // fallbacks: ${l.alts.join('  |  ')}\n` : '';
-      return `${note}    this.${l.member} = page.locator(${q(l.selector)});\n`;
+      // Under a Playwright locator the recorded CSS becomes the first fallback.
+      const alts = l.pw ? [l.selector].concat(l.alts) : l.alts;
+      const note = alts.length ? `    // fallbacks: ${alts.join('  |  ')}\n` : '';
+      return `${note}    this.${l.member} = ${l.pw ? `page.${l.pw}` : `page.locator(${q(l.selector)})`};\n`;
     })
     .join('');
 

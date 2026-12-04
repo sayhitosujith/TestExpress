@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { startPageOf } from "../api/storyTest";
 import AutomateDialog from "./AutomateDialog";
 import CaseDialog from "./CaseDialog";
 import NewFolderForm from "./NewFolderForm";
@@ -204,10 +205,25 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
   const selectedManual = cases.filter((c) => selected.has(c.id) && automationOf(c, testIds) === "manual");
   // A case runs as the recorded test it is automated by: its runs are that test's runs.
   const testOf = (c) => (c.linkedTestId && (tests || []).find((t) => t.id === c.linkedTestId)) || null;
-  const selectedRunnable = cases.filter((c) => selected.has(c.id)).map(testOf).filter(Boolean);
+  const pageOf = (c) => startPageOf(c.url, window.location.origin);
+  // What Run plays: the linked test, started at the case's URL when it has
+  // one (runFrom, read by the player), so a case run lands where the case says.
+  const runOf = (c) => {
+    const test = testOf(c);
+    const page = test && pageOf(c);
+    return page ? { ...test, runFrom: page.startPath } : test;
+  };
+  const selectedRunnable = cases.filter((c) => selected.has(c.id)).map(runOf).filter(Boolean);
   const runCases = (list, label) => {
-    const unique = [...new Map(list.map((t) => [t.id, t])).values()];
+    // Two cases on one test from different URLs are two runs, not a duplicate.
+    const unique = [...new Map(list.map((t) => [`${t.id} ${t.runFrom || ""}`, t])).values()];
     if (unique.length) onRun(unique, label);
+  };
+  // A manual case has nothing to play, so Run opens its URL in a new tab for
+  // the tester to execute by hand.
+  const openManual = (c) => {
+    const page = pageOf(c);
+    if (page) window.open(page.startUrl, "_blank", "noopener,noreferrer");
   };
   const busyTitle = "Another run or a recording is in progress. Wait for it to finish.";
 
@@ -609,20 +625,25 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                             🗑
                           </button>
                           {(() => {
-                            const test = testOf(c);
-                            const title = !test
-                              ? "Manual case: automate it first (⚡ Automate, or link a recorded test), or execute it in a Test Plan."
-                              : runBusy
-                                ? busyTitle
-                                : `Run ${test.name}`;
+                            const run = runOf(c);
+                            const page = pageOf(c);
+                            const manualOpen = !run && !!page;
+                            const enabled = manualOpen || (run && !runBusy);
+                            const title = manualOpen
+                              ? `Manual case: opens ${page.startUrl} in a new tab to execute by hand. Automate it to have it played back.`
+                              : !run
+                                ? "Manual case: add a URL to open it from here, automate it (⚡ Automate, or link a recorded test), or execute it in a Test Plan."
+                                : runBusy
+                                  ? busyTitle
+                                  : `Run ${run.name}${run.runFrom ? ` from ${page.startUrl}` : ""}`;
                             return (
                               <button
                                 type="button"
-                                style={{ ...runBtn, marginLeft: 6, opacity: test && !runBusy ? 1 : 0.45, cursor: test && !runBusy ? "pointer" : "not-allowed" }}
-                                disabled={!test || runBusy}
+                                style={{ ...runBtn, marginLeft: 6, opacity: enabled ? 1 : 0.45, cursor: enabled ? "pointer" : "not-allowed" }}
+                                disabled={!enabled}
                                 title={title}
                                 aria-label={`Run ${c.key}`}
-                                onClick={() => runCases([test], `${c.key}: ${c.title}`)}
+                                onClick={() => (manualOpen ? openManual(c) : runCases([run], `${c.key}: ${c.title}`))}
                               >
                                 ▶ Run
                               </button>

@@ -86,6 +86,9 @@ export function normalizeCase(raw) {
     title: String(c.title || "").trim(),
     description: String(c.description || ""),
     preconditions: String(c.preconditions || ""),
+    // Where the case starts, as typed ("naukri.com/login" or "/checkout"). Run
+    // opens the browser here, and Automate starts the written test here.
+    url: String(c.url || "").trim(),
     priority: pick("priority"),
     type: pick("type"),
     status: pick("status"),

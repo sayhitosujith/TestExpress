@@ -62,9 +62,11 @@ export default function AutomateDialog({ cases, onAutomated, onClose }) {
       if (!alive.current) return;
       mark(c.id, "writing");
       try {
-        const draft = await generateTestFromStory("web", { story: storyOfCase(c), ...(page || {}) });
+        // A case's own URL wins over the batch's start page: it is where that case begins.
+        const from = startPageOf(c.url, window.location.origin) || page;
+        const draft = await generateTestFromStory("web", { story: storyOfCase(c), ...(from || {}) });
         if (!draft.steps || !draft.steps.length) throw new Error("No runnable steps came back. Add steps with expected results to the case and try again.");
-        const reason = onAutomated(c, testFromDraft(c, draft, page ? page.startPath : ""));
+        const reason = onAutomated(c, testFromDraft(c, draft, from ? from.startPath : ""));
         if (reason) throw new Error(reason);
         const guessed = draft.steps.filter((s) => s.unverified).length;
         mark(c.id, "done", `${draft.name} · ${plural(draft.steps.length, "step")}${guessed ? `, ${guessed} unverified` : ""}`);

@@ -26,6 +26,7 @@ const {
   varMap,
   varsOf,
 } = require('./testdata');
+const { pwOf } = require('./pwLocator');
 
 // The REST step's model. Only the parts this file needs to write code from —
 // the operators, the evaluation and the transports stay over there.
@@ -570,11 +571,14 @@ function apiToPlaywright(st, val) {
  */
 function stepToPlaywright(st, locExpr, valueFn) {
   const sel = (st.selectors && st.selectors[0]) || st.selector;
-  const loc = locExpr || `page.locator(${q(sel)})`;
+  const pw = pwOf(st);
+  const loc = locExpr || (pw ? `page.${pw}` : `page.locator(${q(sel)})`);
   const val = valueFn || expr;
-  // Remaining candidates are worth keeping as a comment: if the first selector
-  // rots, the next one is usually the fix.
-  const alts = (st.selectors || []).slice(1);
+  // Remaining candidates are worth keeping as a comment: if the first locator
+  // rots, the next one is usually the fix. Under a Playwright locator, every
+  // CSS selector is a fallback. A page object passes locExpr and lists its
+  // fallbacks on the member instead, so they are not repeated at each use.
+  const alts = pw && !locExpr ? (st.selectors || [sel]).filter(Boolean) : (st.selectors || []).slice(1);
   const note = alts.length ? `    // fallbacks: ${alts.join('  |  ')}\n` : '';
 
   switch (st.action) {

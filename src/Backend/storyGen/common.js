@@ -78,7 +78,7 @@ function elementStep(r, byRef, pagePath) {
   const hit = r.elementRef ? byRef.get(r.elementRef) : null;
   let target;
   if (hit) {
-    target = { selector: hit.selector, selectors: hit.selectors, tag: hit.tag, text: hit.text };
+    target = { selector: hit.selector, selectors: hit.selectors, pw: hit.pw || null, tag: hit.tag, text: hit.text };
   } else if (r.selector) {
     target = { selector: r.selector, selectors: [r.selector], tag: null, text: '', unverified: true };
   } else {

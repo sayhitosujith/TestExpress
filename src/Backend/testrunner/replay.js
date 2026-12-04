@@ -14,6 +14,7 @@
 // gone stale. Shared with the  engine so a test heals identically
 // whichever one replays it — see src/testrunner/selfHeal.js for the rules.
 const { VIA_TEXT, describeHeal, healCandidates } = require('../../testrunner/selfHeal');
+const { pwLocator } = require('../../testrunner/pwLocator');
 
 // The REST step. Only the transport is this file's business — the model, the
 // operators and the pass/fail decision are shared with the  engine and
@@ -74,6 +75,10 @@ function locatorSummary(st) {
 function candidates(page, st) {
   const list = (st.selectors && st.selectors.length ? st.selectors : [st.selector]).filter(Boolean);
   const out = list.map((sel) => ({ how: sel, loc: page.locator(sel).first() }));
+  // The Playwright locator goes first: it is what an exported spec runs, so a
+  // run here agrees with CI, and the CSS behind it still catches a stale one.
+  const pw = st.pw ? pwLocator(page, st.pw) : null;
+  if (pw) out.unshift({ how: st.pw, loc: pw.first() });
   const text = fallbackText(st);
   if (text) {
     // Reaching this far means every recorded selector is already dead, so a
@@ -149,6 +154,7 @@ async function repairFrom(loc, st, cand) {
     to: fresh.selectors[0],
     selector: fresh.selectors[0],
     selectors: fresh.selectors,
+    pw: fresh.pw || null,
     tag: fresh.tag,
     text: fresh.text,
   };

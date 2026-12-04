@@ -181,6 +181,7 @@ import useAutoStart, { AUTO_CANCEL_BTN } from "./useAutoStart";
 // declines to hand out named ES bindings from it. Below the imports because a
 // require is a statement, and a statement between imports is a lint error.
 const { describeHeal, healInDocument, textMatch } = require("./testrunner/selfHeal");
+const { parsePw, pickInPage } = require("./testrunner/pwLocator");
 
 
 /*
@@ -867,7 +868,15 @@ function locatorFor(el) {
   }
   if (path.length) add(`body > ${path.join(" > ")}`);
 
-  return { selector: selectors[0] || null, selectors, tag, text: normText(el.textContent).slice(0, 80) };
+  // Picked by the same shared code the real-browser recorder injects, so a
+  // step's Playwright locator does not depend on which engine recorded it.
+  let pw = null;
+  try {
+    pw = pickInPage(el);
+  } catch {
+    /* an odd page still records with its CSS selectors */
+  }
+  return { selector: selectors[0] || null, selectors, pw, tag, text: normText(el.textContent).slice(0, 80) };
 }
 
 /**
@@ -1132,6 +1141,7 @@ const repairFrom = (el, st, heal) => {
     to: fresh.selectors[0],
     selector: fresh.selectors[0],
     selectors: fresh.selectors,
+    pw: fresh.pw,
     tag: fresh.tag,
     text: fresh.text,
   };
@@ -2059,7 +2069,7 @@ function RemotePane({
   );
 }
 
-function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, selfHeal, autoPlay, onAutoDone, headless, browser, onBrowser, device, onDevice, suiteId, suitePath, dataSet, onDefineVar, initialEngine, initialApp, initialUdid, initialApiOnly, initialSideView, refusal }) {
+function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, onHeal, selfHeal, autoPlay, onAutoDone, headless, browser, onBrowser, device, onDevice, suiteId, suitePath, dataSet, onDefineVar, initialEngine, initialApp, initialUdid, initialApiOnly, initialSideView, refusal }) {
   // No useBranding here: the palette's mark is drawn and its name is fixed, so
   // the recorder no longer subscribes to the branding store. The top bar still
   // does — see TestRunner below.
@@ -2167,8 +2177,8 @@ function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, s
   // A new recording starts with no address at all: the recorder should not
   // decide which page you meant to test. An existing test opens at the URL it
   // was recorded against.
-  const [curUrl, setCurUrl] = useState(initialTest?.startUrl || "");
-  const [addr, setAddr] = useState(initialTest?.startUrl || ""); // editable address bar
+  const [curUrl, setCurUrl] = useState(runFrom || initialTest?.startUrl || "");
+  const [addr, setAddr] = useState(runFrom || initialTest?.startUrl || ""); // editable address bar
 
   const recordingRef = useRef(recording);
   recordingRef.current = recording;
@@ -2242,7 +2252,12 @@ function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, s
   const [engine, setEngine] = useState(() => {
     if (initialEngine === "mobile") return "mobile";
     if (initialEngine === "web") return "iframe";
-    return isMobileTest(initialTest) ? "mobile" : "iframe";
+    if (isMobileTest(initialTest)) return "mobile";
+    // A run that starts on another origin goes straight to the real browser:
+    // the frame cannot load it, and an auto-played run would fail in the frame
+    // before the cross-origin fallback could take over.
+    if (isExternalUrl(runFrom || initialTest?.startUrl) && !(refusal && refusal("browsers"))) return "remote";
+    return "iframe";
   });
   const [caps, setCaps] = useState(null); // null until the backend has answered
   const [session, setSession] = useState(null);
@@ -3354,10 +3369,10 @@ function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, s
       // On mobile the run starts by bringing the app under test to the front;
       // `startUrl` is a package name there, and the first step's `url` is too.
       await sessionRef.current
-        .goto(resolved(0)?.url || (mobile ? mobileApp : startUrl))
+        .goto(runFrom || resolved(0)?.url || (mobile ? mobileApp : startUrl))
         .catch(() => {});
     } else {
-      await gotoUrl(resolved(0)?.url || startUrl);
+      await gotoUrl(runFrom || resolved(0)?.url || startUrl);
     }
     await sleep(300);
     for (let i = 0; i < steps.length; i++) {
@@ -3541,6 +3556,8 @@ function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, s
     let cancelled = false;
     (async () => {
       await sleep(800); // let the iframe reach its start URL first
+      // A real browser takes seconds to launch; play() refuses to start without one.
+      if (driven) await waitFor(() => sessionRef.current, 60000, 250);
       if (cancelled) return;
       try {
         await play();
@@ -4333,7 +4350,7 @@ function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, s
                         </span>
                         <span
                           onClick={() => setEditIdx(editing ? null : i)}
-                          title="Click to edit this step"
+                          title={st.pw ? `Click to edit this step · ${st.pw}` : "Click to edit this step"}
                           style={{
                             color: "var(--tr-text)",
                             fontSize: 12.5,
@@ -4473,6 +4490,36 @@ function Recorder({ mode, initialTest, onSave, onClose, onRunComplete, onHeal, s
                           <div style={REC.editHint}>
                             url this step runs on · Enter to close
                           </div>
+                          )}
+                          {/* The Playwright locator, picked automatically when
+                              the step was recorded. Editable: a hand-written one
+                              is marked so self-healing never overwrites it, and
+                              clearing it hands the step back to auto-picking. */}
+                          {(st.selector || st.pw) && st.action !== "api" && (
+                            <>
+                              <input
+                                value={st.pw ?? ""}
+                                placeholder="getByRole('button', { name: 'Login' })"
+                                aria-label="Playwright locator"
+                                onChange={(e) => {
+                                  const pw = e.target.value;
+                                  patchStep(i, { pw, pwManual: !!pw.trim() });
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === "Escape") setEditIdx(null);
+                                }}
+                                style={{ ...REC.editInput, marginTop: 6, fontFamily: "ui-monospace, Menlo, Consolas, monospace" }}
+                              />
+                              <div style={{ ...REC.editHint, ...(st.pw && !parsePw(st.pw) ? { color: "var(--tr-warn)" } : {}) }}>
+                                {st.pw && !parsePw(st.pw)
+                                  ? "⚠ not a locator Playwright understands: use one getByRole/getByLabel/getByPlaceholder/getByText/getByAltText/getByTitle/getByTestId call. The CSS selectors are used until it is fixed."
+                                  : st.pwManual
+                                    ? "Playwright locator · edited by hand · used first by the real browser and in exported specs"
+                                    : st.pw
+                                      ? "Playwright locator · picked automatically · used first by the real browser and in exported specs"
+                                      : "No Playwright locator could be picked for this element: the CSS selector is used. Type one to add it."}
+                              </div>
+                            </>
                           )}
                         </div>
                       )}
@@ -5211,11 +5258,12 @@ export default function TestRunner() {
   };
 
   // Run a set of tests through the existing suite queue, in listed order, as
-  // one batch named `label`.
+  // one batch named `label`. A test may carry `runFrom`, an address this run
+  // starts at instead of its own (a test case's URL); the saved test is not changed.
   const runTests = (tests, label, source = "Manual") => {
     if (!tests.length || recorder || queue.length) return;
     setBatch({ id: `batch-${Date.now()}`, label, size: tests.length, source });
-    setQueue(tests.map((t) => t.id));
+    setQueue(tests.map((t) => ({ id: t.id, runFrom: t.runFrom || null })));
   };
 
   // ---- dragging rows around the tree --------------------------------------
@@ -5387,10 +5435,10 @@ export default function TestRunner() {
   // long suite isn't at the mercy of the 10s interval between tests.
   useEffect(() => {
     if (recorder || !queue.length) return;
-    const [nextId, ...rest] = queue;
-    const test = recorded.find((t) => t.id === nextId);
+    const [next, ...rest] = queue;
+    const test = recorded.find((t) => t.id === next.id);
     setQueue(rest);
-    if (test) setRecorder({ mode: "replay", test, autoPlay: true, queued: true });
+    if (test) setRecorder({ mode: "replay", test, runFrom: next.runFrom, autoPlay: true, queued: true });
   }, [queue, recorder, recorded]);
 
   // A scheduled run finished: close the player, and re-arm — but only for a run
@@ -5711,6 +5759,8 @@ export default function TestRunner() {
                 ...st,
                 selector: h.selector,
                 selectors: [...h.selectors, ...kept.filter((sel) => !h.selectors.includes(sel))],
+                // Re-picked with the selectors, unless it was written by hand.
+                pw: st.pwManual ? st.pw : h.pw || st.pw || null,
                 tag: h.tag || st.tag,
                 text: h.text || st.text,
                 // Provenance, so a step that healed can be told from one that
@@ -6988,6 +7038,7 @@ export default function TestRunner() {
         <Recorder
           mode={recorder.mode}
           initialTest={recorder.test}
+          runFrom={recorder.runFrom}
           suiteId={recorder.suiteId}
           // Chosen in the dialog above, before there was a recorder to ask.
           initialEngine={recorder.engine}

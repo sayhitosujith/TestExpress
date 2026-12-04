@@ -14,7 +14,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const fs = require('fs');
-const { installRecorder } = require('../testrunner/recorder');
+const { addRecorderScripts } = require('../testrunner/recorder');
 const { runStep, resolveUrl } = require('../testrunner/replay');
 const { inventoryPage } = require('../testrunner/pageInventory');
 const storyWeb = require('../storyGen/web');
@@ -310,7 +310,7 @@ async function createSession({ url, headless, browser, device, ownerEmail }) {
       s.lastError = err.message;
     }
   });
-  await context.addInitScript(installRecorder);
+  await addRecorderScripts(context);
 
   const page = await context.newPage();
   s.page = page;
@@ -694,7 +694,7 @@ async function crawlStartPage(url) {
     const br = await getBrowser(DEFAULT_BROWSER, true);
     context = await br.newContext(contextOptions(DEFAULT_BROWSER, DEFAULT_DEVICE).options);
     await context.exposeBinding('__trEvent', () => {});
-    await context.addInitScript(installRecorder);
+    await addRecorderScripts(context);
     const page = await context.newPage();
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: CRAWL_TIMEOUT_MS });
     // Client-rendered forms appear after DOMContentLoaded; give them a moment,
