@@ -2,40 +2,37 @@ const express = require('express');
 const router = express.Router();
 const qase = require('../qaseClient');
 const generator = require('../storyToCases');
-const { authenticate } = require('../requireRole');
+const { authenticate, identify } = require('../requireRole');
+const { requireClaude, sendGenerationError } = require('../storyGen/ai');
+const { resolveFor, withAccountCredentials } = require('../serviceCredentials');
 
 // The two credentials are independent on purpose: generating cases needs only
 // Claude, and pushing them needs only Qase. Half a configuration still gets you
 // the half that works — generate and export CSV with no Qase token, or push
 // hand-edited cases with no Anthropic key.
 //
+// Each comes from the caller's own key, their company's, or the server default
+// (see serviceCredentials), so every route that uses one is signed-in only:
+// an anonymous caller would otherwise spend the server's key.
+//
 // Answers 501 with setup instructions when a credential is absent, matching how
 // the sheets and testrunner routers report a missing dependency — an
 // unconfigured install should say what to do, not look like a server fault.
 
-function requireClaude(req, res, next) {
-  if (generator.isConfigured()) return next();
-  res.status(501).json({
-    error: 'Claude API not configured',
-    setup: [
-      'Create an API key at https://console.anthropic.com/settings/keys.',
-      'A Super Admin connects it in Settings → API tokens → Connectors → Anthropic Claude,',
-      'or set ANTHROPIC_API_KEY in src/Backend/.env and restart the backend.',
-    ],
-  });
-}
-
-function requireQase(req, res, next) {
+function checkQase(req, res, next) {
   if (qase.isConfigured()) return next();
   res.status(501).json({
     error: 'Qase not configured',
     setup: [
       'In Qase, open your avatar -> API tokens and create a token.',
-      'A Super Admin connects it in Settings → API tokens → Connectors → Qase,',
+      'Connect it as your own token in Settings → API tokens → Connectors → Qase',
+      '(a team owner\'s token is used by the whole team, and a Super Admin can set a default for everyone),',
       'or set QASE_API_TOKEN in src/Backend/.env and restart the backend.',
     ],
   });
 }
+
+const requireQase = [authenticate, withAccountCredentials('qase'), checkQase];
 
 // A Qase failure is almost always the caller's — a stale token, a project code
 // that does not exist, a suite id from another project. 502 would blame the
@@ -47,17 +44,28 @@ const qaseFail = (res, err, what) => {
   res.status(transport ? 502 : 400).json({ error: err.message });
 };
 
-// GET /api/qase  — which half of the pipeline is usable
-router.get('/', (req, res) => {
+// GET /api/qase  — which half of the pipeline is usable, for this caller.
+// Open to anonymous callers (they see the server default), so the status line
+// never answers 401 and signs a stale page out.
+router.get('/', identify, async (req, res) => {
+  const email = req.account && req.account.email;
+  const configured = async (id) => {
+    try {
+      return (await resolveFor(email, id)).source !== 'none';
+    } catch {
+      return false;
+    }
+  };
+  const [claude, qaseReady] = await Promise.all([configured('anthropic'), configured('qase')]);
   res.json({
-    claude: { configured: generator.isConfigured(), model: generator.MODEL },
-    qase: { configured: qase.isConfigured() },
+    claude: { configured: claude, model: generator.MODEL },
+    qase: { configured: qaseReady },
   });
 });
 
 // POST /api/qase/generate  — user story in, reviewable cases out. Nothing is
 // written anywhere: the browser holds the result until you push or export it.
-router.post('/generate', requireClaude, async (req, res) => {
+router.post('/generate', authenticate, requireClaude, async (req, res) => {
   const { title, story, acceptanceCriteria, context, count } = req.body || {};
   if (!title || !story) {
     return res.status(400).json({ error: 'title and story are both required' });
@@ -66,11 +74,8 @@ router.post('/generate', requireClaude, async (req, res) => {
     const result = await generator.generateCases({ title, story, acceptanceCriteria, context, count });
     res.json(result);
   } catch (err) {
-    console.error('generateCases failed:', err.message);
-    // The SDK's typed errors carry the status that tells these apart: a bad key
-    // is not a rate limit is not an outage, and the fix differs for each.
-    const status = err.status === 401 || err.status === 403 ? 401 : err.status === 429 ? 429 : 502;
-    res.status(status).json({ error: err.message });
+    // Not a 401 for a rejected key: the browser reads any 401 as a lost session.
+    sendGenerationError(res, err);
   }
 });
 
@@ -95,10 +100,7 @@ router.get('/suites/:code', requireQase, async (req, res) => {
 // GET /api/qase/import/:code[?suiteId=N]  — a project's suites and cases, for
 // Test Cases → Import from Qase. Read-only on the Qase side; the browser merges
 // the result into its own cases and folders.
-//
-// Signed-in accounts only, unlike the routes above: this returns whole test
-// cases, read with the organisation's token.
-router.get('/import/:code', authenticate, requireQase, async (req, res) => {
+router.get('/import/:code', requireQase, async (req, res) => {
   const code = req.params.code;
   const suiteId = req.query.suiteId ? Number(req.query.suiteId) : undefined;
   try {

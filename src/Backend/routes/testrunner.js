@@ -19,8 +19,8 @@ const { runStep, resolveUrl } = require('../testrunner/replay');
 const { inventoryPage } = require('../testrunner/pageInventory');
 const storyWeb = require('../storyGen/web');
 const storyApi = require('../storyGen/api');
-const { requireClaude, sendGenerationError, MODEL: STORY_MODEL } = require('../storyGen/claude');
-const { isConfigured: claudeConfigured } = require('../storyToCases');
+const { requireAi, sendGenerationError } = require('../storyGen/ai');
+const { resolveAi } = require('../ai/choice');
 const { authenticate, identify } = require('../requireRole');
 const { isPrivilegedRole } = require('../accounts');
 const { requirePlan } = require('../requirePlan');
@@ -462,15 +462,23 @@ router.get('/sessions', authenticate, (req, res) => {
 });
 
 /**
- * GET /api/testrunner/llm: which model writes tests from user stories, and
- * whether the server has a key for it. Never the key itself.
+ * GET /api/testrunner/llm: which AI writes tests from user stories (the
+ * caller's own or team Claude key, else the server's choice; see ai/choice.js),
+ * and whether there is one. Never a key.
  */
-router.get('/llm', (req, res) => {
+router.get('/llm', identify, async (req, res) => {
+  let choice = null;
+  try {
+    choice = await resolveAi(req.account && req.account.email);
+  } catch (err) {
+    console.warn(`[ai] /llm could not resolve a provider: ${err.message}`);
+  }
   res.json({
-    provider: 'Anthropic',
-    model: STORY_MODEL,
-    effort: 'high',
-    configured: claudeConfigured(),
+    provider: choice ? choice.provider.name : 'None connected',
+    model: choice ? (choice.creds.model || choice.provider.defaultModel || 'not set') : '-',
+    effort: choice && choice.provider.id === 'anthropic' ? 'high' : 'default',
+    configured: !!choice,
+    source: choice ? choice.source : null,
     usedFor: ['Web, API and mobile tests generated from a user story'],
   });
 });
@@ -714,7 +722,7 @@ async function crawlStartPage(url) {
 // `startUrl` is absolute, for the crawl; `startPath` is the portable form the
 // steps are filed under (a path on the app's own origin), chosen by the browser
 // because only it knows which origin is its own.
-router.post('/story', authenticate, requirePlan('record'), requireClaude, async (req, res) => {
+router.post('/story', authenticate, requirePlan('record'), requireAi, async (req, res) => {
   const { story, startUrl, startPath } = req.body || {};
   if (!story || !String(story).trim()) {
     res.status(400).json({ error: 'Describe the user story first.' });
@@ -796,7 +804,7 @@ async function loadSpec({ specText, specUrl }) {
 // The API flavour of the route above. On the same plan gate as API steps
 // themselves: generating a test of a kind the plan cannot run would be selling
 // something the Studio then refuses to play.
-router.post('/story/api', authenticate, requirePlan('apitesting'), requireClaude, async (req, res) => {
+router.post('/story/api', authenticate, requirePlan('apitesting'), requireAi, async (req, res) => {
   const { story, baseUrl, specUrl, specText } = req.body || {};
   if (!story || !String(story).trim()) {
     res.status(400).json({ error: 'Describe the user story first.' });

@@ -3,7 +3,7 @@
 // draws its own fields; the state, the test-versus-save calls and the rule for
 // stored secrets live here once.
 import { useState } from "react";
-import { saveConnector, testConnector } from "./api/connectors";
+import { serverConnectors } from "./api/connectors";
 
 /**
  * Form state for one catalog entry.
@@ -11,11 +11,13 @@ import { saveConnector, testConnector } from "./api/connectors";
  * @param {object} entry the catalog entry (id, name, fields).
  * @param {object|null} connection the stored connection, or null when connecting afresh.
  * @param {(connection: object) => void} onSaved called with the saved connection.
+ * @param {import("./api/connectors").ConnectorApi} [api] which scope to save to: the
+ *   server default unless given, or the account's own keys (myConnectors).
  * @returns {{busy: string|null, result: {ok: boolean, detail: string}|null, error: string|null,
  *   run: (kind: "test"|"save") => Promise<void>, inputProps: (field: object) => object}}
  *   inputProps gives an <input> its type, placeholder, value and onChange for a field.
  */
-export function useConnectorForm(entry, connection, onSaved) {
+export function useConnectorForm(entry, connection, onSaved, api = serverConnectors) {
   const [values, setValues] = useState(() => ({ ...(connection ? connection.values : {}) }));
   const [busy, setBusy] = useState(null); // "test" | "save"
   const [result, setResult] = useState(null);
@@ -32,8 +34,8 @@ export function useConnectorForm(entry, connection, onSaved) {
     setError(null);
     setResult(null);
     try {
-      if (kind === "test") setResult(await testConnector(entry.id, values));
-      else onSaved(await saveConnector(entry.id, values));
+      if (kind === "test") setResult(await api.test(entry.id, values));
+      else onSaved(await api.save(entry.id, values));
     } catch (err) {
       setError(err.message);
     } finally {

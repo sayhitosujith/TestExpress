@@ -10,7 +10,7 @@
 // marked `unverified`, exactly as a guessed web selector is.
 
 const { METHODS, ASSERT_TYPES, OPS, normalize } = require('../../testrunner/apiStep');
-const { askForJson } = require('./claude');
+const { askForJson } = require('./ai');
 const { finish, mapSteps, testSchema } = require('./common');
 
 /** ~100k tokens. A spec larger than this should be trimmed to the endpoints the story touches. */

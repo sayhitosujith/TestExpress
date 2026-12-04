@@ -31,7 +31,7 @@ const appiumServer = require('../testrunner/appiumServer');
 const emulator = require('../testrunner/emulator');
 const { runStep, stepForTap } = require('../testrunner/mobileReplay');
 const storyMobile = require('../storyGen/mobile');
-const { requireClaude, sendGenerationError } = require('../storyGen/claude');
+const { requireAi, sendGenerationError } = require('../storyGen/ai');
 const { authenticate } = require('../requireRole');
 const { requirePlan } = require('../requirePlan');
 
@@ -622,7 +622,7 @@ async function readFirstScreen({ app, udid }) {
 // Signed in and on the plan that carries Android, unlike the rest of this
 // router: every call spends the server's Anthropic key. Without a device the
 // story is still written, every locator marked unverified.
-router.post('/story', authenticate, requirePlan('android'), requireClaude, async (req, res) => {
+router.post('/story', authenticate, requirePlan('android'), requireAi, async (req, res) => {
   const { story, app, udid } = req.body || {};
   if (!story || !String(story).trim()) {
     res.status(400).json({ error: 'Describe the user story first.' });

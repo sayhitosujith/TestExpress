@@ -51,6 +51,8 @@ const testRunnerOnlineRouter = require('./routes/testRunnerOnline');
 const qaseRouter = require('./routes/qase');
 // Connected apps (Jira, Slack, GitHub, TestRail), Super Admin only.
 const connectorsRouter = require('./routes/connectors');
+// Each account's own Claude and Qase keys, any signed-in account.
+const myConnectorsRouter = require('./routes/myConnectors');
 const gitRouter = require('./routes/git');
 const settingsRouter = require('./routes/settings');
 const contactRouter = require('./routes/contact');
@@ -174,6 +176,7 @@ app.use('/api/online/testrunner', testRunnerOnlineRouter);
 // per credential, so half a configuration still gets you the half that works.
 app.use('/api/qase', qaseRouter);
 app.use('/api/connectors', connectorsRouter);
+app.use('/api/my-connectors', myConnectorsRouter);
 // Project → Git: branches, commits and pushing generated tests to the
 // repository connected above. Never the default branch; see githubRepo.js.
 app.use('/api/git', gitRouter);

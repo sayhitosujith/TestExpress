@@ -1,9 +1,15 @@
 // Connected apps: one record per catalog entry, holding its settings and its
 // encrypted credentials.
 //
+// A record is either the server's default (keyed by the catalog id, set by a
+// Super Admin) or one account's own (keyed acct:<email>:<id>). The two share
+// the table and every rule below; only the key differs, so the default rows
+// that existed before personal keys are read exactly as before.
+//
 // Secrets never leave this module in the clear except to the app they belong
-// to (inside test()). What the routes return is publicConnection(): the plain
-// settings, and for each secret only whether one is set.
+// to (inside test()) and to plainCredentials(). What the routes return is
+// publicConnection(): the plain settings, and for each secret only whether one
+// is set.
 const { createCollectionStore } = require('./collectionStore');
 const { byId, urlProblem } = require('./connectorCatalog');
 const secrets = require('./connectorSecrets');
@@ -13,15 +19,29 @@ const store = createCollectionStore({
   keyColumn: 'connector_id',
   keyOf: (c) => String(c && c.id ? c.id : '').trim(),
   keyHint: 'must have an id',
-  columns: [{ name: 'connected_by', from: (c) => c.connectedBy }],
+  columns: [
+    { name: 'connected_by', from: (c) => c.connectedBy },
+    // Not indexed: every lookup is by key, and collectionStore creates indexes
+    // before it adds new columns, so an index here would fail on the existing table.
+    { name: 'owner_email', from: (c) => c.owner },
+  ],
 });
+
+const normalEmail = (email) => String(email || '').trim().toLowerCase();
+
+/** The record key: the catalog id for the server default, scoped for an account. */
+const keyFor = (id, owner) => (owner ? `acct:${normalEmail(owner)}:${id}` : id);
+
+/** Which catalog entry a record belongs to, whichever scope it is in. */
+const catalogIdOf = (c) => c.connectorId || c.id;
 
 /** A connection as it may be shown: secrets reduced to "is it set". */
 function publicConnection(c) {
-  const entry = byId(c.id);
+  const id = catalogIdOf(c);
+  const entry = byId(id);
   const secretKeys = entry ? entry.fields.filter((f) => f.type === 'secret').map((f) => f.key) : [];
   return {
-    id: c.id,
+    id,
     values: c.values || {},
     secretsSet: Object.fromEntries(secretKeys.map((k) => [k, !!(c.secrets && c.secrets[k])])),
     connectedBy: c.connectedBy || null,
@@ -30,17 +50,25 @@ function publicConnection(c) {
   };
 }
 
-/** Every connected app, as publicConnection. */
+/**
+ * Every server-default connection, as publicConnection. Personal records are
+ * left out by byId(): their keys are not catalog ids.
+ */
 async function list() {
   if (!store.isConfigured()) return [];
   const rows = await store.list({ limit: 200 });
   return rows.filter((c) => byId(c.id)).map(publicConnection);
 }
 
-async function find(id) {
+async function find(id, owner) {
   if (!store.isConfigured()) return null;
-  const rows = await store.list({ limit: 200 });
-  return rows.find((c) => c.id === id) || null;
+  return store.get(keyFor(id, owner));
+}
+
+/** One connection as publicConnection, or null when it is not connected. */
+async function one(id, owner) {
+  const stored = await find(id, owner);
+  return stored ? publicConnection(stored) : null;
 }
 
 /**
@@ -85,20 +113,21 @@ function resolveInput(entry, input, stored) {
  * code that calls the app. Null when it is not connected or cannot be read.
  *
  * A secret that will not decrypt (CONNECTOR_SECRET_KEY changed) reads as "not
- * connected" rather than throwing, so the caller falls back to the env var
+ * connected" rather than throwing, so the caller falls back to the next key
  * instead of failing every request.
  *
  * @param {string} id a catalog id.
+ * @param {string} [owner] an account's email; omitted for the server default.
  * @returns {Promise<object|null>}
  */
-async function plainCredentials(id) {
-  const stored = await find(id);
+async function plainCredentials(id, owner) {
+  const stored = await find(id, owner);
   if (!stored || !secrets.isReady()) return null;
   try {
     const plain = Object.fromEntries(Object.entries(stored.secrets || {}).map(([k, v]) => [k, secrets.decrypt(v)]));
     return { ...(stored.values || {}), ...plain };
   } catch (err) {
-    console.warn(`[connectors] ${id}: ${err.message}`);
+    console.warn(`[connectors] ${keyFor(id, owner)}: ${err.message}`);
     return null;
   }
 }
@@ -108,19 +137,21 @@ async function plainCredentials(id) {
  *
  * @param {string} id a catalog id.
  * @param {object} input field values as typed; blank secrets keep the stored ones.
- * @param {string} actorEmail who made the change.
+ * @param {string} actorEmail who made the change (a Super Admin may act for an owner).
+ * @param {string} [owner] the account the key belongs to; omitted for the server default.
  * @returns {Promise<object>} the publicConnection.
  */
-async function save(id, input, actorEmail) {
+async function save(id, input, actorEmail, owner) {
   const entry = byId(id);
   if (!entry) throw Object.assign(new Error('Unknown app.'), { status: 404 });
   if (!secrets.isReady()) {
     throw Object.assign(new Error('Set CONNECTOR_SECRET_KEY on the server before connecting apps.'), { status: 503 });
   }
-  const stored = await find(id);
+  const stored = await find(id, owner);
   const { values, plainSecrets } = resolveInput(entry, input, stored);
   const record = {
-    id,
+    id: keyFor(id, owner),
+    ...(owner ? { connectorId: id, owner: normalEmail(owner) } : {}),
     values,
     secrets: Object.fromEntries(Object.entries(plainSecrets).map(([k, v]) => [k, secrets.encrypt(v)])),
     connectedBy: actorEmail,
@@ -139,12 +170,15 @@ async function save(id, input, actorEmail) {
  * blank ones) without saving it. Without, tests the stored connection and
  * records the outcome on it.
  *
+ * @param {string} id a catalog id.
+ * @param {object} [input]
+ * @param {string} [owner] an account's email; omitted for the server default.
  * @returns {Promise<{ok: boolean, detail: string, at: string}>}
  */
-async function test(id, input) {
+async function test(id, input, owner) {
   const entry = byId(id);
   if (!entry) throw Object.assign(new Error('Unknown app.'), { status: 404 });
-  const stored = await find(id);
+  const stored = await find(id, owner);
   if (!input && !stored) throw Object.assign(new Error('That app is not connected.'), { status: 404 });
   const { values, plainSecrets } = resolveInput(entry, input || { ...stored.values }, stored);
   let outcome;
@@ -159,8 +193,8 @@ async function test(id, input) {
 }
 
 /** Disconnects an app, deleting its stored credentials. */
-async function remove(id) {
-  return store.remove(id);
+async function remove(id, owner) {
+  return store.remove(keyFor(id, owner));
 }
 
-module.exports = { list, save, test, remove, plainCredentials, isStorageConfigured: () => store.isConfigured() };
+module.exports = { list, one, save, test, remove, plainCredentials, isStorageConfigured: () => store.isConfigured() };

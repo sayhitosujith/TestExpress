@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { closeBrowserSession, getLlmInfo, listBrowserSessions } from "./api/runnerInfo";
 import { DEPLOY_PARTS, ageLabel, deployStatus, loadConnectors, useDeployments, useLoaded } from "./settingsFeeds";
 import { browserLabel } from "./trRemote";
+import ConnectorIcon from "./ConnectorIcon";
 
 /**
  * The Super Admin Settings dialog's building blocks and its system tabs
@@ -118,14 +119,20 @@ export function ConnectorsTab() {
   const d = info.data;
   const pill = (ok) =>
     ok == null ? <Pill ok={false}>Unavailable</Pill> : <Pill ok={ok}>{ok ? "Connected" : "Not configured"}</Pill>;
+  const named = (id, name) => (
+    <span className="inline-flex items-center gap-2">
+      <ConnectorIcon id={id} name={name} size={22} />
+      {name}
+    </span>
+  );
   return (
     feedState(info) || (
       <SettingsGroup>
-        <GroupRow name="Anthropic Claude" hint="Writes test cases and runnable tests from user stories. See LLM.">
+        <GroupRow name={named("anthropic", "Anthropic Claude")} hint="Writes test cases and runnable tests from user stories. See LLM.">
           {pill(d.claude)}
         </GroupRow>
         <GroupRow
-          name="Qase"
+          name={named("qase", "Qase")}
           hint={
             <>
               Pushes generated test cases into Qase projects. Needs <code>QASE_API_TOKEN</code> on the server.
@@ -135,7 +142,7 @@ export function ConnectorsTab() {
           {pill(d.qase)}
         </GroupRow>
         <GroupRow
-          name="Google Sheets"
+          name={named("sheets", "Google Sheets")}
           hint={
             <>
               Syncs the app's collections to a spreadsheet. Needs <code>GOOGLE_SHEET_ID</code> and a service account

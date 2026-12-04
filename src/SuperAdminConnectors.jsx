@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { getConnectors, removeConnector, testConnector } from "./api/connectors";
+import { getConnectors, removeConnector, setDefaultAi, testConnector } from "./api/connectors";
+import ConnectorIcon from "./ConnectorIcon";
 import { useLoaded } from "./settingsFeeds";
 import { useConnectorForm } from "./useConnectorForm";
 import { GroupRow, Pill, SettingsGroup } from "./SuperAdminSystemTabs";
@@ -112,6 +113,7 @@ function ConnectionRow({ entry, connection, onEdit, onChanged }) {
     <GroupRow
       name={
         <span className="inline-flex flex-wrap items-center gap-2">
+          <ConnectorIcon id={entry.id} name={entry.name} size={22} />
           {entry.name}
           <span className="font-normal text-gray-400">· {entry.category}</span>
           {last ? <Pill ok={last.ok}>{last.ok ? "Working" : "Failing"}</Pill> : <Pill ok={false}>Not tested</Pill>}
@@ -154,6 +156,66 @@ function ConnectionRow({ entry, connection, onEdit, onChanged }) {
   );
 }
 
+/**
+ * "Default AI for writing tests": which connected AI writes tests (Automate,
+ * story to test) for anyone without their own or team Claude key. Only AIs the
+ * server can call are offered; "Automatic" uses the first connected one.
+ */
+function DefaultAiPicker({ catalog, ai, onChanged }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const nameOf = (id) => (catalog.find((c) => c.id === id) || { name: id }).name;
+
+  const choose = async (value) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await setDefaultAi(value || null);
+      onChanged();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SettingsGroup>
+      <GroupRow
+        name={
+          <span className="inline-flex items-center gap-2">
+            {ai.defaultProvider && <ConnectorIcon id={ai.defaultProvider} size={22} />}
+            Default AI for writing tests
+          </span>
+        }
+        hint={
+          <>
+            {ai.ready.length
+              ? "Used by Automate and story-to-test for everyone. A user's own or team Claude key still comes first."
+              : "Connect an AI below (Gemini and Groq have free keys) to choose it here."}
+            {error && <span className="block text-red-700 dark:text-red-400">{error}</span>}
+          </>
+        }
+      >
+        <select
+          className="rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-1.5 text-sm text-gray-900 dark:text-gray-100"
+          value={ai.defaultProvider || ""}
+          disabled={busy || !ai.ready.length}
+          onChange={(e) => choose(e.target.value)}
+          aria-label="Default AI for writing tests"
+        >
+          <option value="">{ai.ready.length ? `Automatic (${nameOf(ai.ready[0])})` : "None connected"}</option>
+          {ai.ready.map((id) => (
+            <option key={id} value={id}>
+              {nameOf(id)}
+            </option>
+          ))}
+        </select>
+      </GroupRow>
+    </SettingsGroup>
+  );
+}
+
 /** The Connected apps section: the list, the catalog picker, or one app's form. */
 export default function ConnectedApps() {
   const feed = useLoaded(getConnectors);
@@ -190,7 +252,7 @@ export default function ConnectedApps() {
             Cancel
           </button>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {catalog.map((c) => {
             const connected = !!connectionOf(c.id);
             return (
@@ -200,12 +262,19 @@ export default function ConnectedApps() {
                 onClick={() => setView({ kind: "form", id: c.id })}
                 className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 text-left transition hover:border-green-500"
               >
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-gray-900 dark:text-gray-100">{c.name}</span>
-                  {connected && <Pill ok>Connected</Pill>}
+                <div className="flex items-start gap-3">
+                  <span className="text-gray-900 dark:text-gray-100">
+                    <ConnectorIcon id={c.id} name={c.name} size={36} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-gray-900 dark:text-gray-100">{c.name}</span>
+                      {connected && <Pill ok>Connected</Pill>}
+                    </div>
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{c.category}</div>
+                    <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{c.description}</p>
+                  </div>
                 </div>
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{c.category}</div>
-                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{c.description}</p>
               </button>
             );
           })}
@@ -237,6 +306,7 @@ export default function ConnectedApps() {
           string, for example from <code>openssl rand -base64 32</code>) and restart the backend.
         </p>
       )}
+      {feed.data.ai && <DefaultAiPicker catalog={catalog} ai={feed.data.ai} onChanged={feed.reload} />}
       {connections.length === 0 ? (
         <SettingsGroup>
           <p className="px-4 py-4 text-xs text-gray-500 dark:text-gray-400">No apps connected yet.</p>

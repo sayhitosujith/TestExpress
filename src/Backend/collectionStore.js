@@ -218,6 +218,16 @@ function createCollectionStore(spec) {
   }
 
   /**
+   * One record by its exact key, or null. For lookups that must not depend on
+   * the record being among the newest `list()` returns.
+   */
+  async function get(key) {
+    await init();
+    const { rows } = await pool.query(`SELECT data FROM ${table} WHERE ${keyColumn} = $1`, [String(key)]);
+    return rows.length ? rows[0].data : null;
+  }
+
+  /**
    * Deletes by exact key only. Matching a secondary field as well would remove
    * every record sharing it in one unasked-for sweep, which is not what deleting
    * a single record should do.
@@ -239,6 +249,7 @@ function createCollectionStore(spec) {
     replaceAll,
     removeMany,
     list,
+    get,
     remove,
     keyOf: spec.keyOf,
   };

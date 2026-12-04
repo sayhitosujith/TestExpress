@@ -16,8 +16,9 @@ import useSwitchBack from "./useSwitchBack";
 import { canVisit, PRIVILEGED_ROLES, roleAllowed, roleName } from "./routeAccess";
 import { Icon } from "./testrunner/viewKit";
 import TopBarTools from "./testrunner/TopBarTools";
-import { getConnectors, removeConnector, testConnector } from "./api/connectors";
+import { getConnectors, getMyConnectors, myConnectors, serverConnectors } from "./api/connectors";
 import { useConnectorForm } from "./useConnectorForm";
+import ConnectorIcon from "./ConnectorIcon";
 import { upsertQaseFolders } from "./testrunner/qaseImport";
 // What the signed-in account's plan includes. One module answers it for every
 // control here, so a capability cannot be enforced in one place and forgotten
@@ -10386,10 +10387,11 @@ function ConnectorResult({ result, error }) {
 
 /**
  * The Connect/Edit form for one service, shown under its row. Saving makes the
- * credential live on the server at once; no restart.
+ * credential live on the server at once; no restart. `api` is the scope it
+ * saves to, as for ConnectorActions.
  */
-function ConnectorFormPanel({ entry, connection, onCancel, onSaved }) {
-  const { busy, result, error, run, inputProps } = useConnectorForm(entry, connection, onSaved);
+function ConnectorFormPanel({ entry, connection, onCancel, onSaved, api }) {
+  const { busy, result, error, run, inputProps } = useConnectorForm(entry, connection, onSaved, api);
   const dim = (on) => ({ opacity: on ? 1 : 0.5 });
   return (
     <form
@@ -10426,11 +10428,12 @@ function ConnectorFormPanel({ entry, connection, onCancel, onSaved }) {
 }
 
 /**
- * A service's actions for a Super Admin: Connect (or Override, when only the
- * server's env var sets it up), and Test / Edit / Disconnect once a credential
- * has been saved here.
+ * A connection's actions: Connect (or Override, when only the server's env var
+ * sets it up), and Test / Edit / Disconnect once a credential has been saved.
+ * `api` is which scope they act on: the server default unless given, or the
+ * account's own keys (myConnectors).
  */
-function ConnectorActions({ entry, connection, configured, encryptionReady, onEdit, onChanged }) {
+function ConnectorActions({ entry, connection, configured, encryptionReady, onEdit, onChanged, api = serverConnectors, connectLabel }) {
   const [busy, setBusy] = useState(null);
   const [confirming, setConfirming] = useState(false);
   const [outcome, setOutcome] = useState(null);
@@ -10440,9 +10443,9 @@ function ConnectorActions({ entry, connection, configured, encryptionReady, onEd
     setBusy(kind);
     setOutcome(null);
     try {
-      if (kind === "test") setOutcome(await testConnector(entry.id));
+      if (kind === "test") setOutcome(await api.test(entry.id));
       else {
-        await removeConnector(entry.id);
+        await api.remove(entry.id);
         setConfirming(false);
         onChanged();
       }
@@ -10468,11 +10471,10 @@ function ConnectorActions({ entry, connection, configured, encryptionReady, onEd
         }
         onClick={onEdit}
       >
-        {configured ? "Override" : "Connect"}
+        {connectLabel || (configured ? "Override" : "Connect")}
       </button>
     );
   }
-
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
       {confirming ? (
@@ -10503,14 +10505,6 @@ function ConnectorActions({ entry, connection, configured, encryptionReady, onEd
   );
 }
 
-/**
- * Connectors: each outside service, whether it is set up, and what it is for.
- *
- * Everyone sees the status. A Super Admin can also connect each service here:
- * the credential is encrypted on the server and takes precedence over the
- * matching env var. Other roles get no controls, because these credentials
- * serve the whole organisation (and /api/connectors refuses them anyway).
- */
 const deploy = {
   row: { display: "flex", alignItems: "center", gap: 14, padding: "16px 18px", flexWrap: "wrap" },
   tile: (color) => ({
@@ -10743,83 +10737,220 @@ function DeploymentsPanel({ canEdit }) {
   );
 }
 
+// The pill for which key an account's requests use. "none" is Optional, not a
+// warning: bringing a key is a choice, and the service is simply off without one.
+const KEY_IN_USE = { personal: "Your key", company: "Team key", default: "Default key", none: "Optional" };
+
+/** One line on where a service's key comes from, for the account looking at it. */
+function keySourceLine({ using, mine, company }, sharedWith) {
+  if (using === "personal") {
+    const by = mine && mine.connectedBy ? `, connected by ${mine.connectedBy}` : "";
+    const team = sharedWith ? ` Your team (${sharedWith} ${sharedWith === 1 ? "member" : "members"}) uses it too, unless they add their own.` : "";
+    return `Using your own key${by}.${team}`;
+  }
+  if (using === "company") return `Using your team's key, from ${company.owner}. Add your own to use your account instead.`;
+  if (using === "default") return "Using the server's default key. Add your own to use your organisation's account instead.";
+  return company ? `Optional: add your own key, or ask ${company.owner} to add a team key.` : "Optional: add your own key to turn this on.";
+}
+
+/**
+ * The apps a Super Admin connected for everyone (Jira, Slack, Groq and so on),
+ * read-only: what each is, who added it and when. Services that already have
+ * their own row above (Claude, Qase, Sheets) are left out. A Super Admin sees
+ * the same list, headed as what they have connected and everyone can see; they
+ * manage it in Super Admin → Settings → Connectors.
+ */
+function ProvidedApps({ apps, isAdmin }) {
+  const shown = apps.filter((a) => !RUNNER_SERVICES.some((svc) => svc.id === a.id));
+  if (!shown.length) return null;
+  return (
+    <div style={S.setSection}>
+      <div style={S.setSectionLabel}>{isAdmin ? "Connected apps · visible to every user" : "Added by your Super Admin"}</div>
+      <div style={S.setGroup}>
+        {shown.map((a) => (
+          <SettingRow
+            key={a.id}
+            name={
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <ConnectorIcon id={a.id} name={a.name} size={22} />
+                {a.name}
+                <span style={{ fontWeight: 400, color: "var(--tr-dim)" }}>· {a.category}</span>
+              </span>
+            }
+            hint={
+              <>
+                {a.description}
+                <span style={{ display: "block", marginTop: 2 }}>
+                  Added{a.connectedBy ? ` by ${a.connectedBy}` : ""}
+                  {a.updatedAt ? ` on ${new Date(a.updatedAt).toLocaleDateString()}` : ""}.
+                </span>
+              </>
+            }
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <span style={S.roleChip}>Provided</span>
+              {/* Never tested is not shown as failing: it may well work. */}
+              {a.working === false && <StatusPill ok={false}>Failing</StatusPill>}
+            </div>
+          </SettingRow>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Connectors: each outside service, whether it is set up, and what it is for.
+ * Below them, the apps a Super Admin connected for everyone (ProvidedApps).
+ *
+ * Claude and Qase take a key per account: anyone signed in can add their own,
+ * a team owner's key serves the whole team, and the server default (a Super
+ * Admin's connection, else the env var) covers everyone else -- so for a
+ * customer these rows are optional, never "not configured". Sheets has only
+ * the server default. Super Admins also get the server-default controls; other
+ * roles never see them, and /api/connectors refuses them anyway.
+ */
 function ConnectorsPanel({ canManage }) {
   const info = useLoaded(loadConnectors);
+  const mine = useLoaded(getMyConnectors);
   const admin = useLoaded(() => (canManage ? getConnectors() : Promise.resolve(null)));
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState(null); // "<id>:mine" | "<id>:server"
   const d = info.data;
+  const optionalPill = { ...S.roleChip, color: "var(--tr-dim)", background: "transparent", border: "1px solid var(--tr-border-strong)" };
   // Unknown (the status call failed) is shown as such, not as "not configured".
   const pill = (ok) =>
     ok == null ? <StatusPill ok={false}>Unavailable</StatusPill> : <StatusPill ok={ok}>{ok ? "Connected" : "Not configured"}</StatusPill>;
   const changed = () => {
     setEditing(null);
     info.reload();
+    mine.reload();
     admin.reload();
   };
 
   const state = loadState(info);
   if (state) return state;
   const manage = canManage && admin.data;
+
+  // The server default's controls: the actions beside a row, and the form under it.
+  // For a service with personal keys d[status] is the caller's effective key, so
+  // it says nothing about the env var; only for Sheets does it describe the server.
+  const serverOf = (svc, own) => {
+    const entry = manage && admin.data.catalog.find((c) => c.id === svc.id);
+    const connection = (manage && admin.data.connections.find((c) => c.id === svc.id)) || null;
+    const configured = d[svc.status];
+    const source = connection
+      ? `Connected here${connection.connectedBy ? ` by ${connection.connectedBy}` : ""}.`
+      : !entry
+        ? null
+        : own
+          ? `Not saved here, so the server's ${entry.envVars[0]} applies when it is set.`
+          : configured
+            ? `Set by the server's environment (${entry.envVars[0]}).`
+            : null;
+    const key = `${svc.id}:server`;
+    return {
+      entry,
+      source,
+      actions: entry && editing !== key && (
+        <ConnectorActions
+          entry={entry}
+          connection={connection}
+          configured={!own && !!configured}
+          encryptionReady={admin.data.encryptionReady}
+          onEdit={() => setEditing(key)}
+          onChanged={changed}
+        />
+      ),
+      form: entry && editing === key && (
+        <ConnectorFormPanel entry={entry} connection={connection} onCancel={() => setEditing(null)} onSaved={changed} />
+      ),
+    };
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {mine.error && (
+        <div style={{ ...S.dataWarn, margin: 0 }}>
+          <span>⚠</span>
+          <span>Your own keys are unavailable: {mine.error}</span>
+        </div>
+      )}
       {canManage && admin.error && (
         <div style={{ ...S.dataWarn, margin: 0 }}>
           <span>⚠</span>
           <span>Connecting is unavailable: {admin.error}</span>
         </div>
       )}
-      {manage && !admin.data.encryptionReady && (
+      {((manage && !admin.data.encryptionReady) || (mine.data && !mine.data.encryptionReady)) && (
         <div style={{ ...S.dataWarn, margin: 0 }}>
           <span>⚠</span>
           <span>
-            Services cannot be connected from here until the server has an encryption key. Set <code>CONNECTOR_SECRET_KEY</code>{" "}
+            Keys cannot be saved from here until the server has an encryption key. Set <code>CONNECTOR_SECRET_KEY</code>{" "}
             (for example from <code>openssl rand -base64 32</code>) and restart the backend.
           </span>
         </div>
       )}
       <div style={S.setGroup}>
         {RUNNER_SERVICES.map((svc) => {
-          const entry = manage && admin.data.catalog.find((c) => c.id === svc.id);
-          const connection = (manage && admin.data.connections.find((c) => c.id === svc.id)) || null;
-          const configured = d[svc.status];
-          const source = connection
-            ? `Connected here${connection.connectedBy ? ` by ${connection.connectedBy}` : ""}.`
-            : configured && entry
-              ? `Set by the server's environment (${entry.envVars[0]}).`
-              : null;
+          const own = mine.data && mine.data.services.find((s) => s.entry.id === svc.id);
+          const server = serverOf(svc, own);
+          const mineKey = `${svc.id}:mine`;
           return (
-            // The wrapper (row + its form) breaks .tr-setrow's sibling rule, so it draws the divider itself.
+            // The wrapper (row + its forms) breaks .tr-setrow's sibling rule, so it draws the divider itself.
             <div key={svc.id} style={{ borderTop: svc === RUNNER_SERVICES[0] ? "none" : "1px solid var(--tr-border)" }}>
               <SettingRow
-                name={svc.name}
+                name={
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                    <ConnectorIcon id={svc.id} name={svc.name} size={22} />
+                    {svc.name}
+                  </span>
+                }
                 hint={
                   <>
                     {svc.hint}
-                    {source && <span style={{ display: "block", marginTop: 2 }}>{source}</span>}
+                    <span style={{ display: "block", marginTop: 2 }}>{own ? keySourceLine(own, mine.data.sharedWith) : server.source}</span>
                   </>
                 }
               >
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  {pill(configured)}
-                  {entry && editing !== svc.id && (
+                  {own ? (
+                    <span style={own.using === "none" ? optionalPill : S.roleChip}>{KEY_IN_USE[own.using]}</span>
+                  ) : (
+                    pill(d[svc.status])
+                  )}
+                  {own && editing !== mineKey && (
                     <ConnectorActions
-                      entry={entry}
-                      connection={connection}
-                      configured={!!configured}
-                      encryptionReady={admin.data.encryptionReady}
-                      onEdit={() => setEditing(svc.id)}
+                      entry={own.entry}
+                      connection={own.mine}
+                      configured={false}
+                      encryptionReady={mine.data.encryptionReady}
+                      api={myConnectors}
+                      connectLabel="Add your key"
+                      onEdit={() => setEditing(mineKey)}
                       onChanged={changed}
                     />
                   )}
+                  {!own && server.actions}
                 </div>
               </SettingRow>
-              {entry && editing === svc.id && (
-                <ConnectorFormPanel entry={entry} connection={connection} onCancel={() => setEditing(null)} onSaved={changed} />
+              {own && editing === mineKey && (
+                <ConnectorFormPanel entry={own.entry} connection={own.mine} api={myConnectors} onCancel={() => setEditing(null)} onSaved={changed} />
               )}
+              {own && server.entry && (
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "0 18px 12px" }}>
+                  <span style={{ ...S.setRowHint, flex: "1 1 280px" }}>
+                    <strong style={{ color: "var(--tr-text)" }}>Server default</strong> (Super Admin): used by anyone without their own or a team key.{" "}
+                    {server.source}
+                  </span>
+                  {server.actions}
+                </div>
+              )}
+              {server.form}
             </div>
           );
         })}
       </div>
+      {mine.data && mine.data.provided && <ProvidedApps apps={mine.data.provided} isAdmin={canManage} />}
     </div>
   );
 }

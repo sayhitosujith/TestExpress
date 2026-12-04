@@ -7,7 +7,7 @@
 // exactly the selector bundle a recorded tap on it would.
 
 const { parseTree, isIdentifiable, describe, isEditable, isCheckable, shortClass } = require('../testrunner/mobileTree');
-const { askForJson } = require('./claude');
+const { askForJson } = require('./ai');
 const { ELEMENT_PROPS, elementStep, finish, mapSteps, testSchema, waitStep } = require('./common');
 
 /** Enough for a dense settings screen; past this the prompt is mostly layout noise. */

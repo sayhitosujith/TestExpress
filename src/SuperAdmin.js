@@ -1237,7 +1237,7 @@ function UserSettingsModal({
         aria-modal="true"
         aria-label="User settings"
         // Fixed height, so switching tabs does not make the dialog jump.
-        className="flex h-[min(720px,88vh)] w-full max-w-[960px] flex-col overflow-hidden rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 shadow-xl"
+        className="flex h-[min(880px,92vh)] w-full max-w-[1200px] flex-col overflow-hidden rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 shadow-xl"
       >
         <div className="flex items-center gap-3 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-6 py-4">
           <div className="min-w-0 flex-1">

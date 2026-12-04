@@ -11,6 +11,7 @@ const { publicCatalog } = require('../connectorCatalog');
 const secrets = require('../connectorSecrets');
 const connectors = require('../connectorsDb');
 const serviceCredentials = require('../serviceCredentials');
+const { getDefaultProvider, setDefaultProvider, serverReady } = require('../ai/choice');
 
 const router = express.Router();
 router.use(requireConfig, authenticate, requireRole(...PRIVILEGED_ROLES));
@@ -25,7 +26,26 @@ router.get('/', async (req, res) => {
       catalog: publicCatalog(),
       connections: await connectors.list(),
       encryptionReady: secrets.isReady(),
+      // Which AI writes tests for anyone without their own Claude key: the
+      // chosen default (null: first connected) and the providers that can be chosen.
+      ai: { defaultProvider: await getDefaultProvider(), ready: serverReady() },
     });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+// PUT /api/connectors/default-ai {provider}: the AI that writes tests by default; null for "first connected".
+// Before PUT /:id, which would otherwise take "default-ai" for an app id.
+router.put('/default-ai', async (req, res) => {
+  try {
+    const provider = (req.body && req.body.provider) || null;
+    if (provider && !serverReady().includes(provider)) {
+      res.status(400).json({ error: 'Connect that AI before making it the default.' });
+      return;
+    }
+    await setDefaultProvider(provider);
+    res.json({ defaultProvider: provider });
   } catch (err) {
     fail(res, err);
   }

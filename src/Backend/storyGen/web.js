@@ -7,7 +7,7 @@
 // browser at all — are marked `unverified` so nobody mistakes a guess for a
 // recorded locator.
 
-const { askForJson } = require('./claude');
+const { askForJson } = require('./ai');
 const { ELEMENT_PROPS, elementStep, finish, mapSteps, testSchema, waitStep } = require('./common');
 
 const ELEMENT_ACTIONS = ['click', 'fill', 'select', 'check', 'hover', 'assert'];

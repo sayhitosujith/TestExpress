@@ -474,9 +474,17 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                 </select>
               ))}
               {selectedManual.length > 0 && (
-                <button type="button" style={primaryButton} onClick={() => setAutomating(selectedManual)} title="Write a test for each selected manual case with AI, and link it">
-                  ⚡ Automate {selectedManual.length} with AI
-                </button>
+                <span style={betaStack}>
+                  <BetaTag />
+                  <button
+                    type="button"
+                    style={primaryButton}
+                    onClick={() => setAutomating(selectedManual)}
+                    title="Write a test for each selected manual case with AI, and link it"
+                  >
+                    ⚡ Automate {selectedManual.length} with AI
+                  </button>
+                </span>
               )}
               <button type="button" style={{ ...button, color: "var(--tr-rec)" }} onClick={() => remove([...selected])}>
                 Delete
@@ -550,10 +558,20 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                           )}
                         </td>
                         <td style={{ ...td, whiteSpace: "nowrap" }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
                           {automation.value === "manual" && (
-                            <button type="button" style={automateBtn} title="Write a test for this case with AI, and link it" aria-label={`Automate ${c.key} with AI`} onClick={() => setAutomating([c])}>
-                              ⚡ Automate
-                            </button>
+                            <span style={betaStack}>
+                              <BetaTag />
+                              <button
+                                type="button"
+                                style={automateBtn}
+                                title="Write a test for this case with AI, and link it"
+                                aria-label={`Automate ${c.key} with AI`}
+                                onClick={() => setAutomating([c])}
+                              >
+                                ⚡ Automate
+                              </button>
+                            </span>
                           )}
                           <button type="button" style={iconBtn} title="View" aria-label={`View ${c.key}`} onClick={() => setDialog({ id: c.id, mode: "view" })}>
                             👁
@@ -564,6 +582,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                           <button type="button" style={{ ...iconBtn, color: "var(--tr-rec)" }} title="Delete" aria-label={`Delete ${c.key}`} onClick={() => remove([c.id])}>
                             🗑
                           </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -627,11 +646,38 @@ const titleBtn = {
   color: "var(--tr-text)",
   textAlign: "left",
 };
+
+/**
+ * The small "BETA" badge, shown above its button (see betaStack) rather than
+ * over it: laid on top it covered the button label in a table row this short.
+ */
+function BetaTag() {
+  return (
+    <span
+      style={{
+        lineHeight: "12px",
+        whiteSpace: "nowrap",
+        fontSize: 9,
+        fontWeight: 800,
+        letterSpacing: 0.5,
+        padding: "1px 5px",
+        borderRadius: 999,
+        color: "#ea580c",
+        background: "color-mix(in srgb, #ea580c 12%, transparent)",
+        border: "1px solid color-mix(in srgb, #ea580c 35%, transparent)",
+      }}
+    >
+      BETA
+    </span>
+  );
+}
+
+// A BETA badge over its button, centred, each in its own space.
+const betaStack = { display: "inline-flex", flexDirection: "column", alignItems: "center", gap: 2, marginRight: 6 };
 const automateBtn = {
   ...button,
   padding: "2px 8px",
   fontSize: 11.5,
-  marginRight: 4,
   color: "var(--tr-accent)",
   borderColor: "var(--tr-accent-line)",
   whiteSpace: "nowrap",
