@@ -54,6 +54,45 @@ const persistable = (user) => {
 };
 
 /**
+ * Copies the server's picture onto this browser's registration record, the one
+ * place withPhoto reads it from after a reload.
+ *
+ * That record arrives once, when the browser first hydrates registrations, and
+ * nothing refreshed it: a photo changed in Settings showed until the next
+ * reload, then the old one came back (and a removed one reappeared). Only
+ * written when the server's answer actually carries the field, so a session
+ * update about something else (the plan) cannot blank the picture.
+ *
+ * Best effort, like persistSession: a full quota costs the stale photo, not
+ * the sign-in or the save.
+ *
+ * @param {object} user the account as the server sent it.
+ */
+const rememberPhoto = (user) => {
+  if (!user || !user.email || !('profilePicture' in user)) return;
+  try {
+    const registered = JSON.parse(localStorage.getItem('registeredUsers') || '[]');
+    const email = user.email.toLowerCase();
+    let changed = false;
+    const next = registered.map((r) => {
+      if (!r || !r.email || r.email.toLowerCase() !== email || r.profilePicture === user.profilePicture) return r;
+      changed = true;
+      return { ...r, profilePicture: user.profilePicture || '' };
+    });
+    if (changed) localStorage.setItem('registeredUsers', JSON.stringify(next));
+  } catch (e) {
+    console.warn('[auth] the profile picture was not written to storage:', e.message);
+  }
+};
+
+/**
+ * The session as it is in memory: the picture filled in from the registration
+ * record when the session itself has none. An empty string is a removal the
+ * server confirmed, not a missing picture, so it is kept as it is.
+ */
+const withSessionPhoto = (u) => (u && 'profilePicture' in u ? u : withPhoto(u));
+
+/**
  * Writes the session, and never fails the sign-in for it.
  *
  * A session that could not be written still works for this tab — the user is in
@@ -94,7 +133,8 @@ export function AuthProvider({ children }) {
    */
   const login = (userObj, token) => {
     if (token) setToken(token);
-    setUser(withPhoto(userObj));
+    rememberPhoto(userObj);
+    setUser(withSessionPhoto(userObj));
     persistSession(userObj);
   };
 
@@ -156,14 +196,18 @@ export function AuthProvider({ children }) {
    * anything. A client that lied to itself about its plan would be caught by
    * the next request it made.
    *
+   * Also how a saved profile reaches the header: a new picture is remembered
+   * on the registration record too, so it survives a reload.
+   *
    * @param {object} fields what changed, e.g. { payment: "Pro" }.
    */
   const updateUser = (fields) => {
     setUser((current) => {
       if (!current) return current;
       const next = { ...current, ...fields };
+      rememberPhoto(next);
       persistSession(next);
-      return withPhoto(next);
+      return withSessionPhoto(next);
     });
   };
 
