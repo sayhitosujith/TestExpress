@@ -11006,6 +11006,8 @@ function ProfileSection({ user }) {
   const [pw, setPw] = useState({ currentPassword: "", newPassword: "", confirm: "" });
   const [status, setStatus] = useState(null); // { ok: boolean, text: string }
   const [saving, setSaving] = useState(false);
+  // Shown beside the photo buttons, where the change was made, not at the foot of the form.
+  const [photoStatus, setPhotoStatus] = useState(null); // { ok: boolean, text: string }
 
   if (!user) return <div style={S.setRowHint}>Sign in to edit your profile.</div>;
 
@@ -11030,13 +11032,33 @@ function ProfileSection({ user }) {
     },
   });
 
+  // The photo saves on its own, the moment it is chosen or removed. Held back
+  // for "Save changes" at the foot of the form, below the password section, it
+  // looked applied in the preview and was lost whenever Settings was closed
+  // without scrolling down: no photo change ever reached the server that way.
+  const savePicture = async (profilePicture) => {
+    setSaving(true);
+    setPhotoStatus(null);
+    try {
+      const saved = await updateMyProfile({ profilePicture });
+      if (auth.updateUser) auth.updateUser(saved);
+      // Only the picture: other fields being edited stay as typed.
+      setForm((f) => ({ ...f, profilePicture: saved.profilePicture || "" }));
+      setPhotoStatus({ ok: true, text: profilePicture ? "Photo updated." : "Photo removed." });
+    } catch (err) {
+      setPhotoStatus({ ok: false, text: err.message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const pickPicture = (e) => {
     const file = e.target.files && e.target.files[0];
     e.target.value = "";
     if (!file) return;
     fileToAvatarDataUrl(file)
-      .then((profilePicture) => setForm((f) => ({ ...f, profilePicture })))
-      .catch(() => setStatus({ ok: false, text: "That file could not be read as an image." }));
+      .then(savePicture)
+      .catch(() => setPhotoStatus({ ok: false, text: "That file could not be read as an image." }));
   };
 
   const save = async (e) => {
@@ -11098,17 +11120,22 @@ function ProfileSection({ user }) {
             </div>
           </div>
           <div style={{ display: "flex", gap: 8 }}>
-            <label style={{ ...S.btn, ...S.btnGhost, cursor: "pointer" }}>
-              Change photo
-              <input type="file" accept="image/*" onChange={pickPicture} style={{ display: "none" }} />
+            <label style={{ ...S.btn, ...S.btnGhost, cursor: saving ? "wait" : "pointer", opacity: saving ? 0.5 : 1 }}>
+              {saving ? "Saving…" : "Change photo"}
+              <input type="file" accept="image/*" onChange={pickPicture} disabled={saving} style={{ display: "none" }} />
             </label>
             {form.profilePicture && (
-              <button type="button" style={{ ...S.btn, ...S.btnGhost }} onClick={() => setForm((f) => ({ ...f, profilePicture: "" }))}>
+              <button type="button" style={{ ...S.btn, ...S.btnGhost }} disabled={saving} onClick={() => savePicture("")}>
                 Remove
               </button>
             )}
           </div>
         </div>
+        {photoStatus && (
+          <div role="status" style={{ fontSize: 12.5, fontWeight: 600, padding: "0 16px 12px", color: photoStatus.ok ? "var(--tr-pass)" : "var(--tr-rec)" }}>
+            {photoStatus.text}
+          </div>
+        )}
       </div>
 
       <div style={{ ...S.setGroup, ...S.setGroupPad }}>
