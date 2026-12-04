@@ -60,10 +60,11 @@ const PAGE_SIZE = 10;
  * @param {(folderId: string, name: string) => void} props.onRenameFolder renames a folder (its suite).
  * @param {(folderIds: string[]) => void} props.onDeleteFolders deletes folders in one write; their recorded tests become unfiled.
  * @param {(tests: object[], label: string) => void} props.onRun plays recorded tests back as one batch; each run lands in `runs`.
+ * @param {(byId: Object<string, string>) => void} props.onSetStartUrls sets linked tests' start pages from their cases' URLs.
  * @param {(test: object, onSaved: (saved: object) => void) => void} props.onRecord opens the recorder on a new, empty test; onSaved is called with it once it is saved.
  * @param {boolean} props.runBusy true while a recording or another batch is running, when a new run cannot start.
  */
-export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolders, onAddTests, onRun, onRecord, runBusy }) {
+export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolders, onAddTests, onRun, onRecord, onSetStartUrls, runBusy }) {
   const [cases, setCases] = useState(() => loadCases().map(normalizeCase));
   const [filters, setFilters] = useState({});
   const [selected, setSelected] = useState(() => new Set());
@@ -299,6 +300,20 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
     const parts = [added.length && `added ${plural(added.length, "test case")}`, linked && `linked ${plural(linked, "existing case")} by name`].filter(Boolean);
     commit([...added, ...linkedCases], `From recorded tests: ${parts.join(", ")}.`);
   };
+
+  // A case's URL is where its test starts: copied onto the linked test whenever
+  // either changes, so Test Explorer, plans and exported specs open the page the
+  // case names, not wherever the test happened to be recorded or generated.
+  useEffect(() => {
+    const byId = {};
+    cases.forEach((c) => {
+      const page = c.linkedTestId && pageOf(c);
+      if (page) byId[c.linkedTestId] = page.startPath;
+    });
+    if (Object.keys(byId).length) onSetStartUrls(byId);
+    // onSetStartUrls is a new function each render and is a no-op when nothing differs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cases, tests]);
 
   // The same case listed twice (one manual, one automated, same title).
   const duplicates = useMemo(() => duplicatePairs(cases, testIds), [cases, testIds]);

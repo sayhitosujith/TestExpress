@@ -5677,6 +5677,25 @@ export default function TestRunner() {
    * this once per test and a list captured when it started would drop the rest.
    * Answers why they could not be saved, or null.
    */
+  /**
+   * Sets recorded tests' start pages, by test id ({ [id]: startUrl }): a test
+   * case's URL is where its test begins, wherever the test is opened from.
+   * Mobile tests are left alone (their start is an app package, not a page),
+   * and nothing is written when every start page already matches.
+   */
+  const setTestStartUrls = (byId) => {
+    const current = loadRecorded();
+    let changed = false;
+    const next = current.map((t) => {
+      const url = byId[t.id];
+      if (url === undefined || t.startUrl === url || isMobileTest(t)) return t;
+      changed = true;
+      return { ...t, startUrl: url };
+    });
+    if (!changed) return;
+    setNotice(persistRecorded(next));
+    setRecorded(next);
+  };
   const addGeneratedTests = (tests) => {
     const owned = tests.map((t) => ({ ...t, owner: ownerFrom(user) }));
     const next = [...loadRecorded(), ...owned];
@@ -6800,6 +6819,7 @@ export default function TestRunner() {
               onAddTests={addGeneratedTests}
               onRun={(tests, label) => runTests(tests, label)}
               onRecord={(test, onSaved) => setRecorder({ mode: "record", test, onSaved })}
+              onSetStartUrls={setTestStartUrls}
               runBusy={!!recorder || queue.length > 0}
             />
           ) : view === "plans" ? (
