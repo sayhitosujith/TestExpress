@@ -236,9 +236,72 @@ export function filterCases(cases, f, testIds, folderIds) {
   );
 }
 
+const titleKey = (title) => String(title || "").trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * Same-titled pairs of one manual case and one automated case: the same test
+ * case listed twice, typically a case written by hand and another made for
+ * its recording. Each automated case is offered to one manual case at most.
+ *
+ * @param {object[]} cases
+ * @param {Set<string>} testIds ids of the recorded tests that exist.
+ * @returns {{keep: object, drop: object}[]} keep is the manual case, drop the automated one.
+ */
+export function duplicatePairs(cases, testIds) {
+  const automated = new Map();
+  (cases || []).forEach((c) => {
+    if (automationOf(c, testIds) !== "automated") return;
+    const k = titleKey(c.title);
+    if (k && !automated.has(k)) automated.set(k, []);
+    if (k) automated.get(k).push(c);
+  });
+  const pairs = [];
+  (cases || []).forEach((c) => {
+    if (automationOf(c, testIds) !== "manual") return;
+    const pool = automated.get(titleKey(c.title));
+    if (pool && pool.length) pairs.push({ keep: c, drop: pool.shift() });
+  });
+  return pairs;
+}
+
+/**
+ * Merges each pair into its manual case: it takes over the automated case's
+ * test link, and with it the run history (linkedAt is carried over, so the
+ * runs before the merge still count), and the automated case is removed.
+ * The manual case wins every field it has, because it is the one being
+ * written; it borrows only what it lacks (steps, folder, URL, tags).
+ *
+ * @param {object[]} cases
+ * @param {{keep: object, drop: object}[]} pairs from duplicatePairs.
+ * @param {number} now
+ * @returns {object[]} the merged list.
+ */
+export function mergeDuplicates(cases, pairs, now) {
+  const into = new Map(pairs.map((p) => [p.keep.id, p.drop]));
+  const dropped = new Set(pairs.map((p) => p.drop.id));
+  return (cases || [])
+    .filter((c) => !dropped.has(c.id))
+    .map((c) => {
+      const d = into.get(c.id);
+      if (!d) return c;
+      return normalizeCase({
+        ...c,
+        linkedTestId: d.linkedTestId,
+        linkedAt: d.linkedAt,
+        steps: c.steps && c.steps.length ? c.steps : d.steps,
+        folderId: c.folderId || d.folderId,
+        url: c.url || d.url,
+        tags: [...new Set([...(c.tags || []), ...(d.tags || [])])],
+        updatedAt: now,
+      });
+    });
+}
+
 /**
  * One draft case per recorded test that no case links to yet, so a workspace
  * that has only recordings starts with its automated cases already listed.
+ * A test whose name matches a manual case is linked to that case instead of
+ * getting a second one (see linkByTitle).
  *
  * @param {object[]} tests recorded tests.
  * @param {object[]} cases the existing cases.
@@ -248,8 +311,9 @@ export function filterCases(cases, f, testIds, folderIds) {
  */
 export function casesFromTests(tests, cases, describe, now) {
   const linked = new Set((cases || []).map((c) => c.linkedTestId).filter(Boolean));
+  const manualTitles = new Set((cases || []).filter((c) => !c.linkedTestId).map((c) => titleKey(c.title)));
   return (tests || [])
-    .filter((t) => !linked.has(t.id))
+    .filter((t) => !linked.has(t.id) && !manualTitles.has(titleKey(t.name)))
     .map((t, i) =>
       normalizeCase({
         id: `case-${now}-${i}`,
@@ -265,6 +329,34 @@ export function casesFromTests(tests, cases, describe, now) {
         updatedAt: now,
       }),
     );
+}
+
+/**
+ * Links each unlinked case to the unlinked recorded test of the same name, so
+ * adding cases from recordings completes the cases that exist rather than
+ * listing the same test twice.
+ *
+ * @param {object[]} tests recorded tests.
+ * @param {object[]} cases
+ * @param {number} now
+ * @returns {{cases: object[], linked: number}}
+ */
+export function linkByTitle(tests, cases, now) {
+  const taken = new Set((cases || []).map((c) => c.linkedTestId).filter(Boolean));
+  const free = new Map();
+  (tests || []).forEach((t) => {
+    const k = titleKey(t.name);
+    if (k && !taken.has(t.id) && !free.has(k)) free.set(k, t);
+  });
+  let linked = 0;
+  const next = (cases || []).map((c) => {
+    const t = !c.linkedTestId && free.get(titleKey(c.title));
+    if (!t) return c;
+    free.delete(titleKey(c.title));
+    linked++;
+    return stampLink(c, { ...c, linkedTestId: t.id, updatedAt: now }, now);
+  });
+  return { cases: next, linked };
 }
 
 // ---- CSV -----------------------------------------------------------------

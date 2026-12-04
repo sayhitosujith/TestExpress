@@ -2082,8 +2082,9 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
   const tagDraftRef = useRef("");
   const [steps, setSteps] = useState(initialTest?.steps || []);
   // Opening an existing test starts paused: you came to review and adjust it,
-  // not to immediately append whatever you click.
-  const [recording, setRecording] = useState(mode === "record" && !initialTest);
+  // not to immediately append whatever you click. A test with no steps yet (one
+  // started from a test case) has nothing to review, so it records at once.
+  const [recording, setRecording] = useState(mode === "record" && !(initialTest && initialTest.steps && initialTest.steps.length));
   const [editIdx, setEditIdx] = useState(null); // step whose value is being edited
   const [crossOrigin, setCrossOrigin] = useState(false); // frame is unreadable
   const [waitMs, setWaitMs] = useState(5000); // duration used by the insert panel
@@ -5652,9 +5653,17 @@ export default function TestRunner() {
     // silently kick it to the bottom of its suite.
     const known = !!prior;
     const next = known ? recorded.map((r) => (r.id === t.id ? t : r)) : [...recorded, t];
-    setNotice(persistRecorded(next));
+    const reason = persistRecorded(next);
+    setNotice(reason);
     setRecorded(next);
     setSelectedId(t.id);
+    // A recording started from a test case reports back and stays on Test
+    // Cases, where its case now shows it as Automated by.
+    if (recorder && recorder.onSaved) {
+      if (!reason) recorder.onSaved(t);
+      setRecorder(null);
+      return;
+    }
     // A test just saved is what you want to look at, even from the dashboard.
     setView("explorer");
     revealTest(next, t);
@@ -6790,6 +6799,7 @@ export default function TestRunner() {
               onDeleteFolders={removeSuites}
               onAddTests={addGeneratedTests}
               onRun={(tests, label) => runTests(tests, label)}
+              onRecord={(test, onSaved) => setRecorder({ mode: "record", test, onSaved })}
               runBusy={!!recorder || queue.length > 0}
             />
           ) : view === "plans" ? (

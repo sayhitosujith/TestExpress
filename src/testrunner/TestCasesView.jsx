@@ -18,6 +18,9 @@ import {
   caseStats,
   casesFromCsv,
   casesFromTests,
+  duplicatePairs,
+  linkByTitle,
+  mergeDuplicates,
   casesToCsv,
   createCase,
   filterCases,
@@ -57,9 +60,10 @@ const PAGE_SIZE = 10;
  * @param {(folderId: string, name: string) => void} props.onRenameFolder renames a folder (its suite).
  * @param {(folderIds: string[]) => void} props.onDeleteFolders deletes folders in one write; their recorded tests become unfiled.
  * @param {(tests: object[], label: string) => void} props.onRun plays recorded tests back as one batch; each run lands in `runs`.
+ * @param {(test: object, onSaved: (saved: object) => void) => void} props.onRecord opens the recorder on a new, empty test; onSaved is called with it once it is saved.
  * @param {boolean} props.runBusy true while a recording or another batch is running, when a new run cannot start.
  */
-export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolders, onAddTests, onRun, runBusy }) {
+export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolders, onAddTests, onRun, onRecord, runBusy }) {
   const [cases, setCases] = useState(() => loadCases().map(normalizeCase));
   const [filters, setFilters] = useState({});
   const [selected, setSelected] = useState(() => new Set());
@@ -197,10 +201,14 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
   const automateCase = (c, test) => {
     const reason = onAddTests([test]);
     if (reason) return reason;
+    return linkCase(c, test) ? null : "The test was saved, but the case could not be linked: browser storage is full.";
+  };
+  /** Links a saved test as the case's Automated by; answers whether it was stored. */
+  const linkCase = (c, test, message) => {
     const now = Date.now();
     const fresh = loadCases().map(normalizeCase);
     const next = fresh.map((x) => (x.id === c.id ? stampLink(x, { ...x, linkedTestId: test.id, updatedAt: now }, now) : x));
-    return commit(next) ? null : "The test was saved, but the case could not be linked: browser storage is full.";
+    return commit(next, message);
   };
   const selectedManual = cases.filter((c) => selected.has(c.id) && automationOf(c, testIds) === "manual");
   // A case runs as the recorded test it is automated by: its runs are that test's runs.
@@ -219,11 +227,13 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
     const unique = [...new Map(list.map((t) => [`${t.id} ${t.runFrom || ""}`, t])).values()];
     if (unique.length) onRun(unique, label);
   };
-  // A manual case has nothing to play, so Run opens its URL in a new tab for
-  // the tester to execute by hand.
-  const openManual = (c) => {
+  // A manual case has nothing to play, so its button records one instead: a
+  // new test named and filed like the case, opened at the case's URL, and
+  // linked as its Automated by once saved. Closing without saving links nothing.
+  const recordCase = (c) => {
     const page = pageOf(c);
-    if (page) window.open(page.startUrl, "_blank", "noopener,noreferrer");
+    const test = { id: `rec-${Date.now()}-${c.id}`, name: c.title, tags: c.tags, steps: [], startUrl: page ? page.startPath : "", suiteId: c.folderId || null };
+    onRecord(test, (saved) => linkCase(c, saved, `Recorded ${saved.name} and linked it to ${c.key}`));
   };
   const busyTitle = "Another run or a recording is in progress. Wait for it to finish.";
 
@@ -282,9 +292,21 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
   };
 
   const fromRecordings = () => {
-    const added = casesFromTests(tests, cases, describeStep, Date.now());
-    if (!added.length) return setNote({ ok: true, text: "Every recorded test already has a test case." });
-    commit([...added, ...cases], `Added ${plural(added.length, "test case")} from recorded tests.`);
+    const now = Date.now();
+    const { cases: linkedCases, linked } = linkByTitle(tests, cases, now);
+    const added = casesFromTests(tests, linkedCases, describeStep, now);
+    if (!added.length && !linked) return setNote({ ok: true, text: "Every recorded test already has a test case." });
+    const parts = [added.length && `added ${plural(added.length, "test case")}`, linked && `linked ${plural(linked, "existing case")} by name`].filter(Boolean);
+    commit([...added, ...linkedCases], `From recorded tests: ${parts.join(", ")}.`);
+  };
+
+  // The same case listed twice (one manual, one automated, same title).
+  const duplicates = useMemo(() => duplicatePairs(cases, testIds), [cases, testIds]);
+  const mergeAll = () => {
+    const dropped = new Set(duplicates.map((p) => p.drop.id));
+    if (commit(mergeDuplicates(cases, duplicates, Date.now()), `Merged: ${duplicates.map((p) => `${p.keep.key} is now automated (${p.drop.key} removed)`).join("; ")}.`)) {
+      setSelected((prev) => new Set([...prev].filter((id) => !dropped.has(id))));
+    }
   };
 
   const setFilter = (field) => (e) => setFilters((f) => ({ ...f, [field]: e.target.value }));
@@ -375,6 +397,18 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
           {note.text}
           <button type="button" style={{ ...button, padding: "0 6px", border: "none", background: "none" }} onClick={() => setNote(null)} aria-label="Dismiss">
             ✕
+          </button>
+        </div>
+      )}
+
+      {duplicates.length > 0 && (
+        <div role="status" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "8px 12px", borderRadius: 10, border: "1px solid color-mix(in srgb, var(--tr-warn) 45%, transparent)", background: "color-mix(in srgb, var(--tr-warn) 10%, transparent)", fontSize: 12.5 }}>
+          <span>
+            ⚠ Listed twice:{" "}
+            {duplicates.map((p) => `${p.keep.key} (manual) and ${p.drop.key} (automated) are both “${p.keep.title}”`).join("; ")}.
+          </span>
+          <button type="button" style={button} onClick={mergeAll} title="Keep the manual case, mark it automated with the other's test and runs, and remove the automated duplicate">
+            Merge into {plural(duplicates.length, "case")}
           </button>
         </div>
       )}
@@ -601,20 +635,6 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                         </td>
                         <td style={{ ...td, whiteSpace: "nowrap" }}>
                           <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
-                          {automation.value === "manual" && (
-                            <span style={betaStack}>
-                              <BetaTag />
-                              <button
-                                type="button"
-                                style={automateBtn}
-                                title="Write a test for this case with AI, and link it"
-                                aria-label={`Automate ${c.key} with AI`}
-                                onClick={() => setAutomating([c])}
-                              >
-                                ⚡ Automate
-                              </button>
-                            </span>
-                          )}
                           <button type="button" style={iconBtn} title="View" aria-label={`View ${c.key}`} onClick={() => setDialog({ id: c.id, mode: "view" })}>
                             👁
                           </button>
@@ -627,28 +647,40 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                           {(() => {
                             const run = runOf(c);
                             const page = pageOf(c);
-                            const manualOpen = !run && !!page;
-                            const enabled = manualOpen || (run && !runBusy);
-                            const title = manualOpen
-                              ? `Manual case: opens ${page.startUrl} in a new tab to execute by hand. Automate it to have it played back.`
+                            const title = runBusy
+                              ? busyTitle
                               : !run
-                                ? "Manual case: add a URL to open it from here, automate it (⚡ Automate, or link a recorded test), or execute it in a Test Plan."
-                                : runBusy
-                                  ? busyTitle
-                                  : `Run ${run.name}${run.runFrom ? ` from ${page.startUrl}` : ""}`;
+                                ? `Not recorded yet: record the steps${page ? ` starting at ${page.startUrl}` : ""}. The recording is linked to this case.`
+                                : `Run ${run.name}${run.runFrom ? ` from ${page.startUrl}` : ""}`;
                             return (
                               <button
                                 type="button"
-                                style={{ ...runBtn, marginLeft: 6, opacity: enabled ? 1 : 0.45, cursor: enabled ? "pointer" : "not-allowed" }}
-                                disabled={!enabled}
+                                style={{ ...(run ? runBtn : recordBtn), marginLeft: 6, opacity: runBusy ? 0.45 : 1, cursor: runBusy ? "not-allowed" : "pointer" }}
+                                disabled={runBusy}
                                 title={title}
-                                aria-label={`Run ${c.key}`}
-                                onClick={() => (manualOpen ? openManual(c) : runCases([run], `${c.key}: ${c.title}`))}
+                                aria-label={`${run ? "Run" : "Record"} ${c.key}`}
+                                onClick={() => (run ? runCases([run], `${c.key}: ${c.title}`) : recordCase(c))}
                               >
-                                ▶ Run
+                                {run ? "▶ Run" : "⏺ Record"}
                               </button>
                             );
                           })()}
+                          {automation.value === "manual" && (
+                            <span style={betaFloat}>
+                              <span style={betaOver}>
+                                <BetaTag />
+                              </span>
+                              <button
+                                type="button"
+                                style={automateBtn}
+                                title="Write a test for this case with AI, and link it"
+                                aria-label={`Automate ${c.key} with AI`}
+                                onClick={() => setAutomating([c])}
+                              >
+                                ⚡ Automate
+                              </button>
+                            </span>
+                          )}
                           </div>
                         </td>
                       </tr>
@@ -741,8 +773,13 @@ function BetaTag() {
 
 // A BETA badge over its button, centred, each in its own space.
 const betaStack = { display: "inline-flex", flexDirection: "column", alignItems: "center", gap: 2, marginRight: 6 };
+// In a table row the badge floats above its button instead of stacking, so the
+// button stays on the same line as the row's other actions.
+const betaFloat = { position: "relative", display: "inline-flex", marginLeft: 6 };
+const betaOver = { position: "absolute", bottom: "100%", left: "50%", transform: "translateX(-50%)", marginBottom: 2 };
 // Run in a fixed green, like the Automated pill: --tr-pass follows the theme colour.
 const runBtn = { ...button, padding: "2px 9px", fontSize: 11.5, fontWeight: 700, color: "#16a34a", borderColor: "color-mix(in srgb, #16a34a 45%, transparent)", whiteSpace: "nowrap" };
+const recordBtn = { ...runBtn, color: "var(--tr-rec)", borderColor: "color-mix(in srgb, var(--tr-rec) 45%, transparent)" };
 
 const automateBtn = {
   ...button,
