@@ -5684,6 +5684,22 @@ export default function TestRunner() {
     revealTest(next, t);
     setRecorder(null);
   };
+  /**
+   * Files tests written elsewhere (Automate with AI on Test Cases), owned by
+   * whoever is signed in. Unlike saveRecordedTest it stays on the current view:
+   * a batch would otherwise yank you into the Explorer after the first test.
+   * Appends to what storage holds, not to `recorded`, because the batch calls
+   * this once per test and a list captured when it started would drop the rest.
+   * Answers why they could not be saved, or null.
+   */
+  const addGeneratedTests = (tests) => {
+    const owned = tests.map((t) => ({ ...t, owner: ownerFrom(user) }));
+    const next = [...loadRecorded(), ...owned];
+    const reason = persistRecorded(next);
+    if (reason) return reason;
+    setRecorded(next);
+    return null;
+  };
   // Tags, changed from the details panel rather than by reopening the recorder.
   // Written straight through — like a schedule, and unlike a step edit: labelling
   // a test is not authoring it, and making someone re-enter the recorder and
@@ -6794,6 +6810,7 @@ export default function TestRunner() {
               onCreateFolder={createCaseFolder}
               onRenameFolder={setSuiteName}
               onDeleteFolders={removeSuites}
+              onAddTests={addGeneratedTests}
             />
           ) : view === "plans" ? (
             <TestPlansView

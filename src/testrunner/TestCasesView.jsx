@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import AutomateDialog from "./AutomateDialog";
 import CaseDialog from "./CaseDialog";
 import NewFolderForm from "./NewFolderForm";
 import QaseImportDialog from "./QaseImportDialog";
@@ -55,11 +56,12 @@ const PAGE_SIZE = 10;
  * @param {(folderId: string, name: string) => void} props.onRenameFolder renames a folder (its suite).
  * @param {(folderIds: string[]) => void} props.onDeleteFolders deletes folders in one write; their recorded tests become unfiled.
  */
-export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolders }) {
+export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolders, onAddTests }) {
   const [cases, setCases] = useState(() => loadCases().map(normalizeCase));
   const [filters, setFilters] = useState({});
   const [selected, setSelected] = useState(() => new Set());
   const [dialog, setDialog] = useState(null); // null | { id|null, mode }
+  const [automating, setAutomating] = useState(null); // null, or the manual cases being automated with AI
   const [menuOpen, setMenuOpen] = useState(false);
   const [qaseOpen, setQaseOpen] = useState(false);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
@@ -182,6 +184,22 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
   const deletePicked = () => {
     if (deleteFolders(folders.filter((f) => folderPick.has(f.id)))) setFolderPick(null);
   };
+
+  /**
+   * Files a test the AI wrote for a case and links it as the case's Automated
+   * by. Answers why it could not, or null. Read fresh from storage rather than
+   * from state: the dialog links one case per generated test, and state
+   * captured when the batch started would undo each link with the next.
+   */
+  const automateCase = (c, test) => {
+    const reason = onAddTests([test]);
+    if (reason) return reason;
+    const now = Date.now();
+    const fresh = loadCases().map(normalizeCase);
+    const next = fresh.map((x) => (x.id === c.id ? stampLink(x, { ...x, linkedTestId: test.id, updatedAt: now }, now) : x));
+    return commit(next) ? null : "The test was saved, but the case could not be linked: browser storage is full.";
+  };
+  const selectedManual = cases.filter((c) => selected.has(c.id) && automationOf(c, testIds) === "manual");
 
   const remove = (ids) => {
     if (!ids.length) return;
@@ -455,6 +473,11 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                   ))}
                 </select>
               ))}
+              {selectedManual.length > 0 && (
+                <button type="button" style={primaryButton} onClick={() => setAutomating(selectedManual)} title="Write a test for each selected manual case with AI, and link it">
+                  ⚡ Automate {selectedManual.length} with AI
+                </button>
+              )}
               <button type="button" style={{ ...button, color: "var(--tr-rec)" }} onClick={() => remove([...selected])}>
                 Delete
               </button>
@@ -527,6 +550,11 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                           )}
                         </td>
                         <td style={{ ...td, whiteSpace: "nowrap" }}>
+                          {automation.value === "manual" && (
+                            <button type="button" style={automateBtn} title="Write a test for this case with AI, and link it" aria-label={`Automate ${c.key} with AI`} onClick={() => setAutomating([c])}>
+                              ⚡ Automate
+                            </button>
+                          )}
                           <button type="button" style={iconBtn} title="View" aria-label={`View ${c.key}`} onClick={() => setDialog({ id: c.id, mode: "view" })}>
                             👁
                           </button>
@@ -556,6 +584,16 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
       </div>
 
       {qaseOpen && <QaseImportDialog onImported={importQase} onClose={() => setQaseOpen(false)} />}
+      {automating && (
+        <AutomateDialog
+          cases={automating}
+          onAutomated={automateCase}
+          onClose={() => {
+            setAutomating(null);
+            setSelected(new Set());
+          }}
+        />
+      )}
 
       {dialog && (open || !dialog.id) && (
         <CaseDialog
@@ -588,6 +626,15 @@ const titleBtn = {
   fontSize: 13,
   color: "var(--tr-text)",
   textAlign: "left",
+};
+const automateBtn = {
+  ...button,
+  padding: "2px 8px",
+  fontSize: 11.5,
+  marginRight: 4,
+  color: "var(--tr-accent)",
+  borderColor: "var(--tr-accent-line)",
+  whiteSpace: "nowrap",
 };
 const iconBtn = {
   background: "none",
