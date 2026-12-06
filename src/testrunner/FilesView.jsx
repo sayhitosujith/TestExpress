@@ -123,8 +123,8 @@ export default function FilesView({ files, tests, onOpenTest, onDownload }) {
       {!files.length ? (
         <EmptyNote>No files yet. Record a test and its spec and page objects appear here.</EmptyNote>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(220px, 300px) 1fr", gap: 14, alignItems: "start" }}>
-          <nav style={{ ...card, padding: 8, maxHeight: "calc(100vh - 220px)", overflow: "auto" }} aria-label="Project files">
+        <div className="tr-files-split" style={{ display: "grid", gridTemplateColumns: "minmax(220px, 300px) 1fr", gap: 14, alignItems: "start" }}>
+          <nav className="tr-files-tree" style={{ ...card, padding: 8, maxHeight: "calc(100vh - 220px)", overflow: "auto" }} aria-label="Project files">
             {tree.map((n) => (
               <TreeNode key={n.path} node={n} depth={0} selected={selected} onSelect={setSelected} closed={closed} onToggle={toggle} />
             ))}
@@ -132,7 +132,7 @@ export default function FilesView({ files, tests, onOpenTest, onDownload }) {
           {file && (
             <section style={{ ...card, padding: 0, minWidth: 0, display: "flex", flexDirection: "column" }} aria-label={file.path}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderBottom: "1px solid var(--tr-border)", flexWrap: "wrap" }}>
-                <span style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12.5, color: "var(--tr-text)", fontWeight: 600 }}>{file.path}</span>
+                <span style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12.5, color: "var(--tr-text)", fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}>{file.path}</span>
                 <Pill>{KIND_LABEL[file.kind]}</Pill>
                 <span style={{ flex: 1 }} />
                 {test && (

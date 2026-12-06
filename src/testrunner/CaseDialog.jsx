@@ -265,7 +265,10 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, p
           <div>
             <div style={{ ...cardTitle, marginBottom: 8 }}>Steps</div>
             <div style={{ border: "1px solid var(--tr-border)", borderRadius: 10, overflow: "hidden", background: "var(--tr-panel)" }}>
-              <div style={{ display: "grid", gridTemplateColumns: stepCols(editing), gap: 8, padding: "8px 10px", ...muted, fontWeight: 600, textTransform: "uppercase" }}>
+              {/* tr-step* classes: below 600px each step stacks into a card (see
+                  the phone rules in TestRunner.jsx's stylesheet), because four
+                  columns left each field a few words wide on a phone. */}
+              <div className="tr-stephead" style={{ display: "grid", gridTemplateColumns: stepCols(editing), gap: 8, padding: "8px 10px", ...muted, fontWeight: 600, textTransform: "uppercase" }}>
                 <span>#</span>
                 <span>Action</span>
                 <span>Expected result</span>
@@ -273,9 +276,9 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, p
                 {editing && <span />}
               </div>
               {draft.steps.map((s, i) => (
-                <div key={i} style={{ display: "grid", gridTemplateColumns: stepCols(editing), gap: 8, padding: "8px 10px", borderTop: "1px solid var(--tr-border)", alignItems: "start" }}>
+                <div key={i} className="tr-steprow" style={{ display: "grid", gridTemplateColumns: stepCols(editing), gap: 8, padding: "8px 10px", borderTop: "1px solid var(--tr-border)", alignItems: "start" }}>
                   {editing ? (
-                    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
+                    <div className="tr-stepnum" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2 }}>
                       <button type="button" style={moveBtn(i > 0)} disabled={i === 0} onClick={() => moveStep(i, -1)} title="Move up" aria-label={`Move step ${i + 1} up`}>
                         ▲
                       </button>
@@ -285,19 +288,20 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, p
                       </button>
                     </div>
                   ) : (
-                    <span style={muted}>{i + 1}</span>
+                    <span className="tr-stepnum" style={muted}>{i + 1}</span>
                   )}
                   {["action", "expected", "data"].map((f) => {
+                    const cls = `tr-stepfield tr-sf-${f}`;
                     const field = editing ? (
-                      <textarea key={f} rows={1} style={{ ...input, resize: "vertical" }} value={s[f]} onChange={(e) => setStep(i, f, e.target.value)} aria-label={`Step ${i + 1} ${f}`} />
+                      <textarea key={f} className={f === "data" ? undefined : cls} rows={1} style={{ ...input, resize: "vertical" }} value={s[f]} placeholder={STEP_LABEL[f]} onChange={(e) => setStep(i, f, e.target.value)} aria-label={`Step ${i + 1} ${f}`} />
                     ) : (
-                      <span key={f} style={{ fontSize: 12.5, color: s[f] ? "var(--tr-text-2)" : "var(--tr-muted)", whiteSpace: "pre-wrap" }}>
+                      <span key={f} className={f === "data" ? undefined : cls} style={{ fontSize: 12.5, color: s[f] ? "var(--tr-text-2)" : "var(--tr-muted)", whiteSpace: "pre-wrap" }}>
                         {s[f] || "—"}
                       </span>
                     );
                     if (f !== "data") return field;
                     return (
-                      <div key={f} style={{ minWidth: 0 }}>
+                      <div key={f} className={cls} style={{ minWidth: 0 }}>
                         {field}
                         <DataRefPreview value={s.data} testData={testData} />
                         {editing && (
@@ -316,6 +320,7 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, p
                   {editing && (
                     <button
                       type="button"
+                      className="tr-stepdel"
                       style={{ ...button, padding: "6px 9px" }}
                       onClick={() => {
                         setMappingStep(null);
@@ -379,5 +384,8 @@ export default function CaseDialog({ value, mode: initialMode, folders, tests, p
 }
 
 const labelStyle = { fontSize: 11, fontWeight: 600, color: "var(--tr-dim)", textTransform: "uppercase", letterSpacing: 0.3 };
+// The column headings, repeated as placeholders: on a phone the headings row
+// is hidden and the stacked fields need to say what they are.
+const STEP_LABEL = { action: "Action", expected: "Expected result", data: "Test data" };
 const stepCols = (editing) => (editing ? "28px 1fr 1fr 0.7fr 36px" : "24px 1fr 1fr 0.7fr");
 const moveBtn = (enabled) => ({ border: "1px solid var(--tr-border)", borderRadius: 6, background: "var(--tr-panel)", color: "var(--tr-text-2)", fontSize: 9, lineHeight: 1, padding: "3px 6px", cursor: enabled ? "pointer" : "default", opacity: enabled ? 1 : 0.35 });

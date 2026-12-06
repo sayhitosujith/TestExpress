@@ -19,6 +19,8 @@ const { runStep, resolveUrl } = require('../testrunner/replay');
 const { inventoryPage } = require('../testrunner/pageInventory');
 const storyWeb = require('../storyGen/web');
 const storyApi = require('../storyGen/api');
+const { planCases } = require('../storyGen/planner');
+const { proposeHeal } = require('../storyGen/healer');
 const { requireAi, sendGenerationError } = require('../storyGen/ai');
 const { resolveAi } = require('../ai/choice');
 const { authenticate, identify } = require('../requireRole');
@@ -689,6 +691,21 @@ const CRAWL_TIMEOUT_MS = 20000;
  *   why there is no inventory, for the UI to pass on.
  */
 async function crawlStartPage(url) {
+  return withScratchPage(url, async () => null);
+}
+
+/**
+ * Opens `url` in a throwaway headless context, lets `act` drive the page, then
+ * lists what can be acted on wherever the page ended up. Shared by the crawl
+ * (nothing to do first) and the healer (replay up to the broken step first), so
+ * both read pages through the same recorder locators.
+ *
+ * @param {string} url absolute start address.
+ * @param {(page: object) => Promise<string|null>} act may answer a note to
+ *   pass on (why it stopped early).
+ * @returns {Promise<{inventory: object|null, note: string|null, pageUrl: string}>}
+ */
+async function withScratchPage(url, act) {
   let context = null;
   try {
     const br = await getBrowser(DEFAULT_BROWSER, true);
@@ -700,13 +717,15 @@ async function crawlStartPage(url) {
     // Client-rendered forms appear after DOMContentLoaded; give them a moment,
     // but never fail on a page that keeps a socket open forever.
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+    const actNote = (await act(page)) || null;
+    const pageUrl = page.url();
     const inventory = await inventoryPage(page);
     if (!inventory || !inventory.elements.length) {
-      return { inventory: null, note: `nothing to act on was found at ${url}` };
+      return { inventory: null, note: actNote || `nothing to act on was found at ${pageUrl}`, pageUrl };
     }
-    return { inventory, note: null };
+    return { inventory, note: actNote, pageUrl };
   } catch (err) {
-    return { inventory: null, note: `could not open ${url}: ${err.message.split('\n')[0]}` };
+    return { inventory: null, note: `could not open ${url}: ${err.message.split('\n')[0]}`, pageUrl: url };
   } finally {
     if (context) await context.close().catch(() => {});
   }
@@ -822,6 +841,102 @@ router.post('/story/api', authenticate, requirePlan('apitesting'), requireAi, as
     // `grounded` means some path could be checked: a document with no
     // recognisable paths in it grounded nothing, whatever was uploaded.
     res.json({ ...result, grounded: result.specPaths > 0, groundNote: spec.note || (result.specPaths ? null : 'no paths were found in the OpenAPI document') });
+  } catch (err) {
+    sendGenerationError(res, err);
+  }
+});
+
+// ---- planner and healer --------------------------------------------------
+
+/** The absolute URL in `raw`, or null; throws a 400-shaped error for junk. */
+function targetOf(raw) {
+  if (!raw) return null;
+  try {
+    return new URL(raw).href;
+  } catch {
+    const err = new Error(`"${raw}" is not a URL that can be opened.`);
+    err.status = 400;
+    throw err;
+  }
+}
+
+/** Reads a page for grounding; a missing browser costs grounding, not the answer. */
+async function groundOn(url, act) {
+  try {
+    getPlaywright();
+    return await withScratchPage(url, act);
+  } catch (err) {
+    return { inventory: null, note: err.message.split('\n')[0], pageUrl: url };
+  }
+}
+
+// POST /api/testrunner/plan  { story?, url?, single? }
+//
+// Same gate as /story, for the same reason: it spends the AI key. Answers
+// draft cases; the browser files the ones the person keeps.
+router.post('/plan', authenticate, requirePlan('record'), requireAi, async (req, res) => {
+  const { story, url, single } = req.body || {};
+  let target;
+  try {
+    target = targetOf(url);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+    return;
+  }
+  if (!(story && String(story).trim()) && !target) {
+    res.status(400).json({ error: 'Describe what to test, give a page URL, or both.' });
+    return;
+  }
+  const crawl = target ? await groundOn(target, async () => null) : { inventory: null, note: null };
+  try {
+    const result = await planCases({ story: story ? String(story) : '', url: target, inventory: crawl.inventory, single: !!single });
+    res.json({ ...result, grounded: !!crawl.inventory, groundNote: crawl.note });
+  } catch (err) {
+    sendGenerationError(res, err);
+  }
+});
+
+// The most steps the healer replays to reach the broken one: the generator's cap.
+const MAX_HEAL_STEPS = 40;
+
+// POST /api/testrunner/heal  { steps, index, error, startUrl }
+//
+// Replays steps 0..index-1 in a scratch browser (rule-based self-healing on,
+// as in a run), reads the page where step `index` failed, and asks the AI for
+// a fix. Nothing is changed here: the answer is a proposal the person accepts.
+router.post('/heal', authenticate, requirePlan('record'), requireAi, async (req, res) => {
+  const { steps, index, error, startUrl } = req.body || {};
+  const i = Number(index);
+  if (!Array.isArray(steps) || !steps.length || steps.length > MAX_HEAL_STEPS || !Number.isInteger(i) || i < 0 || i >= steps.length) {
+    res.status(400).json({ error: 'Send the test steps and the index of the step that failed.' });
+    return;
+  }
+  let target;
+  try {
+    target = targetOf(startUrl);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+    return;
+  }
+  // Without a start page there is no page to read: the AI is still asked, and
+  // told so, which makes it answer app_bug unless the error alone is decisive.
+  const snap = target
+    ? await groundOn(target, async (page) => {
+        const session = { baseUrl: target, selfHeal: true };
+        for (let k = 0; k < i; k++) {
+          try {
+            await runStep(page, steps[k], session);
+          } catch (err) {
+            return `step ${k + 1} failed while replaying up to step ${i + 1} (${err.message.split('\n')[0]}), so the page read is where it stopped`;
+          }
+        }
+        await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+        return null;
+      })
+    : { inventory: null, note: 'the test has no start page, so the page could not be read', pageUrl: '' };
+  try {
+    const result = await proposeHeal({ steps, index: i, error: String(error || ''), inventory: snap.inventory, pageUrl: snap.pageUrl });
+    res.json({ ...result, grounded: !!snap.inventory, groundNote: snap.note, pageUrl: snap.pageUrl });
   } catch (err) {
     sendGenerationError(res, err);
   }

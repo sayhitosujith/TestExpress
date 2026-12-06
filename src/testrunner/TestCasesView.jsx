@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { startPageOf } from "../api/storyTest";
 import AutomateDialog from "./AutomateDialog";
+import HealDialog from "./HealDialog";
+import PipelineStrip from "./PipelineStrip";
+import PlanDialog from "./PlanDialog";
+import { planStepsForCase, writeTestForCase } from "./caseAgents";
+import { failureOf, stagesOf } from "./casePipeline";
 import CaseDialog from "./CaseDialog";
 import NewFolderForm from "./NewFolderForm";
 import QaseImportDialog from "./QaseImportDialog";
@@ -62,14 +67,21 @@ const PAGE_SIZE = 10;
  * @param {(tests: object[], label: string) => void} props.onRun plays recorded tests back as one batch; each run lands in `runs`.
  * @param {(byId: Object<string, string>) => void} props.onSetStartUrls sets linked tests' start pages from their cases' URLs.
  * @param {(test: object, onSaved: (saved: object) => void) => void} props.onRecord opens the recorder on a new, empty test; onSaved is called with it once it is saved.
+ * @param {(testId: string, steps: object[], note: string) => void} props.onUpdateSteps saves a test's steps (an accepted AI heal).
  * @param {boolean} props.runBusy true while a recording or another batch is running, when a new run cannot start.
  */
-export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolders, onAddTests, onRun, onRecord, onSetStartUrls, runBusy }) {
+export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolders, onAddTests, onRun, onRecord, onSetStartUrls, onUpdateSteps, runBusy }) {
   const [cases, setCases] = useState(() => loadCases().map(normalizeCase));
   const [filters, setFilters] = useState({});
   const [selected, setSelected] = useState(() => new Set());
   const [dialog, setDialog] = useState(null); // null | { id|null, mode }
   const [automating, setAutomating] = useState(null); // null, or the manual cases being automated with AI
+  const [planning, setPlanning] = useState(false);
+  const [healing, setHealing] = useState(null); // null | { test, failure, runFrom }
+  const [stageBusy, setStageBusy] = useState({}); // case id -> the pipeline stage running for it
+  // Pipeline runs waiting for their result: test id -> { after }. When the run
+  // lands in `runs` and failed, the heal dialog opens on it.
+  const [awaitingRun, setAwaitingRun] = useState({});
   const [menuOpen, setMenuOpen] = useState(false);
   const [qaseOpen, setQaseOpen] = useState(false);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
@@ -238,6 +250,99 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
   };
   const busyTitle = "Another run or a recording is in progress. Wait for it to finish.";
 
+  // ---- AI pipeline: Plan → Generate → Execute → Heal ----
+  /** Runs one stage with the case's chip showing busy; answers its result, or null after reporting why it failed. */
+  const withStage = async (c, stage, work) => {
+    setStageBusy((b) => ({ ...b, [c.id]: stage }));
+    try {
+      return await work();
+    } catch (err) {
+      setNote({ ok: false, text: `${c.key} ${stage}: ${err.message}` });
+      return null;
+    } finally {
+      setStageBusy((b) => Object.fromEntries(Object.entries(b).filter(([id]) => id !== c.id)));
+    }
+  };
+  // Planned steps land In Review: they are the AI's proposal until someone reads them.
+  const planCase = (c) =>
+    withStage(c, "plan", async () => {
+      const steps = await planStepsForCase(c);
+      const next = normalizeCase({ ...c, steps, review: "in_review", updatedAt: Date.now() });
+      const saved = commit(
+        loadCases().map(normalizeCase).map((x) => (x.id === c.id ? next : x)),
+        `✓ Planned ${plural(steps.length, "step")} for ${c.key}. Review them, then Generate.`,
+      );
+      if (!saved) throw new Error("the planned steps could not be saved");
+      return next;
+    });
+  const generateCase = (c) =>
+    withStage(c, "generate", async () => {
+      const { test, summary } = await writeTestForCase(c);
+      const reason = automateCase(c, test);
+      if (reason) throw new Error(reason);
+      setNote({ ok: true, text: `✓ Generated ${summary} for ${c.key}` });
+      return test;
+    });
+  /** Plays the case's test; `test` is passed when it was generated a moment ago and is not in props yet. */
+  const executeCase = (c, test = testOf(c)) => {
+    if (!test) return;
+    const page = pageOf(c);
+    runCases([page ? { ...test, runFrom: page.startPath } : test], `${c.key}: ${c.title}`);
+    setAwaitingRun((w) => ({ ...w, [test.id]: { after: Date.now() } }));
+  };
+  const healCase = (c) => {
+    const test = testOf(c);
+    const failure = failureOf(caseRuns(c, runs)[0] || null);
+    if (test && failure) setHealing({ test, failure, runFrom: (pageOf(c) || {}).startPath });
+  };
+  const onStage = (c) => (id) => {
+    if (id === "plan") planCase(c);
+    else if (id === "generate") generateCase(c);
+    else if (id === "execute") executeCase(c);
+    else healCase(c);
+  };
+  // Every remaining stage in order, stopping at the first that fails. Heal
+  // follows on its own when the run comes back failed (the effect below).
+  const runPipeline = async (c) => {
+    let cur = c;
+    if (!cur.steps.length) {
+      cur = await planCase(cur);
+      if (!cur) return;
+    }
+    let test = testOf(cur);
+    if (!test) {
+      test = await generateCase(cur);
+      if (!test) return;
+    }
+    executeCase(cur, test);
+  };
+  useEffect(() => {
+    const done = Object.keys(awaitingRun).filter((id) => ((runs[id] || [])[0] || {}).startedAt >= awaitingRun[id].after);
+    if (!done.length) return;
+    setAwaitingRun((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !done.includes(id))));
+    // One dialog at a time; any other failure stays one click away on its Heal chip.
+    const failedId = done.find((id) => failureOf(runs[id][0]) && (tests || []).some((t) => t.id === id));
+    if (failedId) {
+      const owner = cases.find((c) => c.linkedTestId === failedId);
+      setHealing({ test: tests.find((t) => t.id === failedId), failure: failureOf(runs[failedId][0]), runFrom: owner ? (pageOf(owner) || {}).startPath : undefined });
+    }
+    // Reacts to new runs only; awaitingRun is read, not watched, so clearing it cannot loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runs]);
+
+  /** Files the planner's kept drafts as AI generated cases, In Review. */
+  const addPlanned = (drafts, folderId, url) => {
+    const now = Date.now();
+    let next = cases;
+    const added = drafts.map((d, i) => {
+      // now + i: createCase derives the id from the time, and these are made in one tick.
+      const c = normalizeCase({ ...createCase({ ...d, folderId, url, review: "in_review" }, next, userEmail, now + i), source: "ai" });
+      next = [c, ...next];
+      return c;
+    });
+    if (commit(next, `✓ Added ${plural(added.length, "planned case")}, In Review.`)) setPlanning(false);
+  };
+
   const remove = (ids) => {
     if (!ids.length) return;
     if (!window.confirm(ids.length === 1 ? "Delete this test case?" : `Delete ${ids.length} test cases?`)) return;
@@ -363,6 +468,14 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, position: "relative" }}>
+          <button
+            type="button"
+            style={{ ...button, color: "var(--tr-accent)", borderColor: "var(--tr-accent-line)" }}
+            onClick={() => setPlanning(true)}
+            title="Planner: draft test cases from a story or a page with AI"
+          >
+            ✨ Plan with AI
+          </button>
           <button type="button" style={primaryButton} onClick={() => setDialog({ id: null, mode: "edit" })}>
             + New Test Case
           </button>
@@ -615,7 +728,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                         <td style={td}>
                           <input type="checkbox" aria-label={`Select ${c.key}`} checked={selected.has(c.id)} onChange={() => toggle(c.id)} />
                         </td>
-                        <td style={{ ...td, minWidth: 260 }}>
+                        <td style={{ ...td, minWidth: 340 }}>
                           <button type="button" onClick={() => setDialog({ id: c.id, mode: "view" })} style={titleBtn}>
                             {c.title}
                           </button>
@@ -625,6 +738,12 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                             {plural(c.steps.length, "step")}
                             {c.assignee && ` · ${personName(c.assignee)}`}
                           </div>
+                          <PipelineStrip
+                            stages={stagesOf(c, testOf(c), history, stageBusy[c.id] || null)}
+                            onStage={onStage(c)}
+                            onRunAll={() => runPipeline(c)}
+                            disabled={runBusy}
+                          />
                         </td>
                         <td style={td}>{pill(PRIORITIES, c.priority)}</td>
                         <td style={td}>{pill(TYPES, c.type)}</td>
@@ -716,6 +835,27 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
         </div>
       </div>
 
+      {planning && (
+        <PlanDialog
+          folders={folders}
+          folderId={filters.folder && filters.folder !== UNCATEGORIZED ? filters.folder : ""}
+          onAdd={addPlanned}
+          onClose={() => setPlanning(false)}
+        />
+      )}
+      {healing && (
+        <HealDialog
+          test={healing.test}
+          failure={healing.failure}
+          runFrom={healing.runFrom}
+          describeStep={describeStep}
+          onApply={(steps, text) => {
+            onUpdateSteps(healing.test.id, steps, text);
+            setHealing(null);
+          }}
+          onClose={() => setHealing(null)}
+        />
+      )}
       {qaseOpen && <QaseImportDialog onImported={importQase} onClose={() => setQaseOpen(false)} />}
       {automating && (
         <AutomateDialog

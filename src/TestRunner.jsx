@@ -44,6 +44,7 @@ import {
 } from "./api/corporate";
 // User story -> test, written server-side against the real page.
 import { generateTestFromStory, startPageOf } from "./api/storyTest";
+import RecorderAgentBar from "./testrunner/RecorderAgentBar";
 // The theme, now that the copy that used to live in this file has moved there —
 // the tidy-up the old comment said was due. Both screens read one key, and only
 // that module knows that "auto" has to keep re-resolving against the clock.
@@ -780,6 +781,9 @@ const stepVerb = {
   reload: "reload",
   api: "request", // a REST call, asserted on its response rather than the DOM
 };
+
+// The public site, linked from the footer.
+const SITE_URL = "https://testexpressin.netlify.app";
 
 const attrEsc = (v) => String(v).replace(/"/g, '\\"');
 
@@ -2069,7 +2073,7 @@ function RemotePane({
   );
 }
 
-function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, onHeal, selfHeal, autoPlay, onAutoDone, headless, browser, onBrowser, device, onDevice, suiteId, suitePath, dataSet, onDefineVar, initialEngine, initialApp, initialUdid, initialApiOnly, initialSideView, refusal }) {
+function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, onHeal, onAiHeal, selfHeal, autoPlay, onAutoDone, headless, browser, onBrowser, device, onDevice, suiteId, suitePath, dataSet, onDefineVar, initialEngine, initialApp, initialUdid, initialApiOnly, initialSideView, refusal }) {
   // No useBranding here: the palette's mark is drawn and its name is fixed, so
   // the recorder no longer subscribes to the branding store. The top bar still
   // does — see TestRunner below.
@@ -2091,6 +2095,11 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
   const [scrollPx, setScrollPx] = useState(500);
   // Where the insert-step palette has been dragged to, or null for its corner.
   const [palettePos, setPalettePos] = useState(loadPalettePos);
+  // Folded to its title bar: on a phone the open palette covers the steps and
+  // half the page, so it starts folded there and opens when asked.
+  const [paletteFolded, setPaletteFolded] = useState(
+    () => typeof window !== "undefined" && !!window.matchMedia && window.matchMedia("(max-width: 760px)").matches,
+  );
   const paletteRef = useRef(null);
   // The grab offset within the header, so the panel does not jump so its corner
   // meets the pointer on the first move. Null when no drag is in progress.
@@ -3817,7 +3826,7 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
         }
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="tr-rechead" style={REC.head}>
+        <div className={`tr-rechead${mode === "record" ? " has-palette" : ""}`} style={REC.head}>
           <span style={{ ...REC.recDot, animation: recording ? "recpulse 1.4s ease-in-out infinite" : "none", background: recording ? "#ef4444" : "var(--tr-muted)" }} />
           {/* Where this test will be filed. Shown because the recorder is the
               one place the choice becomes permanent, and a test saved into the
@@ -4057,7 +4066,7 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
               // it takes the slack so the hint sits at the far end.
               style={{ marginTop: 0, flex: "1 1 auto" }}
             />
-            <span style={REC.tagHint}>
+            <span className="tr-taghint" style={REC.tagHint}>
               space, comma or Enter separates · used by <code>--grep</code> in the exported spec
             </span>
           </div>
@@ -4195,7 +4204,10 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
               ref={iframeRef}
               {...(startUrl ? { src: startUrl } : {})}
               title="app under test"
-              style={driven ? { ...REC.iframe, display: "none" } : REC.iframe}
+              // Hidden (still mounted) until a page is chosen, so the empty-state
+              // message has the whole pane instead of sharing it with a blank
+              // white frame; the first Go loads it, and its load event reveals it.
+              style={driven || !startUrl ? { ...REC.iframe, display: "none" } : REC.iframe}
             />
             {!driven && !startUrl && (
               <div style={REC.blankStart}>
@@ -4291,6 +4303,25 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
                   reference itself.
                 </span>
               </div>
+            )}
+            {/* Web tests only: the planner, generator and healer read web pages. */}
+            {!mobile && sideView === "steps" && (
+              <RecorderAgentBar
+                mode={mode}
+                steps={steps}
+                status={status}
+                name={name}
+                startUrl={runFrom || startUrl}
+                playing={playing}
+                onPlay={play}
+                // Old statuses point at the old indices; a new step list starts unrun.
+                onSetSteps={(next) => {
+                  setSteps(next);
+                  setStatus({});
+                }}
+                onHealed={(next, note) => initialTest && onAiHeal && onAiHeal(initialTest.id, next, note)}
+                describeStep={describeStep}
+              />
             )}
             {/* The generated test, rebuilt on every change to the steps. Shown
                 in place of the step list rather than beside it: the panel is
@@ -4548,6 +4579,7 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
         {mode === "record" && (
           <div
             ref={paletteRef}
+            className={`tr-palette${paletteFolded ? " is-folded" : ""}`}
             style={{
               ...REC.palette,
               // A dragged palette is positioned from the top-left; the default
@@ -4598,6 +4630,19 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
               <span style={REC.paletteGrip}>
                 <GripIcon size={12} />
               </span>
+              {/* Not a drag: the pointer-down stops here so tapping it on a
+                  touch screen folds the panel instead of starting a move. */}
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => setPaletteFolded((v) => !v)}
+                aria-expanded={!paletteFolded}
+                aria-label={paletteFolded ? "Show the step palette" : "Fold the step palette"}
+                title={paletteFolded ? "Show insert-step tools" : "Fold to the title bar"}
+                style={{ marginLeft: 4, border: "none", background: "transparent", color: "var(--tr-text-2)", cursor: "pointer", fontSize: 12, padding: "0 4px", lineHeight: 1 }}
+              >
+                {paletteFolded ? "▴" : "▾"}
+              </button>
             </div>
             <div style={REC.paletteHead}>
               <span>INSERT STEP</span>
@@ -5768,6 +5813,16 @@ export default function TestRunner() {
   // Written straight through, like a schedule and unlike a step edit: the run
   // that produced it has already finished, and asking someone to confirm a
   // repair they cannot see the page for is a dialog nobody can answer.
+  /**
+   * Replaces a test's steps with an accepted AI heal. Read from storage, not
+   * `recorded`, because the heal dialog can outlive the render it opened in.
+   */
+  const updateTestSteps = (testId, steps, note) => {
+    const next = loadRecorded().map((t) => (t.id === testId ? { ...t, steps } : t));
+    const err = persistRecorded(next);
+    setRecorded(next);
+    setNotice(err || `${note} — saved. Run the test again to confirm the fix.`);
+  };
   const applyHeals = (testId, heals) => {
     const byIndex = new Map(heals.map((h) => [h.index, h]));
     const test = recorded.find((t) => t.id === testId);
@@ -6153,9 +6208,9 @@ export default function TestRunner() {
           aria-label={`${branding.name} home`}
         >
           <TestExpressMark />
-          <div>
+          <div className="tr-brandtext">
             <div style={S.wordmark}>{branding.name}</div>
-            <div style={S.subtitle}>{branding.tagline}</div>
+            <div className="tr-subtitle" style={S.subtitle}>{branding.tagline}</div>
           </div>
         </button>
         {/* On a phone this becomes the left drawer (see the media rules in
@@ -6820,6 +6875,7 @@ export default function TestRunner() {
               onRun={(tests, label) => runTests(tests, label)}
               onRecord={(test, onSaved) => setRecorder({ mode: "record", test, onSaved })}
               onSetStartUrls={setTestStartUrls}
+              onUpdateSteps={updateTestSteps}
               runBusy={!!recorder || queue.length > 0}
             />
           ) : view === "plans" ? (
@@ -7080,6 +7136,7 @@ export default function TestRunner() {
           onSave={saveRecordedTest}
           onRunComplete={recordRun}
           onHeal={applyHeals}
+          onAiHeal={updateTestSteps}
           refusal={refusal}
           selfHeal={selfHeal && can(user, "heal")}
           autoPlay={recorder.autoPlay}
@@ -7139,6 +7196,9 @@ export default function TestRunner() {
         <span style={S.footerText}>
           © {new Date().getFullYear()} {branding.name}. All rights reserved.
         </span>
+        <a href={SITE_URL} target="_blank" rel="noreferrer" style={S.footerSite}>
+          {SITE_URL.replace(/^https?:\/\//, "")}
+        </a>
         {/* Sample URLs — swap for the real profiles once they exist. */}
         <div style={S.footerSocial}>
           <a
@@ -13619,6 +13679,7 @@ const S = {
     background: "var(--tr-panel)",
   },
   footerText: { fontSize: 12, color: "var(--tr-dim)" },
+  footerSite: { fontSize: 12, fontWeight: 600, color: "var(--tr-accent)", textDecoration: "none" },
   footerSocial: { display: "flex", alignItems: "center", gap: 10 },
   footerSocialLink: { lineHeight: 0 },
   // ---- account ------------------------------------------------------------
@@ -15300,12 +15361,13 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
     // left behind a menu button. The bar keeps the menu button, the brand and
     // the avatar on one row. !important because these properties are set
     // inline, which beats any selector in a stylesheet.
-    "@media (max-width:760px){" +
-    ".tr-topbar{padding:10px 12px!important;gap:10px!important;flex-wrap:nowrap!important}" +
+    // Phones and tablets. The left nav becomes a drawer behind a menu button:
+    // at tablet width its 210px column left the pages a cramped strip, and on
+    // a phone there is no room for it at all. Always full width in the drawer:
+    // the desktop's icon-only collapse would leave icons and no words, so the
+    // collapse control is hidden too.
+    "@media (max-width:1023px){" +
     ".tr-navtoggle{display:inline-flex!important;padding:8px!important;flex-shrink:0}" +
-    // The left nav becomes a drawer behind the menu button. Always full width
-    // there: the desktop's icon-only collapse would leave a phone with icons
-    // and no words, so the collapse control is hidden too.
     ".tr-sidenav{position:fixed;top:0;left:0;bottom:0;z-index:95;width:260px!important;max-width:82vw;" +
     "padding:16px 12px!important;box-shadow:0 18px 44px rgba(0,0,0,0.35);" +
     "transform:translateX(-100%);visibility:hidden;" +
@@ -15315,12 +15377,21 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
     ".tr-sidenav.is-open{transform:none;visibility:visible;transition:transform .2s ease}" +
     ".tr-sidenav button{justify-content:flex-start!important;padding:11px 12px!important;font-size:13.5px!important}" +
     ".tr-sidenav-collapse{display:none!important}" +
+    ".tr-navbackdrop{position:fixed;inset:0;z-index:94;background:rgba(2,6,23,0.45)}" +
+    "}" +
+    "@media (max-width:760px){" +
+    ".tr-topbar{padding:10px 12px!important;gap:10px!important;flex-wrap:nowrap!important}" +
+    // The tagline goes first, then (narrowest phones) the wordmark: the mark
+    // still names the product, and the account and tools must stay on screen.
+    ".tr-subtitle{display:none!important}" +
+    // Explorer: the file tree stacks above the code instead of squeezing it.
+    ".tr-files-split{grid-template-columns:1fr!important}" +
+    ".tr-files-tree{max-height:40vh!important}" +
     // Settings: the section rail becomes a scrolling strip above the pane.
     ".tr-settings-body{flex-direction:column!important}" +
     ".tr-settings-tabs{width:auto!important;flex-direction:row!important;overflow-x:auto;" +
     "border-right:none!important;border-bottom:1px solid var(--tr-border)}" +
     ".tr-topbar-divider{display:none!important}" +
-    ".tr-navbackdrop{position:fixed;inset:0;z-index:94;background:rgba(2,6,23,0.45)}" +
     // The account button shrinks to its avatar: name, address and badges are
     // still in its tooltip and menu, and spelled out they took a whole row.
     // Pushed to the row's end because its menu opens leftwards from its right
@@ -15355,8 +15426,29 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
     ".tr-rechead input{flex:1 1 100%!important;min-width:0!important}" +
     ".tr-recbody{flex-direction:column!important}" +
     ".tr-recframe{flex:1 1 auto!important;min-height:0!important}" +
-    ".tr-recside{width:auto!important;max-height:38%;flex-shrink:0;" +
+    ".tr-recside{width:auto!important;max-height:30%;flex-shrink:0;" +
     "border-left:none!important;border-top:1px solid var(--tr-border)}" +
+    "}" +
+    "@media (max-width:519px){.tr-brandtext{display:none!important}}" +
+    // The recorder's step palette folded to its title bar.
+    ".tr-palette.is-folded>:not(:first-child){display:none!important}" +
+    // On a phone the palette sits in the recorder header's empty top-right
+    // corner, clear of the Save bar at the bottom; a dragged position is
+    // overridden there, since a phone has nowhere else to put it.
+    // The tag hint is a desktop nicety; on a phone its line is frame height.
+    "@media (max-width:760px){.tr-rechead.has-palette{padding-top:50px!important}.tr-taghint{display:none!important}}" +
+    "@media (max-width:760px){.tr-palette{left:auto!important;top:8px!important;right:8px!important;bottom:auto!important;max-width:calc(100vw - 16px)}}" +
+    // A test case's steps: number and arrows on the left, the three fields
+    // stacked full width, remove on the right. Rows are named explicitly so
+    // each field lands on its own line whatever order the grid places them in.
+    "@media (max-width:600px){" +
+    ".tr-stephead{display:none!important}" +
+    ".tr-steprow{grid-template-columns:28px minmax(0,1fr) auto!important}" +
+    ".tr-stepnum{grid-column:1;grid-row:1/span 3}" +
+    ".tr-stepfield{grid-column:2}" +
+    ".tr-sf-action{grid-row:1}.tr-sf-expected{grid-row:2}.tr-sf-data{grid-row:3}" +
+    ".tr-stepdel{grid-column:3;grid-row:1}" +
+    ".tr-sf-data textarea{width:100%}" +
     "}" +
     // The account button. Transparent until pointed at, then plainly a
     // control; and held in the pressed state for as long as its menu is open.

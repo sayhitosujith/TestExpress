@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { generateTestFromStory, startPageOf } from "../api/storyTest";
-import { storyOfCase, testFromDraft } from "./caseAutomation";
+import { startPageOf } from "../api/storyTest";
+import AgentModal from "./AgentModal";
+import { writeTestForCase } from "./caseAgents";
 import { button, input, muted, plural, primaryButton } from "./viewKit";
 
 // The start page last used, so automating the next batch does not mean typing it again.
@@ -62,14 +63,10 @@ export default function AutomateDialog({ cases, onAutomated, onClose }) {
       if (!alive.current) return;
       mark(c.id, "writing");
       try {
-        // A case's own URL wins over the batch's start page: it is where that case begins.
-        const from = startPageOf(c.url, window.location.origin) || page;
-        const draft = await generateTestFromStory("web", { story: storyOfCase(c), ...(from || {}) });
-        if (!draft.steps || !draft.steps.length) throw new Error("No runnable steps came back. Add steps with expected results to the case and try again.");
-        const reason = onAutomated(c, testFromDraft(c, draft, from ? from.startPath : ""));
+        const { test, summary } = await writeTestForCase(c, page);
+        const reason = onAutomated(c, test);
         if (reason) throw new Error(reason);
-        const guessed = draft.steps.filter((s) => s.unverified).length;
-        mark(c.id, "done", `${draft.name} · ${plural(draft.steps.length, "step")}${guessed ? `, ${guessed} unverified` : ""}`);
+        mark(c.id, "done", summary);
       } catch (err) {
         mark(c.id, "failed", err.message);
       }
@@ -80,83 +77,65 @@ export default function AutomateDialog({ cases, onAutomated, onClose }) {
   const color = { done: "var(--tr-pass)", failed: "var(--tr-rec)", writing: "var(--tr-info)", waiting: "var(--tr-dim)" };
 
   return (
-    <div
-      onClick={(e) => e.target === e.currentTarget && !running && onClose()}
-      style={{ position: "fixed", inset: 0, zIndex: 110, background: "rgba(2,6,23,0.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}
+    <AgentModal
+      title="⚡ Automate with AI"
+      subtitle={`Writes a web test for ${plural(cases.length, "manual case")} from ${cases.length === 1 ? "its" : "their"} steps and links it, so the case turns Automated.`}
+      busy={running}
+      onClose={onClose}
+      footer={
+        <>
+        <span style={{ ...muted, flex: 1 }}>
+          {started ? `${finished} of ${cases.length} automated${running ? " so far" : ""}` : "Generated tests are filed in each case's folder. Review them in Test Explorer before relying on them."}
+        </span>
+        <button type="button" style={button} onClick={onClose}>
+          {started && !running ? "Done" : "Cancel"}
+        </button>
+        {!started && (
+          <button type="button" style={{ ...primaryButton, opacity: badStart ? 0.5 : 1 }} disabled={badStart || running} onClick={run}>
+            ⚡ Automate {cases.length}
+          </button>
+        )}
+        </>
+      }
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Automate with AI"
-        style={{ width: 720, maxWidth: "96vw", maxHeight: "90vh", display: "flex", flexDirection: "column", background: "var(--tr-bg)", border: "1px solid var(--tr-border-strong)", borderRadius: 14, overflow: "hidden", boxShadow: "0 30px 80px rgba(0,0,0,0.45)" }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 20px", background: "var(--tr-panel)", borderBottom: "1px solid var(--tr-border)" }}>
-          <div style={{ flex: 1 }}>
-            <div style={{ fontSize: 15, fontWeight: 800, color: "var(--tr-text)" }}>⚡ Automate with AI</div>
-            <div style={muted}>
-              Writes a web test for {plural(cases.length, "manual case")} from {cases.length === 1 ? "its" : "their"} steps and links it, so the case turns Automated.
-            </div>
-          </div>
-          <button type="button" style={button} onClick={onClose} aria-label="Close">
-            ✕
-          </button>
-        </div>
+      <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <span style={{ fontSize: 12, fontWeight: 700, color: "var(--tr-text)" }}>Start page</span>
+        <input
+          style={input}
+          value={start}
+          disabled={running}
+          onChange={(e) => setStart(e.target.value)}
+          placeholder="/login   or   https://staging.example.com/login"
+          aria-invalid={badStart}
+        />
+        <span style={muted}>
+          {badStart
+            ? "That is not a URL that can be opened."
+            : "Opened in a real browser first, so the steps use elements that are really on the page. Leave it empty and every selector is guessed from the case alone."}
+        </span>
+      </label>
 
-        <div style={{ padding: "14px 20px", display: "flex", flexDirection: "column", gap: 12, overflowY: "auto" }}>
-          <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <span style={{ fontSize: 12, fontWeight: 700, color: "var(--tr-text)" }}>Start page</span>
-            <input
-              style={input}
-              value={start}
-              disabled={running}
-              onChange={(e) => setStart(e.target.value)}
-              placeholder="/login   or   https://staging.example.com/login"
-              aria-invalid={badStart}
-            />
-            <span style={muted}>
-              {badStart
-                ? "That is not a URL that can be opened."
-                : "Opened in a real browser first, so the steps use elements that are really on the page. Leave it empty and every selector is guessed from the case alone."}
-            </span>
-          </label>
-
-          <div style={{ display: "flex", flexDirection: "column", border: "1px solid var(--tr-border)", borderRadius: 10, overflow: "hidden" }}>
-            {cases.map((c, i) => {
-              const p = progress[c.id];
-              return (
-                <div key={c.id} style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "8px 12px", borderTop: i ? "1px solid var(--tr-border)" : "none", background: "var(--tr-panel)" }}>
-                  <span style={{ ...muted, fontFamily: "ui-monospace, Menlo, Consolas, monospace", minWidth: 56, paddingTop: 1 }}>{c.key}</span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--tr-text)" }}>{c.title}</div>
-                    {p ? (
-                      <div style={{ fontSize: 11.5, color: color[p.state], marginTop: 2 }}>
-                        {p.state === "done" ? "✓ " : p.state === "failed" ? "✕ " : ""}
-                        {p.text || STATE_TEXT[p.state]}
-                      </div>
-                    ) : (
-                      <div style={{ ...muted, marginTop: 2 }}>{c.steps.length ? plural(c.steps.length, "step") : "No steps: the test is written from the title alone"}</div>
-                    )}
+      <div style={{ display: "flex", flexDirection: "column", border: "1px solid var(--tr-border)", borderRadius: 10, overflow: "hidden" }}>
+        {cases.map((c, i) => {
+          const p = progress[c.id];
+          return (
+            <div key={c.id} style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "8px 12px", borderTop: i ? "1px solid var(--tr-border)" : "none", background: "var(--tr-panel)" }}>
+              <span style={{ ...muted, fontFamily: "ui-monospace, Menlo, Consolas, monospace", minWidth: 56, paddingTop: 1 }}>{c.key}</span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--tr-text)" }}>{c.title}</div>
+                {p ? (
+                  <div style={{ fontSize: 11.5, color: color[p.state], marginTop: 2 }}>
+                    {p.state === "done" ? "✓ " : p.state === "failed" ? "✕ " : ""}
+                    {p.text || STATE_TEXT[p.state]}
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 20px", background: "var(--tr-panel)", borderTop: "1px solid var(--tr-border)" }}>
-          <span style={{ ...muted, flex: 1 }}>
-            {started ? `${finished} of ${cases.length} automated${running ? " so far" : ""}` : "Generated tests are filed in each case's folder. Review them in Test Explorer before relying on them."}
-          </span>
-          <button type="button" style={button} onClick={onClose}>
-            {started && !running ? "Done" : "Cancel"}
-          </button>
-          {!started && (
-            <button type="button" style={{ ...primaryButton, opacity: badStart ? 0.5 : 1 }} disabled={badStart || running} onClick={run}>
-              ⚡ Automate {cases.length}
-            </button>
-          )}
-        </div>
+                ) : (
+                  <div style={{ ...muted, marginTop: 2 }}>{c.steps.length ? plural(c.steps.length, "step") : "No steps: the test is written from the title alone"}</div>
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
-    </div>
+    </AgentModal>
   );
 }

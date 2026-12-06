@@ -103,4 +103,4 @@ async function generateWebTest({ story, startUrl, startPath, inventory }) {
   return finish(data, toSteps(data.steps, inventory, startPath), usage);
 }
 
-module.exports = { generateWebTest, toSteps };
+module.exports = { generateWebTest, toSteps, describeInventory, ELEMENT_ACTIONS };
