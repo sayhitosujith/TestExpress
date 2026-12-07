@@ -30,6 +30,22 @@ export function failureOf(report) {
 }
 
 /**
+ * Why a failure lies with where the test ran rather than with the test, or
+ * null. These are not the healer's to fix: no step edit makes the in-page
+ * runner drive another origin, so sending one to the AI only buys a wrong
+ * "fix" or a wasted call.
+ *
+ * @param {string} error a failed step's error.
+ * @returns {string|null} what to do instead.
+ */
+export function environmentFailure(error) {
+  if (/different origin|cannot drive/i.test(String(error || ""))) {
+    return "The page is on another site, and the in-page runner is not allowed to drive it. Run the test again: it now opens in the real (backend) browser for other sites. If your plan has no real browser, upgrade it in Settings → Plan.";
+  }
+  return null;
+}
+
+/**
  * Each stage's state for one case.
  *
  * @param {object} c a normalised case.
@@ -46,7 +62,7 @@ export function stagesOf(c, test, history, busy = null) {
     plan: c.steps.length ? ["done", `${c.steps.length} steps`] : ["todo", "No steps yet"],
     generate: test ? ["done", test.name] : c.steps.length ? ["todo", "Not automated"] : ["blocked", "Plan first"],
     execute: !test ? ["blocked", "Generate first"] : !latest ? ["todo", "Not run"] : [latest.status === "failed" ? "failed" : "done", latest.status === "failed" ? "Failed" : "Passed"],
-    heal: failure ? ["todo", `Step ${failure.index + 1} failed`] : healed ? ["done", "AI fix applied"] : ["blocked", "Nothing to heal"],
+    heal: failure && environmentFailure(failure.error) ? ["todo", "Not a test fault: run again"] : failure ? ["todo", `Step ${failure.index + 1} failed`] : healed ? ["done", "AI fix applied"] : ["blocked", "Nothing to heal"],
   };
   return STAGES.map((s) => {
     const [st, note] = busy === s.id ? ["busy", "Working…"] : state[s.id];

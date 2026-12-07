@@ -2263,10 +2263,13 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
     if (initialEngine === "mobile") return "mobile";
     if (initialEngine === "web") return "iframe";
     if (isMobileTest(initialTest)) return "mobile";
-    // A run that starts on another origin goes straight to the real browser:
-    // the frame cannot load it, and an auto-played run would fail in the frame
-    // before the cross-origin fallback could take over.
-    if (isExternalUrl(runFrom || initialTest?.startUrl) && !(refusal && refusal("browsers"))) return "remote";
+    // A run that starts on another origin, or reaches one in any step, goes
+    // straight to the real browser: the frame cannot drive it, and an
+    // auto-played run would fail in the frame before the cross-origin fallback
+    // could take over. Steps count too: a test filed under a path whose steps
+    // all happen on naukri.com otherwise fails at step 1, every time.
+    const urls = [runFrom || initialTest?.startUrl, ...(initialTest?.steps || []).map((s) => s && s.action !== "api" && s.url)];
+    if (urls.some(isExternalUrl) && !(refusal && refusal("browsers"))) return "remote";
     return "iframe";
   });
   const [caps, setCaps] = useState(null); // null until the backend has answered

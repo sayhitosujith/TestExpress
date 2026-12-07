@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import AgentModal from "./AgentModal";
 import { healTest } from "./caseAgents";
-import { applyHeal } from "./casePipeline";
+import { applyHeal, environmentFailure } from "./casePipeline";
 import { button, muted, primaryButton } from "./viewKit";
 
 const KIND_TEXT = {
@@ -30,21 +30,22 @@ export default function HealDialog({ test, failure, runFrom, describeStep, onApp
   const [proposal, setProposal] = useState(null);
   const [err, setErr] = useState(null);
   const started = useRef(false);
+  const notTheTest = environmentFailure(failure.error);
   useEffect(() => {
     // Once per dialog: StrictMode mounts effects twice, and each call costs a browser replay and an AI call.
-    if (started.current) return;
+    if (started.current || notTheTest) return;
     started.current = true;
     healTest(test, failure, runFrom).then(setProposal, (e) => setErr(e.message));
-  }, [test, failure, runFrom]);
+  }, [test, failure, runFrom, notTheTest]);
 
-  const busy = !proposal && !err;
+  const busy = !proposal && !err && !notTheTest;
   const old = test.steps[failure.index];
   const fixable = proposal && proposal.kind !== "app_bug";
   const accept = () => onApply(applyHeal(test.steps, failure.index, proposal), `AI heal on step ${failure.index + 1}: ${KIND_TEXT[proposal.kind].toLowerCase()}`);
 
   const footer = (
     <>
-      <span style={{ ...muted, flex: 1 }}>{busy ? "Replaying up to the failed step and reading the page…" : "Accepting saves the change to the test. Run it again to confirm."}</span>
+      <span style={{ ...muted, flex: 1 }}>{busy ? "Replaying up to the failed step and reading the page… (up to 2 minutes)" : notTheTest ? "Close this and press Run on the case." : "Accepting saves the change to the test. Run it again to confirm."}</span>
       <button type="button" style={button} onClick={onClose}>
         {fixable ? "Reject" : "Close"}
       </button>
@@ -62,6 +63,11 @@ export default function HealDialog({ test, failure, runFrom, describeStep, onApp
         <div style={code}>{old ? describeStep(old) : `step ${failure.index + 1}`}</div>
         {failure.error && <div style={{ ...muted, color: "var(--tr-rec)", whiteSpace: "pre-wrap", marginTop: 4 }}>{failure.error}</div>}
       </Box>
+      {notTheTest && (
+        <Box title="Nothing to heal: the test is not at fault" tone="var(--tr-warn)">
+          <div style={{ fontSize: 12.5, color: "var(--tr-text-2)" }}>{notTheTest}</div>
+        </Box>
+      )}
       {err && <div style={{ fontSize: 12.5, color: "var(--tr-rec)", fontWeight: 600 }}>{err}</div>}
       {busy && <div style={muted}>Working…</div>}
       {proposal && (
