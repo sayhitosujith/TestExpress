@@ -6539,34 +6539,6 @@ export default function TestRunner() {
                   : "No AI is connected for you, your team or the server. Connect one in Settings",
               onClick: () => setSettingsOpen("llm"),
             },
-            {
-            key: "connect",
-            // Signed in reads as connected; the dot is the state, the word says it
-            // for anyone who cannot tell green from grey.
-            label: user ? "Connected" : "Connect",
-            // Beside the word rather than at the row's edge, and pulsing: a live
-            // connection, not a count.
-            badgeInline: true,
-            badge: user ? (
-              <span
-                aria-hidden="true"
-                className="tr-livedot"
-                style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: "var(--tr-pass)" }}
-              />
-            ) : null,
-            // A cloud, with a check once signed in: the account lives on the
-            // TestExpress server, which is what "connected" means here.
-            icon: (
-              <Icon size={15}>
-                <path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5a4.5 4.5 0 0 1-.5 9.5z" />
-                {user && <path d="M9.5 13.2l1.8 1.8 3.4-3.4" />}
-              </Icon>
-            ),
-            hint: user
-              ? `Connected as ${user.email || "you"}. Open Plan & billing`
-              : "Connect — open Plan & billing",
-            onClick: () => setSettingsOpen("plan"),
-            },
           ]}
         />
         {/* Sidebar: the Project › Suite › Test case tree. Collapsible, so a
@@ -15373,13 +15345,6 @@ if (typeof document !== "undefined" && !document.getElementById("trspin-kf")) {
   style.textContent =
     "@keyframes trspin{to{transform:rotate(360deg)}}" +
     "@keyframes recpulse{0%,100%{opacity:1}50%{opacity:0.35}}" +
-    // The Connected dot: a ring that grows out of it and fades, like a signal.
-    // Held still for anyone who has asked the system for less motion.
-    "@keyframes trlivering{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--tr-pass) 55%,transparent)}" +
-    "70%{box-shadow:0 0 0 6px color-mix(in srgb,var(--tr-pass) 0%,transparent)}" +
-    "100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--tr-pass) 0%,transparent)}}" +
-    ".tr-livedot{animation:trlivering 2s ease-out infinite}" +
-    "@media (prefers-reduced-motion:reduce){.tr-livedot{animation:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--tr-pass) 20%,transparent)}}" +
     // Rename and delete are rare and destructive; they collapse to nothing
     // until the row is hovered, which is the width the name needs. Collapsed
     // with max-width rather than display:none on purpose — the buttons stay in
