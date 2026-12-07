@@ -477,6 +477,8 @@ router.get('/llm', identify, async (req, res) => {
   }
   res.json({
     provider: choice ? choice.provider.name : 'None connected',
+    // The catalog id ("anthropic", "openai"…), so the client can show the brand logo.
+    providerId: choice ? choice.provider.id : null,
     model: choice ? (choice.creds.model || choice.provider.defaultModel || 'not set') : '-',
     effort: choice && choice.provider.id === 'anthropic' ? 'high' : 'default',
     configured: !!choice,

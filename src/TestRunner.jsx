@@ -4853,6 +4853,19 @@ export default function TestRunner() {
   // Lifted out of UserMenu so the nav's Settings link can open the same modal.
   // false when closed, otherwise the section to open on ("account" for Profile).
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Which AI writes, plans and heals tests, for the side nav. Re-read when
+  // Settings closes: that is where a key is connected or changed.
+  const [llm, setLlm] = useState(null);
+  useEffect(() => {
+    if (settingsOpen) return undefined;
+    let live = true;
+    getLlmInfo()
+      .then((d) => live && setLlm(d))
+      .catch(() => live && setLlm(null));
+    return () => {
+      live = false;
+    };
+  }, [settingsOpen, user]);
   const [runs, setRuns] = useState(loadRuns); // testId -> playback reports, newest first
   const [runIdx, setRunIdx] = useState(0); // which run of the selected test is on show
   const [notice, setNotice] = useState(null); // storage / import-export feedback
@@ -6495,7 +6508,38 @@ export default function TestRunner() {
           ]}
           // Pinned apart from the page links: it opens the outside services
           // (Claude, Qase, Google Sheets), not a page of this workspace.
-          footer={{
+          footer={[
+            {
+              key: "llm",
+              // The model's name, so which AI answers is visible without opening
+              // Settings. "Connected" means a key is configured, not that the
+              // provider accepted it — a rejected key only shows on first use.
+              label: !llm ? "AI model" : llm.configured ? llm.model : "No AI connected",
+              badgeInline: true,
+              badge: llm ? (
+                <span
+                  aria-hidden="true"
+                  style={{ width: 8, height: 8, borderRadius: 4, flexShrink: 0, background: llm.configured ? "var(--tr-pass)" : "var(--tr-muted)" }}
+                />
+              ) : null,
+              // The provider's own logo once one is connected; a generic AI mark until then.
+              icon:
+                llm && llm.configured && llm.providerId ? (
+                  <ConnectorIcon id={llm.providerId} name={llm.provider} size={18} />
+                ) : (
+                  <Icon size={15}>
+                    <path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z" />
+                    <path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" />
+                  </Icon>
+                ),
+              hint: !llm
+                ? "AI model: unavailable. Open Settings → LLM"
+                : llm.configured
+                  ? `${llm.provider} · ${llm.model}${llm.source ? ` (${llm.source} key)` : ""} — plans, generates and heals tests. Open Settings → LLM`
+                  : "No AI is connected for you, your team or the server. Connect one in Settings",
+              onClick: () => setSettingsOpen("llm"),
+            },
+            {
             key: "connect",
             // Signed in reads as connected; the dot is the state, the word says it
             // for anyone who cannot tell green from grey.
@@ -6522,7 +6566,8 @@ export default function TestRunner() {
               ? `Connected as ${user.email || "you"}. Open Plan & billing`
               : "Connect — open Plan & billing",
             onClick: () => setSettingsOpen("plan"),
-          }}
+            },
+          ]}
         />
         {/* Sidebar: the Project › Suite › Test case tree. Collapsible, so a
             wide report can have the window. Hidden rather than unmounted:

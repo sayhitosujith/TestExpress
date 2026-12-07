@@ -44,8 +44,10 @@ const itemActive = {
   color: "var(--tr-text)",
   fontWeight: 600,
 };
-/** The pinned footer's height, which the link column leaves free. */
-const FOOTER_H = 46;
+// The pinned footer's height, which the link column leaves free: its padding
+// plus one row per item.
+const FOOTER_PAD = 12;
+const FOOTER_ROW = 34;
 const groupTitle = {
   fontSize: 10,
   fontWeight: 700,
@@ -63,8 +65,8 @@ const groupTitle = {
  *   links, grouped. A badge sits at the row's right edge, where counts line up;
  *   badgeInline puts it right after the label instead, for a status beside the
  *   word it qualifies.
- * @param {object} [props.footer] one item, in the same shape, pinned to the
- *   bottom of the nav (Connect), apart from the page links above it.
+ * @param {object|object[]} [props.footer] items in the same shape, pinned to
+ *   the bottom of the nav (the AI model, Connect), apart from the page links above.
  * @param {boolean} props.open whether the phone drawer is open.
  * @param {() => void} props.onNavigate called after any item is used, so the
  *   phone drawer can close over whatever the item opened.
@@ -82,6 +84,8 @@ export default function SideNav({ groups, footer, open, onNavigate }) {
   };
   // The phone drawer always shows labels, whatever the desktop preference is.
   const iconOnly = collapsed && !open;
+  const footers = footer ? [].concat(footer).filter(Boolean) : [];
+  const footerH = footers.length ? FOOTER_PAD + FOOTER_ROW * footers.length : 0;
 
   return (
     <nav
@@ -105,7 +109,7 @@ export default function SideNav({ groups, footer, open, onNavigate }) {
           position: "sticky",
           top: 0,
           // Leaves room for the pinned footer, which sticks below this column.
-          maxHeight: footer ? `calc(100vh - ${FOOTER_H}px)` : "100vh",
+          maxHeight: footerH ? `calc(100vh - ${footerH}px)` : "100vh",
           display: "flex",
           flexDirection: "column",
           padding: "4px 8px 8px",
@@ -162,20 +166,22 @@ export default function SideNav({ groups, footer, open, onNavigate }) {
       </div>
       {/* Outside the link column and sticky to the viewport's bottom, so it
           stays in view whether the top bar is on screen or scrolled away. */}
-      {footer && (
+      {footers.length > 0 && (
         <div
           style={{
             marginTop: "auto",
             position: "sticky",
             bottom: 0,
-            height: FOOTER_H,
+            height: footerH,
             boxSizing: "border-box",
             padding: "6px 8px",
             borderTop: "1px solid var(--tr-border)",
             background: "var(--tr-panel)",
           }}
         >
-          <NavItem item={footer} iconOnly={iconOnly} onNavigate={onNavigate} />
+          {footers.map((f) => (
+            <NavItem key={f.key} item={f} iconOnly={iconOnly} onNavigate={onNavigate} />
+          ))}
         </div>
       )}
     </nav>
