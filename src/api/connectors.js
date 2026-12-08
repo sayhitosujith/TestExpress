@@ -104,6 +104,17 @@ export async function getMyConnectors() {
   }
 }
 
+/**
+ * The apps TestExpress can connect to, for the public home page. Needs no
+ * sign-in and says nothing about what anyone has connected.
+ *
+ * @returns {Promise<{id: string, name: string, category: string, description: string}[]>}
+ */
+export async function getConnectorCatalog() {
+  const { data } = await axios.get(`${API_BASE}/api/connector-catalog`);
+  return data.catalog || [];
+}
+
 /** Server default: test. Kept for the Super Admin dialog. */
 export const testConnector = serverConnectors.test;
 

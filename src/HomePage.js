@@ -15,6 +15,8 @@ import {
 import { PLANS, addedBy, capabilitiesOf, planKind, priceLabel } from "./plans";
 import { VscArrowRight } from "react-icons/vsc";
 import backendPackageJson from "./Backend/package.json";
+import ConnectorIcon from "./ConnectorIcon";
+import { getConnectorCatalog } from "./api/connectors";
 
 const Icon = ({ size = 22, children, ...rest }) => (
   <svg
@@ -408,6 +410,19 @@ function Welcome() {
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showFloatingCTA, setShowFloatingCTA] = useState(false);
+  // The apps a workspace can connect, from the server's catalog so this list
+  // cannot drift from Settings → Connectors. Empty (section hidden) until it
+  // loads, or if the backend cannot be reached.
+  const [connectors, setConnectors] = useState([]);
+  useEffect(() => {
+    let live = true;
+    getConnectorCatalog()
+      .then((list) => live && setConnectors(list))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useEffect(() => {
     const onScroll = () => {
@@ -424,7 +439,9 @@ function Welcome() {
     return () => { document.body.style.overflow = ""; };
   }, [mobileMenuOpen]);
 
-  // Scroll-triggered reveal using IntersectionObserver
+  // Scroll-triggered reveal using IntersectionObserver. Re-run when the
+  // connector catalog arrives: its section mounts after the fetch, and an
+  // element never observed would stay hidden. Already revealed ones keep "sv".
   useEffect(() => {
     const observer = new IntersectionObserver(
       (entries) =>
@@ -435,7 +452,7 @@ function Welcome() {
       observer.observe(el)
     );
     return () => observer.disconnect();
-  }, []);
+  }, [connectors.length]);
 
   // The visit, and how far down it got.
   //
@@ -1119,6 +1136,32 @@ function Welcome() {
           </div>
         </div>
       </section>
+
+      {/* ── Connectors ───────────────────────────────────────── */}
+      {/* Mounts once the catalog has loaded; the reveal effect re-observes then. */}
+      {connectors.length > 0 && (
+        <section data-section="connectors" className="py-20 px-4 bg-white">
+          <div className="max-w-6xl mx-auto">
+            <SectionHeading title="Connect the Tools You Already Use" tagline={`${connectors.length} connectors`}>
+              Bring your own AI, push cases to your test manager, file defects and send results where your team already works.
+            </SectionHeading>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {connectors.map((c, i) => (
+                <div key={c.id} className={`sr d${(i % 6) + 1} flex items-start gap-4 rounded-[22px] bg-[#f5f8fb] px-5 py-4 border border-[#e2e8f0] hover:shadow-lg hover:-translate-y-0.5 transition-all duration-300`}>
+                  <ConnectorIcon id={c.id} name={c.name} size={40} />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                      <span className="font-black" style={{ color: NAVY }}>{c.name}</span>
+                      <span className="text-[10px] font-bold uppercase tracking-[0.06em]" style={{ color: SKY_DEEP }}>{c.category}</span>
+                    </div>
+                    <p className="text-xs text-[#475569] mt-1 leading-relaxed">{c.description}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* ── Plans ────────────────────────────────────────────── */}
       {/* Every figure comes from the catalogue in the database — nothing here

@@ -85,4 +85,16 @@ router.delete('/:id', async (req, res) => {
   }
 });
 
+/**
+ * GET /api/connector-catalog: the apps TestExpress can connect to, for the
+ * public home page. Open to anyone, unlike the router above, so it carries only
+ * what the product supports (name, category, description), never what any
+ * organisation has connected or which fields hold its credentials.
+ */
+const publicCatalogRouter = express.Router();
+publicCatalogRouter.get('/', (req, res) => {
+  res.json({ catalog: publicCatalog().map(({ id, name, category, description }) => ({ id, name, category, description })) });
+});
+
 module.exports = router;
+module.exports.publicCatalogRouter = publicCatalogRouter;

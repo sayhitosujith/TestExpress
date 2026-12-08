@@ -176,6 +176,7 @@ app.use('/api/online/testrunner', testRunnerOnlineRouter);
 // per credential, so half a configuration still gets you the half that works.
 app.use('/api/qase', qaseRouter);
 app.use('/api/connectors', connectorsRouter);
+app.use('/api/connector-catalog', connectorsRouter.publicCatalogRouter);
 app.use('/api/my-connectors', myConnectorsRouter);
 // Project → Git: branches, commits and pushing generated tests to the
 // repository connected above. Never the default branch; see githubRepo.js.
