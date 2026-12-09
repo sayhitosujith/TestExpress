@@ -58,6 +58,7 @@ const CTA_LABELS = {
   feature_tile: "Features — a capability tile",
   export_try: "Export banner — Try the export",
   plan_choose: "Plans — chose a plan",
+  plans_compare: "Plans — Compare plans",
   cta_register: "Closing band — Register for free",
   cta_sign_in: "Closing band — Sign in",
   faq_open: "Questions — opened one",

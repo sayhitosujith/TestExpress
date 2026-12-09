@@ -16,6 +16,7 @@ import { PLANS, addedBy, capabilitiesOf, planKind, priceLabel } from "./plans";
 import { VscArrowRight } from "react-icons/vsc";
 import backendPackageJson from "./Backend/package.json";
 import ConnectorIcon from "./ConnectorIcon";
+import PlanComparison from "./PlanComparison";
 import { getConnectorCatalog } from "./api/connectors";
 
 const Icon = ({ size = 22, children, ...rest }) => (
@@ -410,6 +411,14 @@ function Welcome() {
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showFloatingCTA, setShowFloatingCTA] = useState(false);
+  const [comparing, setComparing] = useState(false);
+
+  // One handler for both the carousel and the comparison grid, so a plan
+  // chosen from either is tracked and pre-selected on the form the same way.
+  const choosePlan = (value) => {
+    trackHomePageCta("plan_choose", { label: value });
+    navigate("/NewRegistration?plan=" + encodeURIComponent(value));
+  };
   // The apps a workspace can connect, from the server's catalog so this list
   // cannot drift from Settings → Connectors. Empty (section hidden) until it
   // loads, or if the backend cannot be reached.
@@ -868,8 +877,10 @@ function Welcome() {
           {/* A frosted card like the design's "upcoming stay": here a sample
               run, the same one the recorder preview below shows. */}
           <div className="ha4 mt-10 mx-auto max-w-xl rounded-[26px] border border-white/80 bg-white/45 backdrop-blur-md shadow-lg px-6 py-5">
-            <span className="pulse-badge inline-block w-3 h-3 rounded-full" style={{ background: "var(--theme-500)" }} />
-            <p className="mt-2 text-[15px] text-[#334155]">
+            {/* The dot is inline so it wraps with the text on a phone instead of
+                being stranded beside a two-line paragraph. */}
+            <p className="text-[15px] leading-relaxed text-[#334155]">
+              <span className="pulse-badge inline-block align-middle mr-2.5 w-2.5 h-2.5 rounded-full" style={{ background: "var(--theme-500)" }} />
               Sample run: <strong style={{ color: NAVY }}>checkout.spec</strong> &middot; 5 steps passed in 4.2s
             </p>
             <button
@@ -909,7 +920,7 @@ function Welcome() {
 
           {/* A mock of the recorder, drawn rather than screenshotted so it
               cannot go stale against the product or cost a request. */}
-          <div className="relative mx-auto mt-14 max-w-[600px] py-12 text-left">
+          <div className="relative mx-auto mt-14 mb-12 max-w-[600px] text-left">
             <div className="relative rounded-2xl overflow-hidden border border-white bg-[#0f172a] shadow-2xl">
               <div className="flex items-center gap-2 px-4 py-3 border-b border-white/10" style={{ background: "#0b1220" }}>
                 <span className="w-2.5 h-2.5 rounded-full" style={{ background: "#ef4444" }} />
@@ -943,22 +954,28 @@ function Welcome() {
                 </div>
               </div>
             </div>
-            <div className="fc1 absolute top-0 left-2 bg-white rounded-2xl px-4 py-3 shadow-lg border border-[#e2e8f0] flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "var(--theme-100)", color: SKY_DEEP }}>
-                <IconBrowser size={20} />
+            {/* The badges used to sit on the mock and hid its URL bar and result
+                line. From xl the gutters beside it are wide enough (at lg the
+                right one clipped "Self-healing"), so they float there; below xl
+                they sit under it: a row from sm, full-width cards on a phone. */}
+            <div className="mt-6 flex flex-col sm:flex-row justify-center gap-3 xl:mt-0 xl:block">
+              <div className="fc1 xl:absolute xl:top-10 xl:right-full xl:mr-6 whitespace-nowrap bg-white rounded-2xl px-4 py-3 shadow-lg border border-[#e2e8f0] flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "var(--theme-100)", color: SKY_DEEP }}>
+                  <IconBrowser size={20} />
+                </div>
+                <div>
+                  <div className="text-xl font-black leading-none" style={{ color: NAVY }}><CountUp value="3" /></div>
+                  <div className="text-xs text-[#64748b] mt-0.5">Browser engines</div>
+                </div>
               </div>
-              <div>
-                <div className="text-xl font-black leading-none" style={{ color: NAVY }}><CountUp value="3" /></div>
-                <div className="text-xs text-[#64748b] mt-0.5">Browser engines</div>
-              </div>
-            </div>
-            <div className="fc2 absolute bottom-0 right-2 bg-white rounded-2xl px-4 py-3 shadow-lg border border-[#e2e8f0] flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center text-amber-600" style={{ background: "rgba(245,158,11,0.16)" }}>
-                <IconHeal size={20} />
-              </div>
-              <div>
-                <div className="text-sm font-black leading-none" style={{ color: NAVY }}>Self-healing</div>
-                <div className="text-xs text-[#64748b] mt-0.5">Locators repair themselves</div>
+              <div className="fc2 xl:absolute xl:bottom-10 xl:left-full xl:ml-6 whitespace-nowrap bg-white rounded-2xl px-4 py-3 shadow-lg border border-[#e2e8f0] flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl flex items-center justify-center text-amber-600" style={{ background: "rgba(245,158,11,0.16)" }}>
+                  <IconHeal size={20} />
+                </div>
+                <div>
+                  <div className="text-sm font-black leading-none" style={{ color: NAVY }}>Self-healing</div>
+                  <div className="text-xs text-[#64748b] mt-0.5">Locators repair themselves</div>
+                </div>
               </div>
             </div>
           </div>
@@ -1173,25 +1190,29 @@ function Welcome() {
             Every tier records, replays and exports. What the paid ones add is where the test runs — a real
             browser, a real device — and the automation around a suite.
           </SectionHeading>
-          <PlanCarousel
-            onChoose={(value) => {
-              trackHomePageCta("plan_choose", { label: value });
-              navigate("/NewRegistration?plan=" + encodeURIComponent(value));
-            }}
-          />
+          <PlanCarousel onChoose={choosePlan} />
+          {/* This used to navigate to the registration form, which compares
+              nothing; it now opens the capability grid in place. */}
           <div className="mt-12 text-center">
             <button
               onClick={() => {
-                trackHomePageCta("plans_more_details");
-                navigate("/NewRegistration");
+                if (!comparing) trackHomePageCta("plans_compare");
+                setComparing((open) => !open);
               }}
+              aria-expanded={comparing}
+              aria-controls="plan-comparison"
               className="inline-flex items-center gap-3 px-10 py-4 rounded-full text-lg font-bold text-white shadow-lg hover:shadow-xl transition-shadow"
               style={{ background: `linear-gradient(90deg, ${SKY} 0%, ${NAVY} 100%)` }}
             >
-              Compare plans
-              <span className="inline-flex w-7 h-7 rounded-full border-2 border-white items-center justify-center text-sm font-black">i</span>
+              {comparing ? "Hide comparison" : "Compare plans"}
+              <span className="inline-flex w-7 h-7 rounded-full border-2 border-white items-center justify-center text-sm font-black">{comparing ? "×" : "i"}</span>
             </button>
           </div>
+          {comparing && (
+            <div id="plan-comparison" className="mt-8">
+              <PlanComparison onChoose={choosePlan} />
+            </div>
+          )}
           {/* What a plan is and is not, stated where somebody is deciding. */}
           <p className="sr mt-8 text-center text-[11px] leading-relaxed text-[#64748b] max-w-2xl mx-auto">
             A plan decides which capabilities the recorder offers your account — a tier without the real-browser
