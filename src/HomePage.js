@@ -521,7 +521,7 @@ function Welcome() {
   // can verify in the engine and device pickers.
   const facts = [
     { Icon: IconBrowser, number: "3",   label: "Browser Engines", sub: "Blink, Gecko, WebKit", color: "#34d399", bg: "rgba(16,185,129,0.14)" },
-    { Icon: IconMobile,  number: "2",   label: "Platforms",       sub: "Web and Android",      color: "#22d3ee", bg: "rgba(6,182,212,0.14)" },
+    { Icon: IconMobile,  number: "3",   label: "Mobile Platforms", sub: "Android & iOS",      color: "#60a5fa", bg: "rgba(59,130,246,0.16)" },
     { Icon: IconCode,    number: null,  label: "Code Export",     sub: "Playwright specs",     color: "#fbbf24", bg: "rgba(245,158,11,0.16)" },
     { Icon: IconShield,  number: null,  label: "No Code Needed",  sub: "Record, don't write",  color: "#a78bfa", bg: "rgba(139,92,246,0.18)" },
   ];
