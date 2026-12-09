@@ -6,11 +6,18 @@ const { logAction, listActions } = require('../actionsDb');
 // round trip to Postgres, and must not see an error if it is down — the row is
 // already in the local log either way. See ../homeAnalyticsDb.
 const homeAnalytics = require('../homeAnalyticsDb');
+const { HOMEPAGE_VIEW } = require('../actionsDb');
+const { countryOf } = require('../visitorCountry');
 
 // POST /api/actions  { action, appointmentId?, patientName?, phone?, payload? }
 router.post('/', (req, res) => {
-  const { action, appointmentId, patientName, phone, payload } = req.body;
+  const { action, appointmentId, patientName, phone } = req.body;
   if (!action) return res.status(400).json({ error: 'action is required' });
+  // A landing-page visit gets its country from this server's lookup, for the
+  // analytics map. Set here rather than sent by the page, and overwriting any
+  // country the page did send, so the field always means the same thing.
+  const payload =
+    action === HOMEPAGE_VIEW ? { ...(req.body.payload || {}), country: countryOf(req) } : req.body.payload;
   try {
     const id = logAction({ action, appointmentId, patientName, phone, payload });
     homeAnalytics.mirror({

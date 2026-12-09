@@ -489,7 +489,7 @@ export function BarList({ title, rows, max, empty, valueHeading }) {
  * which scopes every figure on the panel at once; mixing the two would leave it
  * unclear which control moves which numbers.
  */
-function ChartFrame({ title, view, onView, views = SERIES_VIEWS, children }) {
+export function ChartFrame({ title, view, onView, views = SERIES_VIEWS, children }) {
   return (
     <section className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -510,7 +510,7 @@ function ChartFrame({ title, view, onView, views = SERIES_VIEWS, children }) {
  * pointer, without colour and without hovering — and it is what a reader copies
  * out when they want the numbers somewhere else.
  */
-function DataTable({ head, rows }) {
+export function DataTable({ head, rows }) {
   return (
     <div className="max-h-56 overflow-y-auto rounded-lg border border-gray-200 dark:border-gray-700">
       <table className="w-full text-xs">
@@ -555,7 +555,7 @@ function DataTable({ head, rows }) {
 }
 
 /** The hover and focus readout. An enhancement — never the only route to a value. */
-function Tooltip({ left, top, value, label }) {
+export function Tooltip({ left, top, value, label }) {
   return (
     <div
       className="pointer-events-none absolute z-10 -translate-x-1/2 rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-2 py-1 shadow-lg"

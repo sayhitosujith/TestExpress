@@ -19,6 +19,7 @@ import {
   Stat,
   densify,
 } from "./HomePageAnalyticsCharts";
+import VisitorMap from "./HomePageAnalyticsMap";
 
 /** The windows offered. Short enough to read a launch, long enough for a trend. */
 const RANGES = [7, 30, 90];
@@ -279,6 +280,8 @@ export default function HomePageAnalyticsModal({ refreshMs = 0, refreshLabel, on
 
               <DailyVisits series={series} />
 
+              <VisitorMap countries={data.countries} visits={data.visits} />
+
               <BarList
                 title="Where they clicked"
                 rows={ctaRows}
@@ -342,7 +345,9 @@ export default function HomePageAnalyticsModal({ refreshMs = 0, refreshLabel, on
 
           <p className="border-t border-gray-200 dark:border-gray-700 pt-4 text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
             Counted from the action log this app already keeps, not from a third-party
-            tracker: no cookie is set and nothing leaves this server. A visit is one page
+            tracker: no cookie is set and nothing leaves this server. A visit's country is
+            looked up on this server from its IP address, and only the country is kept, never
+            the address. A visit is one page
             load, so someone who opens the page twice is two visits, and a section counts
             once per visit however often they scroll back past it. Days are UTC.
           </p>

@@ -95,7 +95,8 @@ const windowDays = (days) => {
  * @param {{days?: number}} [options] the window, 1–365 days, default 30.
  * @returns {{days: number, visits: number, ctaClicks: number,
  *   visitsWithCta: number, daily: object[], ctas: object[],
- *   sections: object[]}} the summary.
+ *   sections: object[], countries: {country: string|null, visits: number}[]}}
+ *   the summary.
  */
 function homePageSummary({ days } = {}) {
   const span = windowDays(days);
@@ -154,6 +155,19 @@ function homePageSummary({ days } = {}) {
     since,
   );
 
+  // Ranked, for the map's table. A null country is a visit logged before
+  // countries were recorded, or from an address the lookup cannot place; it
+  // stays in the list so the map's total still matches `visits`.
+  const countries = many(
+    `SELECT json_extract(payload, '$.country') AS country, COUNT(*) AS visits
+       FROM action_logs
+      WHERE action = ? AND created_at >= datetime('now', ?)
+      GROUP BY country
+      ORDER BY visits DESC`,
+    HOMEPAGE_VIEW,
+    since,
+  );
+
   return {
     days: span,
     visits,
@@ -164,7 +178,8 @@ function homePageSummary({ days } = {}) {
     daily: daily.map((r) => ({ ...r })),
     ctas: ctas.map((r) => ({ ...r })),
     sections: sections.map((r) => ({ ...r })),
+    countries: countries.map((r) => ({ ...r })),
   };
 }
 
-module.exports = { db, logAction, listActions, homePageSummary };
+module.exports = { db, logAction, listActions, homePageSummary, HOMEPAGE_VIEW };
