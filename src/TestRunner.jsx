@@ -4853,6 +4853,13 @@ export default function TestRunner() {
   // Test Plans later lands on the list, not the linked plan again.
   const [linkedPlanId, setLinkedPlanId] = useState(() => new URLSearchParams(window.location.search).get("plan"));
   const [view, setView] = useState(() => (linkedPlanId ? "plans" : "dashboard")); // dashboard | explorer | results | cases | plans | sources | mapping | coverage | defects | files | git | reports
+  // The filter Results opens with: set by a dashboard tile, cleared by every
+  // other way in, so the side nav never reopens a filter nobody asked for.
+  const [resultsPreset, setResultsPreset] = useState({});
+  const openResults = (preset = {}) => {
+    setResultsPreset(preset);
+    setView("results");
+  };
   // Lifted out of UserMenu so the nav's Settings link can open the same modal.
   // false when closed, otherwise the section to open on ("account" for Profile).
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -6353,7 +6360,7 @@ export default function TestRunner() {
                   active: view === "results",
                   disabled: !recorded.length,
                   hint: "Run history across every test: what is failing, what is flaky, what has never run",
-                  onClick: () => setView("results"),
+                  onClick: () => openResults(),
                 },
                 {
                   key: "performance",
@@ -6940,6 +6947,8 @@ export default function TestRunner() {
             />
           ) : view === "results" ? (
             <ResultsPage
+              initialFilter={resultsPreset.filter}
+              initialLifecycle={resultsPreset.lifecycle}
               runs={runs}
               tests={recorded}
               blocked={refusal("extent")}
@@ -6960,7 +6969,7 @@ export default function TestRunner() {
               projectCount={projects.length}
               suiteCount={projects.reduce((n, p) => n + p.suites.length, 0)}
               activeBatchId={activeBatchId}
-              onOpenReports={() => setView("results")}
+              onOpenResults={openResults}
             />
           ) : !recorded.length ? (
             <StorageDiagnostics onRecover={recoverTests} />
@@ -12044,8 +12053,12 @@ const plainStep = (st) => ({
 // Deliberately derived, never stored. Everything here is computed from `runs`,
 // so there is no second copy of the history to drift from the first — the
 // numbers are the reports, counted.
-function ResultsPage({ runs, tests, suiteNameOf, blocked, activeBatchId, onOpenTest }) {
-  const [filter, setFilter] = useState("all"); // all | failing | flaky | never
+function ResultsPage({ runs, tests, suiteNameOf, blocked, activeBatchId, onOpenTest, initialFilter, initialLifecycle }) {
+  // Seeded from the dashboard tile that opened the page; the page remounts on
+  // each visit, so initial state is enough and no effect has to sync it.
+  const [filter, setFilter] = useState(initialFilter || "all"); // all | passing | failing | flaky | never
+  // Authoring status, independent of the verdict filter: "" is any.
+  const [lifecycle, setLifecycle] = useState(initialLifecycle || "");
   const [query, setQuery] = useState("");
   // Sorted by "what needs attention" until you ask for something else. A table
   // that opens alphabetically makes you find the failures yourself.
@@ -12080,7 +12093,9 @@ function ResultsPage({ runs, tests, suiteNameOf, blocked, activeBatchId, onOpenT
 
   const shown = useMemo(() => {
     const keep =
-      filter === "failing"
+      filter === "passing"
+        ? (r) => r.latest && r.latest.status !== "failed"
+        : filter === "failing"
         ? (r) => r.latest && r.latest.status === "failed"
         : filter === "flaky"
           ? (r) => r.stats.flaky
@@ -12109,8 +12124,14 @@ function ResultsPage({ runs, tests, suiteNameOf, blocked, activeBatchId, onOpenT
       duration: (a, b) => (b.latest?.durationMs || 0) - (a.latest?.durationMs || 0),
       when: (a, b) => (b.latest?.startedAt || 0) - (a.latest?.startedAt || 0),
     };
-    return rows.filter(keep).filter(matches).slice().sort((a, b) => (by[sort.key] || by.attention)(a, b) * sort.dir);
-  }, [rows, filter, query, sort]);
+    const inLifecycle = (r) => !lifecycle || lifecycleOf(r.test) === lifecycle;
+    return rows
+      .filter(keep)
+      .filter(inLifecycle)
+      .filter(matches)
+      .slice()
+      .sort((a, b) => (by[sort.key] || by.attention)(a, b) * sort.dir);
+  }, [rows, filter, lifecycle, query, sort]);
 
   const totals = useMemo(() => {
     const runsAll = rows.reduce((n, r) => n + r.stats.total, 0);
@@ -12121,6 +12142,9 @@ function ResultsPage({ runs, tests, suiteNameOf, blocked, activeBatchId, onOpenT
       // Of runs, not of tests: "84% of runs passed" is the number that moves
       // when something starts failing intermittently.
       rate: runsAll ? Math.round((passed / runsAll) * 100) : null,
+      // The same rule as the dashboard's Passing tile (verdictStats), so the
+      // count on the chip matches the number that was clicked.
+      passing: rows.filter((r) => r.latest && r.latest.status !== "failed").length,
       failing: rows.filter((r) => r.latest && r.latest.status === "failed").length,
       flaky: rows.filter((r) => r.stats.flaky).length,
       never: rows.filter((r) => !r.latest).length,
@@ -12317,6 +12341,7 @@ function ResultsPage({ runs, tests, suiteNameOf, blocked, activeBatchId, onOpenT
 
   const FILTERS = [
     { id: "all", label: `All ${rows.length}` },
+    { id: "passing", label: `Passing ${totals.passing}` },
     { id: "failing", label: `Failing ${totals.failing}` },
     { id: "flaky", label: `Flaky ${totals.flaky}` },
     { id: "never", label: `Not run ${totals.never}` },
@@ -12394,6 +12419,17 @@ function ResultsPage({ runs, tests, suiteNameOf, blocked, activeBatchId, onOpenT
             </button>
           ))}
         </div>
+        <select
+          value={lifecycle}
+          onChange={(e) => setLifecycle(e.target.value)}
+          aria-label="Filter by test status"
+          style={{ ...S.dataToolBtn, cursor: "pointer" }}
+        >
+          <option value="">Any status</option>
+          {LIFECYCLE.map((l) => (
+            <option key={l.value} value={l.value}>{l.label}</option>
+          ))}
+        </select>
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -12407,7 +12443,13 @@ function ResultsPage({ runs, tests, suiteNameOf, blocked, activeBatchId, onOpenT
         <div style={S.setRowHint}>No tests recorded yet. Once something has run, its history collects here.</div>
       ) : !shown.length ? (
         <div style={S.setRowHint}>
-          {query.trim() ? `Nothing matches "${query.trim()}".` : "Nothing matches that filter — which is the good answer."}
+          {query.trim()
+            ? `Nothing matches "${query.trim()}".`
+            : // Only an empty Failing or Flaky list is good news; an empty Passing
+              // or Draft list is just empty.
+              (filter === "failing" || filter === "flaky") && !lifecycle
+              ? "Nothing matches that filter — which is the good answer."
+              : "No tests match these filters."}
         </div>
       ) : (
         <div style={S.reportTable}>
@@ -12483,6 +12525,9 @@ function ResultsPage({ runs, tests, suiteNameOf, blocked, activeBatchId, onOpenT
       actions={extentButton}
       notice={failingNotice}
       table={perTestTable}
+      // A dashboard tile counts tests, not runs, so it lands on the per-test
+      // table, where its filter is the one on screen.
+      initialLayout={initialFilter || initialLifecycle ? "table" : "rich"}
     />
   );
 }

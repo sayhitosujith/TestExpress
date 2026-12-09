@@ -19,11 +19,12 @@ import { Pill, card, fmtDuration, input, muted } from "./viewKit";
  * @param {React.ReactNode} [props.actions] header buttons (the report download).
  * @param {React.ReactNode} [props.notice] shown above the runs (what is failing).
  * @param {React.ReactNode} props.table the per-test table, for the Table layout.
+ * @param {"rich"|"compact"|"table"} [props.initialLayout] the layout to open in.
  */
-export default function ResultsView({ executions, onOpenRun, actions, notice, table }) {
+export default function ResultsView({ executions, onOpenRun, actions, notice, table, initialLayout = "rich" }) {
   const [status, setStatus] = useState("all"); // all | passed | failed
   const [where, setWhere] = useState("all"); // all | local | remote
-  const [layout, setLayout] = useState("rich"); // rich | compact | table
+  const [layout, setLayout] = useState(initialLayout); // rich | compact | table
   const [perPage, setPerPage] = useState(20);
   const [page, setPage] = useState(0);
   // Read once per render: the relative times only need to be as fresh as the

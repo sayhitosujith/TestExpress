@@ -31,16 +31,35 @@ const fmtAgo = (ts, now) => {
   return new Date(ts).toLocaleDateString();
 };
 
-/** One headline number with a caption under it. */
-function StatTile({ label, value, caption, color }) {
+/**
+ * A tile that opens the tests behind its number. A button rather than a div
+ * with onClick so it is reachable by keyboard; the reset strips the browser's
+ * button chrome so the card keeps its look.
+ */
+function DrillTile({ style, onOpen, hint, children }) {
   return (
-    <div style={card}>
+    <button
+      type="button"
+      className="tr-drill"
+      onClick={onOpen}
+      title={hint}
+      style={{ ...style, font: "inherit", textAlign: "left", cursor: "pointer", width: "100%" }}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** One headline number with a caption under it; opens the tests it counts. */
+function StatTile({ label, value, caption, color, onOpen }) {
+  return (
+    <DrillTile style={card} onOpen={onOpen} hint={`Show the ${label.toLowerCase()} in Results`}>
       <div style={muted}>{label}</div>
       <div style={{ fontSize: 26, fontWeight: 800, color: color || "var(--tr-text)", margin: "4px 0 2px" }}>
         {value}
       </div>
       <div style={muted}>{caption}</div>
-    </div>
+    </DrillTile>
   );
 }
 
@@ -48,7 +67,7 @@ function StatTile({ label, value, caption, color }) {
  * The lifecycle bar and its four counts. Each segment's label sits in the tile
  * below it, so the bar's colours are never the only way to tell them apart.
  */
-function TestStatus({ stats, total }) {
+function TestStatus({ stats, total, onOpen }) {
   return (
     <section style={card} aria-label="Test status">
       <div style={cardTitle}>Test Status</div>
@@ -73,7 +92,12 @@ function TestStatus({ stats, total }) {
         }}
       >
         {stats.map((s) => (
-          <div key={s.value} style={{ border: "1px solid var(--tr-border)", borderRadius: 8, padding: "8px 12px" }}>
+          <DrillTile
+            key={s.value}
+            style={{ background: "transparent", border: "1px solid var(--tr-border)", borderRadius: 8, padding: "8px 12px" }}
+            onOpen={() => onOpen(s.value)}
+            hint={`Show the ${s.label.toLowerCase()} tests in Results`}
+          >
             <div style={{ ...muted, display: "flex", alignItems: "center", gap: 6 }}>
               <span style={{ width: 8, height: 8, borderRadius: 4, background: s.color }} />
               {s.label}
@@ -81,7 +105,7 @@ function TestStatus({ stats, total }) {
             <div style={{ fontSize: 18, fontWeight: 800, color: "var(--tr-text)" }}>
               {s.count} <span style={{ ...muted, fontWeight: 400 }}>{pct(s.count, total)}%</span>
             </div>
-          </div>
+          </DrillTile>
         ))}
       </div>
     </section>
@@ -412,9 +436,10 @@ function RecentExecutions({ rows, now, onViewAll }) {
  * @param {number} props.projectCount how many projects the workspace has.
  * @param {number} props.suiteCount how many suites the workspace has.
  * @param {string|null} props.activeBatchId the batch run in progress, if any.
- * @param {() => void} props.onOpenReports opens the full Reports view.
+ * @param {(preset?: {filter?: string, lifecycle?: string}) => void} props.onOpenResults
+ *   opens the Results view, optionally pre-filtered to what a tile counts.
  */
-export default function Dashboard({ tests, runs, suiteNameOf, projectCount, suiteCount, activeBatchId, onOpenReports }) {
+export default function Dashboard({ tests, runs, suiteNameOf, projectCount, suiteCount, activeBatchId, onOpenResults }) {
   // Read once per render rather than ticking: the figures only change when a
   // run lands, and that re-renders this anyway.
   const now = Date.now();
@@ -430,8 +455,15 @@ export default function Dashboard({ tests, runs, suiteNameOf, projectCount, suit
   const recent = executions.slice(0, RECENT_LIMIT);
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+  const openAll = () => onOpenResults();
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      {/* Hover and focus for the drill-down tiles: inline styles cannot
+          express either. */}
+      <style>{`.tr-drill { transition: border-color .15s, box-shadow .15s; }
+        .tr-drill:hover { border-color: var(--tr-accent) !important; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+        .tr-drill:focus-visible { outline: 2px solid var(--tr-accent); outline-offset: 2px; }`}</style>
       <div>
         <div style={{ fontSize: 20, fontWeight: 800, color: "var(--tr-text)" }}>Automation Dashboard</div>
         <div style={{ fontSize: 13, color: "var(--tr-dim)", marginTop: 2 }}>
@@ -440,25 +472,26 @@ export default function Dashboard({ tests, runs, suiteNameOf, projectCount, suit
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12 }}>
-        <StatTile label="Total Tests" value={verdict.total} caption={`${verdict.never} never run`} />
-        <StatTile label="Passing" value={verdict.passing} caption={`${pct(verdict.passing, verdict.total)}% of catalog`} color="var(--tr-pass)" />
+        <StatTile label="Total Tests" value={verdict.total} caption={`${verdict.never} never run`} onOpen={() => onOpenResults({ filter: "all" })} />
+        <StatTile label="Passing" value={verdict.passing} caption={`${pct(verdict.passing, verdict.total)}% of catalog`} color="var(--tr-pass)" onOpen={() => onOpenResults({ filter: "passing" })} />
         <StatTile
           label="Failing"
           value={verdict.failing}
           caption={verdict.failing ? `${pct(verdict.failing, verdict.total)}% of catalog` : "No failing tests"}
           color={verdict.failing ? "var(--tr-rec)" : undefined}
+          onOpen={() => onOpenResults({ filter: "failing" })}
         />
-        <StatTile label="No Run" value={verdict.never} caption={`${pct(verdict.never, verdict.total)}% of catalog`} color="var(--tr-warn)" />
+        <StatTile label="No Run" value={verdict.never} caption={`${pct(verdict.never, verdict.total)}% of catalog`} color="var(--tr-warn)" onOpen={() => onOpenResults({ filter: "never" })} />
       </div>
 
-      <TestStatus stats={lifecycle} total={verdict.total} />
+      <TestStatus stats={lifecycle} total={verdict.total} onOpen={(value) => onOpenResults({ lifecycle: value })} />
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 12 }}>
         <ExecutionTrend executions={trend} />
-        <SuitePassRates rows={suites} onViewAll={onOpenReports} />
+        <SuitePassRates rows={suites} onViewAll={openAll} />
       </div>
 
-      <RecentExecutions rows={recent} now={now} onViewAll={onOpenReports} />
+      <RecentExecutions rows={recent} now={now} onViewAll={openAll} />
     </div>
   );
 }
