@@ -147,12 +147,11 @@ app.use('/api/testrunner', testrunnerRouter);
 // setup step that is missing — engine, adb, device — rather than failing the request,
 // so the recorder can offer or hide the engine on its own.
 app.use('/api/mobile', mobileRouter);
-// Load testing (JMeter or k6, picked per run). Needs the "performance" plan
-// capability; each engine answers `available: false` with install steps when
-// its tool is missing — see routes/performance.js for the caps that keep one
-// account from doing real damage. /api/jmeter is the pre-k6 path, kept so a
-// frontend deployed before the backend still reaches it.
-app.use(['/api/performance', '/api/jmeter'], performanceRouter);
+// Load testing with k6. Needs the "performance" plan capability; answers
+// `available: false` with install steps when k6 is missing — see
+// routes/performance.js for the caps that keep one account from doing real
+// damage.
+app.use('/api/performance', performanceRouter);
 // Google Sheets datastore. Answers 501 with setup steps when unconfigured, so
 // the rest of the API is unaffected until credentials are in place.
 app.use('/api/sheets', sheetsRouter);

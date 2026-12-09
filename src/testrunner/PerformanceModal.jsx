@@ -10,9 +10,8 @@ import {
 } from "../api/performance";
 
 /**
- * Performance testing, run by JMeter or k6 (picked per run), opened from the
- * same toolbar as Reports and CI/CD in TestRunner.jsx. Both engines take the
- * same form and report the same summary; only their vocabulary differs.
+ * Performance testing, run by Grafana k6 on the backend, opened from the same
+ * toolbar as Reports and CI/CD in TestRunner.jsx.
  *
  * Its own file rather than another function inside TestRunner.jsx: every
  * other engine there is a step-by-step session the client drives one HTTP
@@ -167,32 +166,18 @@ const targetLine = {
   whiteSpace: "nowrap",
 };
 
-const segWrap = {
-  display: "inline-flex",
-  alignSelf: "flex-start",
-  border: "1px solid var(--tr-border)",
-  borderRadius: 9,
-  overflow: "hidden",
-};
-const segBtn = (on) => ({
-  ...btn,
-  borderRadius: 0,
-  padding: "7px 16px",
-  fontSize: 12.5,
-  background: on ? "var(--tr-accent-solid)" : "transparent",
-  color: on ? "#fff" : "var(--tr-text-2)",
-});
-
 /**
- * Each engine's own words for the same plan fields, so a k6 user reads
- * "virtual users" and a JMeter user reads "threads" for the one number the
- * server receives as `threads`.
+ * k6's own words for the plan fields. The API still names them `threads` and
+ * `loops`, so the screen says "virtual users" for what it sends as `threads`.
  */
-const ENGINE_TERMS = {
-  jmeter: { label: "JMeter", users: "Threads", usersNoun: "threads", loops: "Loops / thread", group: "thread group", auth: "HTTP Basic/Digest auth" },
-  k6: { label: "k6", users: "Virtual users", usersNoun: "VUs", loops: "Iterations / VU", group: "scenario", auth: "HTTP Basic auth" },
+const TERMS = {
+  label: "k6",
+  users: "Virtual users",
+  usersNoun: "VUs",
+  loops: "Iterations / VU",
+  group: "scenario",
+  auth: "HTTP Basic auth",
 };
-const termsOf = (engine) => ENGINE_TERMS[engine] || ENGINE_TERMS.jmeter;
 
 /** "Header: Value" lines, one per header, into the object the API wants. */
 function parseHeaders(text) {
@@ -314,12 +299,11 @@ function SummaryTable({ samplers }) {
 
 export default function PerformanceModal({ onClose }) {
   const [caps, setCaps] = useState(null); // null while loading
-  const [engine, setEngine] = useState("jmeter");
   const [plan, setPlan] = useState({
     name: "Load test",
-    // Each target runs concurrently with the others (its own JMeter thread
-    // group or k6 scenario) — this is "test several endpoints at once", not a
-    // multi-step journey through one of them.
+    // Each target runs concurrently with the others (its own k6 scenario) —
+    // this is "test several endpoints at once", not a multi-step journey
+    // through one of them.
     targets: [{ url: "", method: "GET" }],
     threads: 5,
     rampUpSeconds: 5,
@@ -340,13 +324,7 @@ export default function PerformanceModal({ onClose }) {
   const fileInputRef = useRef(null);
 
   useEffect(() => {
-    performanceCapabilities().then((c) => {
-      setCaps(c);
-      // Open on an engine that can actually run here, rather than one whose
-      // only content would be its install steps.
-      const usable = Object.entries(c.engines || {}).find(([, e]) => e.available);
-      if (usable) setEngine(usable[0]);
-    });
+    performanceCapabilities().then(setCaps);
     listPerformanceRuns().then(setHistory).catch(() => {});
   }, []);
 
@@ -382,10 +360,7 @@ export default function PerformanceModal({ onClose }) {
   const maxTargets = caps?.limits?.maxTargets || 10;
   const running = run?.status === "running";
   const targetsFilled = plan.targets.length > 0 && plan.targets.every((t) => t.url.trim());
-  const terms = termsOf(engine);
-  // A backend from before k6 reports no `engines`: JMeter, if anything.
-  const engineInfo = caps?.engines?.[engine] || { available: !!caps?.available && engine === "jmeter", reason: caps?.reason };
-  const canStart = engineInfo.available && !starting && !running && targetsFilled;
+  const canStart = !!caps?.available && !starting && !running && targetsFilled;
   // Shown if any row needs one — one shared body applies to whichever
   // targets are POST/PUT/PATCH, the same way one shared headers block does.
   const hasBody = plan.targets.some((t) => ["POST", "PUT", "PATCH"].includes(t.method));
@@ -424,7 +399,6 @@ export default function PerformanceModal({ onClose }) {
     setStarting(true);
     try {
       const started = await startPerformanceRun({
-        engine,
         name: plan.name,
         targets: plan.targets.map((t) => ({ targetUrl: t.url, method: t.method })),
         threads: Number(plan.threads),
@@ -453,7 +427,7 @@ export default function PerformanceModal({ onClose }) {
     <div style={wrap} onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div style={card} role="dialog" aria-modal="true" aria-label="Performance testing">
         <div style={head}>
-          <span style={title}>Performance testing — {terms.label}</span>
+          <span style={title}>Performance testing — {TERMS.label}</span>
           <button onClick={onClose} style={close} title="Close" aria-label="Close performance testing" autoFocus>
             ✕
           </button>
@@ -470,34 +444,11 @@ export default function PerformanceModal({ onClose }) {
 
           {caps && caps.available && (
             <>
-              <div style={field}>
-                <label style={fieldLabel}>Engine</label>
-                <div style={segWrap} role="radiogroup" aria-label="Load-testing engine">
-                  {Object.keys(ENGINE_TERMS).map((id) => (
-                    <button
-                      key={id}
-                      role="radio"
-                      aria-checked={engine === id}
-                      style={segBtn(engine === id)}
-                      onClick={() => setEngine(id)}
-                      disabled={running}
-                    >
-                      {ENGINE_TERMS[id].label}
-                    </button>
-                  ))}
-                </div>
-                {!engineInfo.available && (
-                  <div style={{ ...hint, color: "var(--tr-warn)" }}>
-                    {terms.label} is not available on this backend: {engineInfo.reason || "not installed."}
-                  </div>
-                )}
-              </div>
-
               <div style={sectionLabel}>Load profile</div>
               <div style={hint}>
-                Runs every target below as its own {terms.group}, all under load at the same time, each ramping up
-                to {plan.threads || 0} {terms.usersNoun} over {plan.rampUpSeconds || 0}s and running {plan.loops || 0}{" "}
-                times. Capped at {caps.limits?.maxThreads} {terms.usersNoun}, {caps.limits?.maxLoops} iterations,{" "}
+                Runs every target below as its own {TERMS.group}, all under load at the same time, each ramping up
+                to {plan.threads || 0} {TERMS.usersNoun} over {plan.rampUpSeconds || 0}s and running {plan.loops || 0}{" "}
+                times. Capped at {caps.limits?.maxThreads} {TERMS.usersNoun}, {caps.limits?.maxLoops} iterations,{" "}
                 {maxTargets} targets and {caps.limits?.runTimeoutSeconds}s total — this is a smoke-level load
                 check, not a capacity study.
               </div>
@@ -592,7 +543,7 @@ export default function PerformanceModal({ onClose }) {
 
               <div style={grid}>
                 <div style={field}>
-                  <label style={fieldLabel}>{terms.users}</label>
+                  <label style={fieldLabel}>{TERMS.users}</label>
                   <input type="number" min={1} max={caps.limits?.maxThreads} style={input} value={plan.threads} onChange={setField("threads")} disabled={running} />
                 </div>
                 <div style={field}>
@@ -600,7 +551,7 @@ export default function PerformanceModal({ onClose }) {
                   <input type="number" min={0} max={caps.limits?.maxRampUpSeconds} style={input} value={plan.rampUpSeconds} onChange={setField("rampUpSeconds")} disabled={running} />
                 </div>
                 <div style={field}>
-                  <label style={fieldLabel}>{terms.loops}</label>
+                  <label style={fieldLabel}>{TERMS.loops}</label>
                   <input type="number" min={1} max={caps.limits?.maxLoops} style={input} value={plan.loops} onChange={setField("loops")} disabled={running} />
                 </div>
               </div>
@@ -621,7 +572,7 @@ export default function PerformanceModal({ onClose }) {
                   <input
                     style={input}
                     autoComplete="off"
-                    placeholder={terms.auth}
+                    placeholder={TERMS.auth}
                     value={plan.username}
                     onChange={setField("username")}
                     disabled={running}
@@ -641,7 +592,7 @@ export default function PerformanceModal({ onClose }) {
               </div>
               {plan.username.trim() && (
                 <div style={hint}>
-                  Sent as {terms.auth} to every target's origin. This authenticates a request the way an
+                  Sent as {TERMS.auth} to every target's origin. This authenticates a request the way an
                   API or a reverse proxy would ask for it — it cannot sign into a page that logs in with a form and
                   a session cookie (or, e.g., Gmail's full OAuth flow).
                 </div>
@@ -675,7 +626,6 @@ export default function PerformanceModal({ onClose }) {
 
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <span style={statusBadgeStyle(run.status)}>{run.status}</span>
-                    <span style={metaChip}>{termsOf(run.engine).label}</span>
                     <span style={metaChip}>
                       {(run.targets || []).length} target{(run.targets || []).length === 1 ? "" : "s"}
                     </span>
@@ -686,9 +636,9 @@ export default function PerformanceModal({ onClose }) {
                     ))}
                   </div>
                   <div style={metaRow}>
-                    <span style={metaChip}>{run.threads} {termsOf(run.engine).usersNoun}</span>
+                    <span style={metaChip}>{run.threads} {TERMS.usersNoun}</span>
                     <span style={metaChip}>{run.rampUpSeconds}s ramp-up</span>
-                    <span style={metaChip}>{run.loops} {termsOf(run.engine).loops.toLowerCase()}</span>
+                    <span style={metaChip}>{run.loops} {TERMS.loops.toLowerCase()}</span>
                     {run.dataSetRows != null && <span style={metaChip}>{run.dataSetRows} CSV rows</span>}
                     <span style={metaChip}>started {formatClock(run.startedAt)}</span>
                     {run.finishedAt && (
@@ -699,7 +649,7 @@ export default function PerformanceModal({ onClose }) {
 
                   {run.status === "running" && (
                     <pre style={{ ...input, whiteSpace: "pre-wrap", maxHeight: 140, overflowY: "auto", fontFamily: "ui-monospace, monospace", fontSize: 11 }}>
-                      {run.log || `starting ${termsOf(run.engine).label}…`}
+                      {run.log || `starting ${TERMS.label}…`}
                     </pre>
                   )}
 
@@ -718,7 +668,7 @@ export default function PerformanceModal({ onClose }) {
                             rel="noreferrer"
                             style={{ ...btnGhost, textDecoration: "none", display: "inline-block" }}
                           >
-                            Open full {termsOf(run.engine).label} report ↗
+                            Open full {TERMS.label} report ↗
                           </a>
                         </div>
                       )}
@@ -745,7 +695,7 @@ export default function PerformanceModal({ onClose }) {
                         }}
                       >
                         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {termsOf(r.engine).label} · {r.name} — {(r.targets || []).map((t) => t.url).join(", ") || "no targets"}
+                          {r.name} —{(r.targets || []).map((t) => t.url).join(", ") || "no targets"}
                         </span>
                         <span style={{ color: STATUS_COLOR[r.status] || "var(--tr-text)", fontWeight: 700, flexShrink: 0 }}>
                           {r.status}

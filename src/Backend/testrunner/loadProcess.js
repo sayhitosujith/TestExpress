@@ -1,14 +1,14 @@
 'use strict';
 
-// Runs one load-tool process to completion: the part both performance engines
-// (testrunner/jmeter.js, testrunner/k6.js) share once each has written its own
-// plan to disk. Spawned without a shell, every output line streamed to the
-// caller's log, and a wall-clock cap that stops it.
+// Runs one load-tool process (k6, from testrunner/k6.js) to completion, and
+// stops one early (routes/performance.js, on Stop). Spawned without a shell,
+// every output line streamed to the caller's log, and a wall-clock cap that
+// stops it.
 
 const { spawn } = require('child_process');
 
-// How long a stopped process gets to write its partial results (JMeter's .jtl,
-// k6's summary and dashboard) before it is killed outright. Long enough for
+// How long a stopped process gets to write its partial results (k6's summary
+// and dashboard) before it is killed outright. Long enough for
 // that, short enough that a tool ignoring the signal stops generating load.
 const KILL_GRACE_MS = 10_000;
 

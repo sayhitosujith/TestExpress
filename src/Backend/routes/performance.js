@@ -1,15 +1,13 @@
 'use strict';
 
-// Performance testing for TestExpress: one run lifecycle (start, poll, stop,
-// report) over two interchangeable engines, JMeter and k6. Each engine module
-// (testrunner/jmeter.js, testrunner/k6.js) exposes the same preflight()/run()
-// pair, and a run names the one it wants (Strategy); see testrunner/jmeter.js
-// for why this is a batch-job runner rather than a session, unlike
-// testrunner.js and mobile.js. Mounted at /api/performance, and at the old
-// /api/jmeter path for a frontend deployed before the rename.
+// Performance testing for TestExpress: the run lifecycle (start, poll, stop,
+// report) around Grafana k6 (testrunner/k6.js). A batch job rather than a
+// session like testrunner.js and mobile.js: a load test is one long process
+// whose result only exists once it ends, so the client starts it and polls.
+// Mounted at /api/performance.
 //
 // Gated to any signed-in account whose plan carries the "performance"
-// capability (Enterprise and up — see paymentOptions.json), enforced with
+// capability (Pro and up — see paymentOptions.json), enforced with
 // requirePlan the same way src/api/corporate.js's routes are: the browser's
 // own check in src/plans.js is what draws the pricing page, this is what
 // actually refuses the request, because a client that could name its own
@@ -25,9 +23,8 @@
 // one account from doing real damage even within that. A target allow-list
 // and per-account rate limiting are the next real controls if this needs
 // tightening further — see the comment on `normalisePlan` in
-// testrunner/loadPlan.js for the baseline guard already in place. Both
-// engines share these caps and that guard: the plan is validated once, before
-// an engine is involved.
+// testrunner/loadPlan.js for the baseline guard already in place. The plan is
+// validated there, before k6 is involved.
 
 const crypto = require('crypto');
 const fs = require('fs');
@@ -39,12 +36,7 @@ const { authenticate } = require('../requireRole');
 const { requirePlan } = require('../requirePlan');
 const loadPlan = require('../testrunner/loadPlan');
 const { stopProcess } = require('../testrunner/loadProcess');
-
-/** The engines a run may name, by id. The first is the default. */
-const ENGINES = {
-  jmeter: require('../testrunner/jmeter'),
-  k6: require('../testrunner/k6'),
-};
+const engine = require('../testrunner/k6');
 
 // Mounted once and reused on every route below rather than re-created per
 // route: same middleware instance, same capability id, one place to change
@@ -58,9 +50,8 @@ const router = express.Router();
 // bottom deliberately has neither — see the comment there for why.
 
 // Uploaded CSVs for {{colName}} data sets. Named by a fresh id rather than
-// the upload's own filename, matching mobile.js's APK upload — the point is
-// the same: a crafted name in the upload must not be able to steer where it
-// lands on disk.
+// the upload's own filename: a crafted name in the upload must not be able to
+// steer where it lands on disk.
 const DATA_SET_DIR = path.join(os.tmpdir(), 'testexpress-perf-datasets');
 const uploadCsv = multer({
   storage: multer.diskStorage({
@@ -151,11 +142,10 @@ function publicRun(run) {
  * Runs a plan end to end and updates `run` in place as it goes.
  *
  * Not awaited by the route that starts it: the route answers as soon as the
- * run exists, and the client polls GET /runs/:id the same way the other two
- * engines' clients poll for step results — see the module comment for why
- * this can't be a synchronous request/response like a single recorded step.
+ * run exists, and the client polls GET /runs/:id — see the module comment for
+ * why this can't be a synchronous request/response like a single recorded step.
  */
-async function execute(run, engine, pre) {
+async function execute(run, pre) {
   try {
     await fs.promises.mkdir(run.dir, { recursive: true });
     const { code, signal, timedOut, summary, reportDir } = await engine.run({
@@ -201,17 +191,14 @@ async function execute(run, engine, pre) {
 // ---- routes ----------------------------------------------------------
 
 router.get('/capabilities', authenticate, requirePerformancePlan, (req, res) => {
-  const engines = {};
-  for (const [id, engine] of Object.entries(ENGINES)) {
-    const pre = engine.preflight();
-    engines[id] = { label: engine.label, available: pre.canRun, reason: pre.canRun ? undefined : pre.missing.join(' ') };
-  }
-  const usable = Object.values(engines).filter((e) => e.available);
+  const pre = engine.preflight();
+  const reason = pre.canRun ? undefined : pre.missing.join(' ');
   res.json({
-    // Kept for a client that predates the engine picker: true when any engine can run.
-    available: usable.length > 0,
-    reason: usable.length ? undefined : Object.values(engines).map((e) => e.reason).join(' '),
-    engines,
+    available: pre.canRun,
+    reason,
+    // For a frontend deployed before JMeter was removed: its picker reads this,
+    // and opens on the first engine listed as available.
+    engines: { k6: { label: engine.label, available: pre.canRun, reason } },
     limits: {
       maxThreads: loadPlan.MAX_THREADS,
       maxLoops: loadPlan.MAX_LOOPS,
@@ -268,15 +255,10 @@ router.get('/runs', authenticate, requirePerformancePlan, (req, res) => {
   res.json({ runs: list });
 });
 
+// `engine` in the body is ignored: every run is k6. A frontend from before
+// JMeter was removed may still ask for "jmeter", and running its plan on k6
+// answers it in the same shape, which beats refusing it.
 router.post('/runs', authenticate, requirePerformancePlan, (req, res) => {
-  // No engine named is JMeter: the only engine there was before k6, so an
-  // older client's request means what it always did.
-  const engineId = req.body?.engine || 'jmeter';
-  const engine = Object.hasOwn(ENGINES, engineId) ? ENGINES[engineId] : null;
-  if (!engine) {
-    res.status(400).json({ error: `Unknown engine "${engineId}". Use one of: ${Object.keys(ENGINES).join(', ')}.` });
-    return;
-  }
   const pre = engine.preflight();
   if (!pre.canRun) {
     res.status(501).json({ error: pre.missing.join(' ') });
@@ -307,7 +289,7 @@ router.post('/runs', authenticate, requirePerformancePlan, (req, res) => {
   const id = crypto.randomUUID();
   const run = {
     id,
-    engine: engineId,
+    engine: 'k6',
     plan,
     status: 'running',
     startedAt: Date.now(),
@@ -321,7 +303,7 @@ router.post('/runs', authenticate, requirePerformancePlan, (req, res) => {
     cancelRequested: false,
   };
   runs.set(id, run);
-  execute(run, engine, pre); // not awaited — the client polls GET /runs/:id
+  execute(run, pre); // not awaited — the client polls GET /runs/:id
 
   res.json(publicRun(run));
 });
@@ -351,14 +333,11 @@ router.delete('/runs/:id', authenticate, requirePerformancePlan, (req, res) => {
 // Deliberately not behind `authenticate`, unlike every other route here — and
 // not just because a browser navigation can't carry the bearer header the
 // rest of the API needs (true, but solvable with a query-string token). The
-// real reason is that the report is not one request: JMeter's dashboard is
-// index.html plus its own CSS/JS/image assets (k6's is one self-contained
-// index.html, served the same way), each fetched by the browser as
-// a separate, ordinary <link>/<script>/<img> request that has no way to carry
-// a token at all, query string or otherwise. Making every one of those
-// authenticate would mean rewriting JMeter's own generated HTML to thread a
-// token through every asset reference — fragile, and more code than the
-// report is worth protecting further.
+// real reason is that a report is opened as a page: k6's dashboard is one
+// self-contained index.html today, but anything a report page fetches on its
+// own (a font, an image) goes out as an ordinary request that cannot carry a
+// token, and threading one through generated HTML is fragile and more code
+// than the report is worth protecting further.
 //
 // What protects it instead is the same thing that already protects
 // /api/checkout (see routes/checkout.js): a 122-bit random id
@@ -378,13 +357,9 @@ router.get(/^\/runs\/([^/]+)\/report(\/.*)?$/, (req, res) => {
     res.status(404).json({ error: 'No report for this run.' });
     return;
   }
-  // The bare .../report path (no trailing slash) is where the report URL
-  // used to point, and it looks like it works — index.html loads — but every
-  // relative asset reference inside it (content/*.css, sbadmin2-*/*.js) then
-  // resolves against .../runs/<id>/ instead of .../runs/<id>/report/, one
-  // level too high, and every one of them 404s. Redirecting to add the slash
-  // fixes it the same way a static file server redirects a directory request
-  // without one — the browser then resolves those relative paths correctly.
+  // The bare .../report path gets a trailing slash, the way a static file
+  // server treats a directory, so any relative reference inside the report
+  // resolves against .../report/ rather than one level too high.
   if (req.params[1] === undefined) {
     res.redirect(302, `${req.originalUrl}/`);
     return;
@@ -392,8 +367,8 @@ router.get(/^\/runs\/([^/]+)\/report(\/.*)?$/, (req, res) => {
   const rel = (req.params[1] || '/index.html').replace(/^\/+/, '') || 'index.html';
   const root = path.resolve(run.reportDir);
   const full = path.resolve(root, rel);
-  // The report dir's own files only: `rel` comes from the URL, and JMeter's
-  // dashboard has no reason to ever reference anything outside it, nor k6's.
+  // The report dir's own files only: `rel` comes from the URL, and the report
+  // has no reason to ever reference anything outside it.
   if (full !== root && !full.startsWith(root + path.sep)) {
     res.status(400).json({ error: 'Bad path.' });
     return;

@@ -24,7 +24,8 @@
       "data",
       "schedule",
       "cicd",
-      "extent"
+      "extent",
+      "performance"
     ],
     "price": 2499,
     "currency": "INR",
@@ -38,8 +39,7 @@
     "adds": [
       "android",
       "apitokens",
-      "apitesting",
-      "performance"
+      "apitesting"
     ],
     "price": 4999,
     "currency": "INR",

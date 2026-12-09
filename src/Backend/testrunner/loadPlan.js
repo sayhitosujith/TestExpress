@@ -1,24 +1,23 @@
 'use strict';
 
-// The load-test plan both performance engines run (testrunner/jmeter.js and
-// testrunner/k6.js): the caps, the CSV data sets, and the validation that turns
-// the UI's no-code load profile into a normalised plan.
+// The load-test plan the performance engine (testrunner/k6.js) runs: the caps,
+// the CSV data sets, and the validation that turns the UI's no-code load
+// profile into a normalised plan.
 //
-// Kept apart from either engine because none of it is engine-specific: a
-// target that is a private address, or a thread count over the cap, is refused
-// the same way whichever tool will generate the load. Each engine only decides
-// how to render the normalised plan (a .jmx, a k6 script).
+// Kept apart from k6.js because none of it is about k6: a target that is a
+// private address, or a thread count over the cap, is a policy refusal that
+// holds whichever tool generates the load. k6.js only decides how to run it.
 //
 // Placeholders: with a data set attached, `{{col}}` in the caller's text
-// becomes `${col}` in the normalised plan. JMeter reads that natively as a
-// variable; k6.js substitutes it from the current CSV row at run time. Without
-// a data set the text stays `{{col}}` and is sent as typed.
+// becomes `${col}` in the normalised plan, which k6.js substitutes from the
+// current CSV row at run time. Without a data set the text stays `{{col}}` and
+// is sent as typed.
 
 const MAX_THREADS = 50;
 const MAX_LOOPS = 200;
 const MAX_RAMP_UP_SECONDS = 300;
-// Each target gets its own thread group (JMeter) or scenario (k6) running at
-// the full thread count concurrently with every other one — ten targets at fifty threads is
+// Each target gets its own k6 scenario running at the full thread (VU) count
+// concurrently with every other one — ten targets at fifty threads is
 // already five hundred concurrent requests, which is plenty for what this
 // feature is for (see normalisePlan on the caps).
 const MAX_TARGETS = 10;
@@ -201,7 +200,7 @@ function normaliseTarget(input, index, sharedHeaders, sharedBody, hasDataSet, ba
 
 /**
  * Validates and normalises a load-test request from the UI: one or more
- * target URLs, each run as its own thread group / scenario so they generate load
+ * target URLs, each run as its own k6 scenario so they generate load
  * concurrently rather than one after another, sharing one thread/ramp-up/loop
  * profile and one set of headers/body.
  *
@@ -250,11 +249,11 @@ function normalisePlan(input = {}, dataSet = null) {
       : [];
   const sharedBody = tpl(String(input.body || ''));
 
-  // Optional: HTTP Basic/Digest credentials, shared across every target the
-  // same way headers and the body are. A username with no password is kept
-  // as an empty password rather than rejected — some services genuinely use
-  // one — but no username means no auth at all, since a password alone is
-  // not a credential either engine can send.
+  // Optional: HTTP Basic credentials, shared across every target the same way
+  // headers and the body are. A username with no password is kept as an empty
+  // password rather than rejected — some services genuinely use one — but no
+  // username means no auth at all, since a password alone is not a credential
+  // Basic auth can send.
   const username = tpl(String(input.username || '').trim());
   const password = tpl(String(input.password || ''));
   const auth = username ? { username, password } : null;

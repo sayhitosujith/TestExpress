@@ -576,10 +576,10 @@ function Welcome() {
     return range ? `v${range.replace(/^[^\d]*/, "")}` : undefined;
   };
 
-  // JMeter is a downloaded binary (see the Dockerfile's JMETER_VERSION build
-  // arg), not an npm dependency, so versionOf can't read it -- this constant
-  // is the one other place that number has to be kept in step by hand.
-  const JMETER_VERSION = "v5.6.3";
+  // k6 is a downloaded binary (see the Dockerfile's K6_VERSION build arg), not
+  // an npm dependency, so versionOf can't read it -- this constant is the one
+  // other place that number has to be kept in step by hand.
+  const K6_VERSION = "v2.0.0";
 
   // Named because they are what the product is genuinely built on, and each is
   // visible in the UI. No logos: hotlinking third-party marks from image search
@@ -595,7 +595,7 @@ function Welcome() {
     { name: "Playwright",           role: "Real-browser engine and export format", version: versionOf("playwright") },
     { name: "Mobilewright",         role: "Android & iOS device automation",        version: versionOf("mobilewright") },
     { name: "API Automation",       role: "Request, response and contract checks", isNew: true },
-    { name: "Performance Testing",  role: "Load testing with JMeter",              version: JMETER_VERSION, isNew: true },
+    { name: "Performance Testing",  role: "Load testing with k6",                  version: K6_VERSION, isNew: true },
     { name: "Security Testing",     role: "Vulnerability and penetration checks",  isNew: true },
     { name: "DB Testing",           role: "Data integrity and query validation",   version: versionOf("pg"), isNew: true },
   ];

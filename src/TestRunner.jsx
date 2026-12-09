@@ -103,7 +103,7 @@ import { BROWSERS, PROVIDERS, TRIGGERS, secretEnv, toPipeline } from "./testrunn
 // The downloadable run report — an Extent-style dashboard in one self-contained
 // HTML file. See ./testrunner/reportDoc.
 import { toReportHtml } from "./testrunner/reportDoc";
-// Load testing (JMeter or k6). Its own file and its own modal component, not a
+// Load testing (k6). Its own file and its own modal component, not a
 // fourth branch of the step-by-step engine picker above: a load test is a
 // batch job the server runs to completion and reports on, not a session this
 // component steps through one recorded action at a time. See its own file for
@@ -4910,7 +4910,7 @@ export default function TestRunner() {
   const [testData, setTestData] = useState(loadTestData);
   const [dataOpen, setDataOpen] = useState(false); // the test data editor
   const [cicdOpen, setCicdOpen] = useState(false); // the CI pipeline generator
-  const [perfOpen, setPerfOpen] = useState(false); // the performance-testing panel (JMeter / k6)
+  const [perfOpen, setPerfOpen] = useState(false); // the performance-testing panel (k6)
 
   // How many tests are red as of their last run. On the Reports button itself,
   // because a badge you have to open a modal to see is a badge that tells you
@@ -6367,7 +6367,7 @@ export default function TestRunner() {
                   key: "performance",
                   label: "Performance",
                   icon: <Icon size={15}><path d="M3 17l6-6 4 4 8-8" /><path d="M17 7h4v4" /></Icon>,
-                  hint: "Load-test URLs with JMeter or k6: users, ramp-up and iterations, no code",
+                  hint: "Load-test URLs with k6: virtual users, ramp-up and iterations, no code",
                   onClick: () => setPerfOpen(true),
                 },
               ],

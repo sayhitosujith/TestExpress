@@ -1,24 +1,22 @@
 'use strict';
 
-// The k6 performance engine: the same normalised plan JMeter runs (see
-// testrunner/loadPlan.js), executed by Grafana k6 instead. Same contract as
-// testrunner/jmeter.js -- preflight(), run() -- so routes/performance.js picks
-// one per run without knowing which it holds (Strategy).
+// The performance engine: runs the normalised plan (testrunner/loadPlan.js)
+// with Grafana k6. routes/performance.js calls preflight() to see whether k6
+// is installed and run() to execute a plan.
 //
-// How the plan maps onto k6, kept equivalent to the JMeter rendering so the two
-// engines' numbers are comparable:
-//   * each target is its own scenario (JMeter: its own thread group), all
-//     starting together, each with `threads` VUs running `loops` iterations
-//     (the per-vu-iterations executor);
-//   * ramp-up staggers each VU's first iteration across rampUpSeconds, which
-//     is what JMeter's ramp time does to its threads;
+// How the plan maps onto k6:
+//   * each target is its own scenario, all starting together, each with
+//     `threads` VUs running `loops` iterations (the per-vu-iterations
+//     executor);
+//   * ramp-up staggers each VU's first iteration evenly across rampUpSeconds,
+//     rather than ramping a stage, because the plan fixes iterations per VU
+//     and a ramping executor fixes duration instead;
 //   * every scenario is tagged with its target index, and a no-op threshold on
 //     each tagged metric makes k6 report it separately -- that is what fills
 //     the per-request breakdown.
 //
-// One known difference: both engines count redirect hops as samples, but not
-// the same way (JMeter adds the parent sample too), so a redirecting URL shows
-// different sample counts for the same load. Latency figures are comparable.
+// Redirect hops are requests of their own in k6's counts, so a redirecting URL
+// shows more samples than iterations.
 //
 // The script itself is a fixed string. The caller's plan reaches it only as
 // data (plan.json, rows.json, read with open()), never spliced into code, so
@@ -35,8 +33,8 @@ const { parseCsv } = require('./loadPlan');
 /**
  * Locate a k6 binary: K6_PATH, then the usual install locations, then PATH.
  *
- * k6 is one static Go binary with no runtime to find, unlike JMeter's JVM, so
- * a path that exists is a path that runs.
+ * k6 is one static Go binary with no runtime to find, so a path that exists
+ * is a path that runs.
  *
  * @returns {string|null} an executable path, or the bare name when only PATH has it.
  */
@@ -59,8 +57,10 @@ function findK6() {
 }
 
 /**
- * Can this machine run a k6 load test? Same shape as jmeter.preflight(), so
- * the route reports a missing install as a disabled engine with setup steps.
+ * Can this machine run a k6 load test?
+ *
+ * @returns {{canRun: boolean, k6: string|null, missing: string[]}} `missing`
+ *   holds the install steps the UI shows instead of the form.
  */
 function preflight() {
   const k6 = findK6();
@@ -151,7 +151,7 @@ function writeRunFiles(dir, plan, timeoutMs) {
     auth: plan.auth,
     hasData: !!plan.dataSet,
     // A backstop past the route's own timeout, which is what normally stops an
-    // overrunning run (the same way it stops JMeter).
+    // overrunning run.
     maxDuration: `${Math.ceil(timeoutMs / 1000) + 60}s`,
   };
   fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(runPlan), 'utf8');
@@ -165,8 +165,8 @@ function writeRunFiles(dir, plan, timeoutMs) {
 // ---- results ----------------------------------------------------------------
 
 /**
- * Turns k6's end-of-test data into the same {overall, samplers} shape
- * jmeter.readSummary() returns, so the UI draws either engine's result alike.
+ * Turns k6's end-of-test data into the {overall, samplers} summary the UI
+ * draws: one row for the whole run, one per target.
  *
  * @param {string} dir the run directory holding summary.json.
  * @param {object} plan the normalised plan, for each target's label.
@@ -210,8 +210,14 @@ function readSummary(dir, plan) {
 // ---- running ------------------------------------------------------------------
 
 /**
- * The engine contract (see jmeter.run): runs the plan with k6 and reports how
- * it ended, the summary, and the folder holding k6's HTML report.
+ * Runs the plan with k6 and reports how it ended, the summary, and the folder
+ * holding k6's HTML report.
+ *
+ * @param {{pre: object, dir: string, plan: object, timeoutMs: number,
+ *   onLog: (line: string) => void, onSpawn?: Function}} opts `pre` is
+ *   preflight()'s answer; `dir` an empty folder this run owns.
+ * @returns {Promise<{code: number|null, signal: string|null, timedOut: boolean,
+ *   summary: object|null, reportDir: string|null}>}
  *
  * The report is k6's own web dashboard, exported to one self-contained HTML
  * file when the test ends. Its live server is turned off (port -1): two runs
