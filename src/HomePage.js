@@ -501,7 +501,8 @@ function Welcome() {
     { Icon: IconRecord,  label: "Record & Replay",     note: "Clicks and typing become steps" },
     { Icon: IconHeal,    label: "Self-Healing",        note: "Repairs a moved locator" },
     { Icon: IconBrowser, label: "Real Browsers",       note: "Chromium, Firefox, WebKit" },
-    { Icon: IconMobile,  label: "Android Apps",        note: "Native, over Mobilewright" },
+    { Icon: IconMobile,  label: "Mobile Apps",         note: "Android & iOS, over Mobilewright" },
+    { Icon: IconChart,   label: "Load Testing",        note: "Virtual users and ramp-up, on k6" },
     { Icon: IconData,    label: "Data Sets",           note: "{{email}} instead of literals" },
     { Icon: IconClock,   label: "Scheduled Runs",      note: "Every 15m, hourly or daily" },
     { Icon: IconCode,    label: "Playwright Export",   note: "A spec you can commit" },
@@ -521,8 +522,8 @@ function Welcome() {
   // can verify in the engine and device pickers.
   const facts = [
     { Icon: IconBrowser, number: "3",   label: "Browser Engines", sub: "Blink, Gecko, WebKit", color: "#34d399", bg: "rgba(16,185,129,0.14)" },
-    { Icon: IconMobile,  number: "3",   label: "Mobile Platforms", sub: "Android & iOS",      color: "#60a5fa", bg: "rgba(59,130,246,0.16)" },
-    { Icon: IconCode,    number: null,  label: "Code Export",     sub: "Playwright specs",     color: "#fbbf24", bg: "rgba(245,158,11,0.16)" },
+    { Icon: IconMobile,  number: "2",   label: "Mobile Platforms", sub: "Android & iOS",      color: "#60a5fa", bg: "rgba(59,130,246,0.16)" },
+    { Icon: IconCode,    number: null,  label: "Code Export",     sub: "Playwright & Mobilewright specs",color: "#fbbf24", bg: "rgba(245,158,11,0.16)" },
     { Icon: IconShield,  number: null,  label: "No Code Needed",  sub: "Record, don't write",  color: "#a78bfa", bg: "rgba(139,92,246,0.18)" },
   ];
 
@@ -550,12 +551,12 @@ function Welcome() {
       limit: "Needs the backend running with Playwright browsers installed.",
     },
     {
-      name: "Android",
-      tag: "Native apps",
+      name: "Mobile",
+      tag: "Android & iOS",
       Icon: IconMobile,
       blurb:
-        "Records against a real device or emulator through Mobilewright. Taps and typing are captured the same way, and the same step list replays them.",
-      limit: "Needs adb and a connected device or emulator; iOS needs a Mac.",
+        "Records a native app on a real device, emulator or simulator through Mobilewright. Taps, typing and swipes become the same step list, which replays there and exports as a Mobilewright spec.",
+      limit: "Android needs adb and a device or emulator; iOS needs the backend on a Mac.",
     },
   ];
 
@@ -564,7 +565,7 @@ function Welcome() {
   const workflow = [
     { n: "01", title: "Record", body: "Open a page and use it. Every click, keystroke and navigation becomes a step you can read and reorder." },
     { n: "02", title: "Organise", body: "File the recording under a project and suite, tag it, and point its values at a data set so it is not pinned to one login." },
-    { n: "03", title: "Replay", body: "Run it in the browser you are sitting in, in a real Chromium, Firefox or WebKit, or on an Android device — same steps, your choice of engine." },
+    { n: "03", title: "Replay", body: "Run it in the browser you are sitting in, in a real Chromium, Firefox or WebKit, or on an Android or iOS device through Mobilewright — same steps, your choice of engine." },
     { n: "04", title: "Report", body: "Read the run: which step failed, how long it took, a screenshot of the moment it broke, and whether a locator had to heal itself." },
   ];
 
@@ -586,7 +587,7 @@ function Welcome() {
   // is how a landing page ends up showing the wrong company's logo.
   //
   // A version is shown only where the label and the number genuinely refer to
-  // the same thing. Mobilewright is the engine itself; DB Testing shows the
+  // the same thing. Mobilewright and k6 are the engines themselves; DB Testing shows the
   // client library actually driving it (pg) rather than a server version this
   // codebase has no way to know. API Automation and Security Testing have no
   // pinned dependency of their own at all, so they carry the "New" flag
@@ -595,7 +596,7 @@ function Welcome() {
     { name: "Playwright",           role: "Real-browser engine and export format", version: versionOf("playwright") },
     { name: "Mobilewright",         role: "Android & iOS device automation",        version: versionOf("mobilewright") },
     { name: "API Automation",       role: "Request, response and contract checks", isNew: true },
-    { name: "Performance Testing",  role: "Load testing with k6",                  version: K6_VERSION, isNew: true },
+    { name: "k6",                   role: "Performance and load testing",          version: K6_VERSION, isNew: true },
     { name: "Security Testing",     role: "Vulnerability and penetration checks",  isNew: true },
     { name: "DB Testing",           role: "Data integrity and query validation",   version: versionOf("pg"), isNew: true },
   ];
@@ -618,8 +619,12 @@ function Welcome() {
       a: "Yes, on the real-browser engine: it drives Playwright on the backend and streams the view back, so any URL on any origin works. The zero-setup in-page engine is confined to this origin — the same-origin policy stops it reading a frame it does not own.",
     },
     {
-      q: "What does the Android side need?",
-      a: "adb and a device or emulator; Mobilewright, the engine, ships with TestExpress and needs no server of its own. If no device is attached, the recorder says so and offers to boot an emulator for you rather than handing you the commands. iOS devices and simulators need the backend running on a Mac.",
+      q: "What does mobile testing need?",
+      a: "For Android, adb and a device or emulator; Mobilewright, the engine, ships with TestExpress and needs no server of its own. If no device is attached, the recorder says so and offers to boot an emulator for you rather than handing you the commands, and it installs an APK you pick straight onto the device. iOS devices and simulators need the backend running on a Mac.",
+    },
+    {
+      q: "Can it load-test my site or API?",
+      a: "Yes, on Pro and above, with k6 on the backend. Give it up to 10 URLs, the virtual users, a ramp-up and the iterations, and every URL is put under load at once; the result is response times, error rates and throughput per URL, plus k6's full HTML report. It is capped on purpose — 50 virtual users, 200 iterations and five minutes a run — and it refuses private and loopback addresses. A test bigger than that belongs on a dedicated load-testing setup.",
     },
     {
       q: "What happens when the app's markup changes?",
@@ -1016,8 +1021,9 @@ function Welcome() {
               gaps between words. */}
           <p className="mt-10 max-w-xl mx-auto text-left sm:text-justify text-[16px] leading-relaxed text-[#334155]">
             {branding.name} records a test while you use your app, replays it in a real browser or on a real
-            Android device, and exports it as a Playwright spec whenever you want the code. Our focus is on
-            tests that a whole QA team can build, read and keep running.
+            Android or iOS device through Mobilewright, and exports it as a Playwright or Mobilewright spec
+            whenever you want the code. When the question is how it holds up under load, k6 answers it. Our
+            focus is on tests that a whole QA team can build, read and keep running.
           </p>
 
           <div className="mt-9 text-center">
@@ -1265,7 +1271,8 @@ function Welcome() {
           </h2>
           <p className="mt-4 text-[#475569] text-[15px] leading-relaxed max-w-xl mx-auto">
             Open a page, use it once, and press save. Everything else on this page — the real browsers, the Android
-            device, the Playwright export — is something you reach for afterwards, from the same recording.
+            and iOS devices, the Playwright and Mobilewright export — is something you reach for afterwards,
+            from the same recording.
           </p>
           <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
             <button
@@ -1311,7 +1318,7 @@ function Welcome() {
             // Plain text: these columns list what the product does; the header
             // and the calls to action are what take you into the app.
             { title: "Product", items: ["Open the recorder", "Sign in", "Create account", "Your profile"] },
-            { title: "Engines", items: ["Playwright", "Chromium · Firefox · WebKit", "Mobilewright", "Extent Reports"] },
+            { title: "Engines", items: ["Playwright", "Chromium · Firefox · WebKit", "Mobilewright", "k6", "Extent Reports"] },
             { title: "Capabilities", items: ["Self-healing locators", "Named data sets", "Scheduled runs", "Playwright export"] },
           ].map(({ title, items }) => (
             <div key={title}>
