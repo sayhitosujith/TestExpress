@@ -1,11 +1,13 @@
 // Local SQLite store for all user actions (audit log).
 // Uses Node's built-in SQLite (node:sqlite, Node >= 22.5) — no external DB or deps.
 const { DatabaseSync } = require('node:sqlite');
+const { randomUUID } = require('crypto');
 const path = require('path');
 
 const db = new DatabaseSync(path.join(__dirname, 'actions.db'));
 
-db.exec(`
+// Named so the in-memory copy summariseEvents builds has exactly this shape.
+const ACTION_LOGS_DDL = `
   CREATE TABLE IF NOT EXISTS action_logs (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     action         TEXT NOT NULL,
@@ -15,7 +17,16 @@ db.exec(`
     payload        TEXT,
     created_at     TEXT DEFAULT (datetime('now'))
   );
-`);
+`;
+db.exec(ACTION_LOGS_DDL);
+
+// A random id minted the first time this file is created. Row ids restart at 1
+// in every new actions.db (a fresh laptop, every Render deploy), so anything
+// copying rows elsewhere needs this to tell one log's row 1 from another's.
+db.exec(`CREATE TABLE IF NOT EXISTS log_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+db.prepare(`INSERT OR IGNORE INTO log_meta (key, value) VALUES ('log_id', ?)`).run(randomUUID());
+/** Identifies this particular audit log file; stable for its lifetime. */
+const LOG_ID = db.prepare(`SELECT value FROM log_meta WHERE key = 'log_id'`).get().value;
 
 function logAction({ action, appointmentId, patientName, phone, payload }) {
   const info = db
@@ -92,18 +103,20 @@ const windowDays = (days) => {
  *
  * Timestamps are UTC, because created_at is written with datetime('now').
  *
- * @param {{days?: number}} [options] the window, 1–365 days, default 30.
+ * @param {{days?: number, source?: DatabaseSync}} [options] the window, 1–365
+ *   days, default 30; and the database whose action_logs to read, default the
+ *   local log (summariseEvents passes an in-memory copy of the online rows).
  * @returns {{days: number, visits: number, ctaClicks: number,
  *   visitsWithCta: number, daily: object[], ctas: object[],
  *   sections: object[], countries: {country: string|null, visits: number}[]}}
  *   the summary.
  */
-function homePageSummary({ days } = {}) {
+function homePageSummary({ days, source = db } = {}) {
   const span = windowDays(days);
   const since = `-${span} days`;
 
-  const one = (sql, ...params) => db.prepare(sql).get(...params);
-  const many = (sql, ...params) => db.prepare(sql).all(...params);
+  const one = (sql, ...params) => source.prepare(sql).get(...params);
+  const many = (sql, ...params) => source.prepare(sql).all(...params);
 
   const visits = one(
     `SELECT COUNT(*) AS n FROM action_logs
@@ -182,4 +195,63 @@ function homePageSummary({ days } = {}) {
   };
 }
 
-module.exports = { db, logAction, listActions, homePageSummary, HOMEPAGE_VIEW };
+// SQLite's datetime('now') writes "YYYY-MM-DD HH:MM:SS" in UTC, and the window
+// comparisons above are string comparisons against that form. Rows mirrored
+// from a live request carry an ISO string instead, so they are brought to the
+// same form before they are counted.
+const SQLITE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/;
+const toSqliteTime = (value) => {
+  if (SQLITE_TIME.test(String(value))) return value;
+  const t = new Date(value);
+  return Number.isNaN(t.getTime()) ? null : t.toISOString().slice(0, 19).replace('T', ' ');
+};
+
+/**
+ * The same summary as homePageSummary, over events that are not in the local
+ * log — the online copy of every instance's landing-page events.
+ *
+ * Loaded into a throwaway in-memory action_logs table rather than aggregated a
+ * second way, so there is still exactly one piece of SQL that decides what a
+ * visit or a click is.
+ *
+ * Events are de-duplicated on (row id, action, payload): the online copy can
+ * hold one event twice under an old and a new key, and the payload carries a
+ * random per-visit id, so two different events never share all three.
+ *
+ * @param {object[]} events mirrored events: {id, action, created_at, payload}.
+ * @param {{days?: number}} [options] the window, as for homePageSummary.
+ * @returns {object} the summary, in homePageSummary's shape.
+ */
+function summariseEvents(events, { days } = {}) {
+  const mem = new DatabaseSync(':memory:');
+  try {
+    mem.exec(ACTION_LOGS_DDL);
+    const insert = mem.prepare(
+      `INSERT INTO action_logs (action, payload, created_at) VALUES (?, ?, ?)`,
+    );
+    const seen = new Set();
+    mem.exec('BEGIN');
+    for (const e of events || []) {
+      const payload = e && e.payload ? JSON.stringify(e.payload) : null;
+      const at = e && toSqliteTime(e.created_at);
+      const dedupe = `${e && e.id}|${e && e.action}|${payload}`;
+      if (!e || !e.action || !at || seen.has(dedupe)) continue;
+      seen.add(dedupe);
+      insert.run(e.action, payload, at);
+    }
+    mem.exec('COMMIT');
+    return homePageSummary({ days, source: mem });
+  } finally {
+    mem.close();
+  }
+}
+
+module.exports = {
+  db,
+  logAction,
+  listActions,
+  homePageSummary,
+  summariseEvents,
+  HOMEPAGE_VIEW,
+  LOG_ID,
+};

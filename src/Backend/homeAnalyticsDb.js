@@ -1,25 +1,21 @@
-// The landing page's own events, mirrored into the online database.
+// The landing page's own events, copied into the online database.
 //
-// They are already written to the local SQLite audit log (actionsDb), and that
-// stays the one the panel reads: the summary is a piece of SQL there that
-// nobody should have to write twice, and two aggregations of the same rows
-// would eventually disagree. What SQLite cannot do is survive the machine — the
-// file sits beside the backend, so a redeploy, a new laptop or a second
-// instance each start from zero.
-//
-// So this is a mirror, not a second source of truth: every event that lands is
-// copied across, and `backfill` carries over whatever the local log already
-// holds. The copy is what you would restore from, and what a second instance
-// can be pointed at.
+// Every instance writes them to its local SQLite audit log (actionsDb), but that
+// file does not survive the machine: each Render deploy and each new laptop
+// starts from zero. The online copy collects every instance's events, so it is
+// what the panel summarises whenever it is configured (see summariseEvents in
+// actionsDb, which runs the same SQL over it). The local log is the fallback.
 const { createCollectionStore } = require('./collectionStore');
+const { LOG_ID } = require('./actionsDb');
 
 const store = createCollectionStore({
   table: 'homepage_events',
   keyColumn: 'event_key',
-  // The local row id, prefixed. Not the bare id: this table is a mirror of one
-  // particular log, and a bare integer key would silently merge two instances'
-  // logs into one on the first collision.
-  keyOf: (e) => (e && e.id != null ? `local-${e.id}` : ''),
+  // The local row id, qualified by which log it came from. Row ids restart at 1
+  // in every new actions.db, so the id alone let one instance's events
+  // overwrite another's. Rows stored before this change keep their old
+  // `local-<id>` keys; summariseEvents collapses any event held under both.
+  keyOf: (e) => (e && e.id != null ? `${LOG_ID}-${e.id}` : ''),
   keyHint: 'must have an id',
   indexes: ['action', 'visit_id'],
   columns: [
@@ -59,7 +55,7 @@ async function mirror(row) {
 /**
  * Copies the local log's landing-page events across.
  *
- * Upserts keyed on the local row id, so running it twice copies nothing twice —
+ * Upserts keyed on this log's id and the row id, so running it twice copies nothing twice —
  * which is what makes it safe to offer as a button rather than as a one-off
  * migration somebody has to be told about.
  *
@@ -77,6 +73,19 @@ async function backfill(rows) {
   return { mirrored: saved.length, skipped: events.length - saved.length };
 }
 
+// Far above today's volume. A ceiling rather than none, so a table that grew
+// unexpectedly slows the panel down instead of exhausting the backend's memory.
+const EVENT_LIMIT = 200000;
+
+/**
+ * Every landing-page event in the online copy, from every instance.
+ *
+ * @returns {Promise<object[]>} the stored events, as mirrored.
+ */
+async function events() {
+  return store.list({ limit: EVENT_LIMIT });
+}
+
 /** How much is over there, so the panel can say whether the mirror is current. */
 async function status() {
   if (!store.isConfigured()) return { configured: false, events: 0 };
@@ -88,4 +97,4 @@ async function status() {
   }
 }
 
-module.exports = { mirror, backfill, status, HOMEPAGE_ACTIONS, store };
+module.exports = { mirror, backfill, events, status, HOMEPAGE_ACTIONS, store };

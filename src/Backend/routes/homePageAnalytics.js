@@ -9,13 +9,10 @@
 //
 // Not on routes/admin.js either, for two reasons: that router is about accounts
 // and this is not one, and it opens with requireConfig, which refuses every
-// call until DATABASE_URL is set. This reads the local SQLite audit log, which
-// needs no such configuration.
+// call until DATABASE_URL is set. This falls back to the local SQLite audit
+// log, which needs no such configuration.
 const express = require('express');
-const { homePageSummary, listActions } = require('../actionsDb');
-// Where the events are mirrored to. The summary above still comes from the
-// local log — that SQL is the one place the aggregation lives, and a second
-// implementation reading Postgres would eventually disagree with it.
+const { homePageSummary, summariseEvents, listActions } = require('../actionsDb');
 const homeAnalytics = require('../homeAnalyticsDb');
 const { authenticate, requireRole } = require('../requireRole');
 const { PRIVILEGED_ROLES } = require('../accounts');
@@ -27,9 +24,24 @@ const router = express.Router();
 router.use(authenticate, requireRole(...PRIVILEGED_ROLES));
 
 // GET /api/homepage-analytics?days=30
-router.get('/', (req, res) => {
+//
+// From the online copy when there is one: it holds every instance's events,
+// where the local log holds only this machine's, since its last deploy. The
+// local log answers when there is no database or it cannot be reached, so the
+// panel degrades to partial figures rather than to an error. `source` says
+// which one answered.
+router.get('/', async (req, res) => {
+  const days = req.query.days;
+  if (homeAnalytics.store.isConfigured()) {
+    try {
+      const events = await homeAnalytics.events();
+      return res.json({ ...summariseEvents(events, { days }), source: 'online' });
+    } catch (err) {
+      console.warn('[homepage-analytics] online copy unavailable, using the local log:', err.message);
+    }
+  }
   try {
-    res.json(homePageSummary({ days: req.query.days }));
+    res.json({ ...homePageSummary({ days }), source: 'local' });
   } catch (err) {
     console.error('homePageSummary failed:', err.message);
     res.status(500).json({ error: err.message });
@@ -49,7 +61,7 @@ router.get('/online', async (req, res) => {
 
 // POST /api/homepage-analytics/online — copy the local log across.
 //
-// Idempotent: the rows are keyed on the local row id, so pressing it twice
+// Idempotent: the rows are keyed on this log's id and the row id, so pressing it twice
 // copies nothing twice. That is what makes it safe as a button rather than a
 // migration somebody has to be told to run once.
 router.post('/online', async (req, res) => {

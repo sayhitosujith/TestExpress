@@ -783,8 +783,10 @@ const stepVerb = {
   api: "request", // a REST call, asserted on its response rather than the DOM
 };
 
-// The public site, linked from the footer.
-const SITE_URL = "https://testexpress.in";
+// The public site, linked from the footer. The label is the brand domain; the
+// link goes to the landing page that is actually deployed.
+const SITE_LABEL = "testexpress.in";
+const SITE_URL = "https://testexpressin.netlify.app/HomePage";
 
 const attrEsc = (v) => String(v).replace(/"/g, '\\"');
 
@@ -7227,7 +7229,7 @@ export default function TestRunner() {
           © {new Date().getFullYear()} {branding.name}. All rights reserved.
         </span>
         <a href={SITE_URL} target="_blank" rel="noreferrer" style={S.footerSite}>
-          {SITE_URL.replace(/^https?:\/\//, "")}
+          {SITE_LABEL}
         </a>
         {/* Sample URLs — swap for the real profiles once they exist. */}
         <div style={S.footerSocial}>
