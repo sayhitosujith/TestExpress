@@ -18,7 +18,7 @@ module.exports = {
       env: {
         NODE_ENV: "production",
       },
-      // Playwright/WebdriverIO test runs can be memory-heavy; restart rather
+      // Playwright/Mobilewright test runs can be memory-heavy; restart rather
       // than sit wedged if a run leaks past this instead of hanging forever.
       max_memory_restart: "1G",
     },

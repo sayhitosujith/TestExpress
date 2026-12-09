@@ -1,20 +1,25 @@
 'use strict';
 
-// The native equivalent of the DOM, for the Appium engine.
+// The native equivalent of the DOM, for the Mobilewright engine.
 //
 // The web engines resolve a recorded step by injecting JavaScript into the page:
 // installRecorder listens for real DOM events and elementFromPoint answers "what
 // did the user just touch". A native app has no JS to inject and no DOM, so both
-// jobs are done from the accessibility hierarchy Appium serves as XML — this
-// module parses that XML into a tree and answers the same two questions against
-// it.
+// jobs are done from the accessibility hierarchy. ./mobilewright serialises
+// Mobilewright's view tree to the XML shape parsed here (the shape Appium used
+// to serve, which the story generator also reads); this module parses it and
+// answers the same two questions against it.
+//
+// The selectors it builds are Mobilewright's (see ../../testrunner/mobileSelectors), and each
+// uniqueness count below mirrors how Mobilewright's query engine matches, so a
+// selector counted unique here resolves to one element at replay.
 //
 // Everything here is pure. A device is expensive and slow to talk to, so the
 // parsing, hit-testing and selector-ranking logic is kept free of the driver and
 // can be exercised entirely from a captured XML string — see
 // scripts/mobile-tree.test.js.
 
-// uiautomator2 and XCUITest both serve attribute values XML-escaped. Using them
+// Attribute values arrive XML-escaped. Using them
 // raw was a real bug caught on a device: the Settings row "Services & preferences"
 // arrives as "Services &amp; preferences", and every selector built from the
 // undecoded value matched nothing at all.
@@ -26,7 +31,7 @@ const ENTITIES = {
   '&apos;': "'",
 };
 
-/** Decode the XML entities Appium escapes attribute values with. */
+/** Decode the XML entities attribute values are escaped with. */
 function decodeEntities(raw) {
   return String(raw ?? '').replace(
     /&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g,
@@ -73,14 +78,14 @@ function attrsOf(chunk) {
 }
 
 /**
- * Parse an Appium page source into a flat list of nodes carrying real tree
+ * Parse a page source into a flat list of nodes carrying real tree
  * structure (`parent`, `depth`, `childIndex`).
  *
  * A flat list rather than a nested one because every consumer here scans by
  * geometry — hit-testing and uniqueness counting both want "all nodes", and the
  * parent links carry the structure the few ancestor walks need.
  *
- * @param {string} xml Appium's `getPageSource()` output.
+ * @param {string} xml the source, as MobileDriver.source() serves it.
  * @returns {Array<object>} nodes, document order, each with `{cls, attrs, rect,
  *   parent, depth, childIndex}`. Nodes without a usable rect are kept — an
  *   ancestor walk must not skip a link in the chain — but hit-testing ignores
@@ -131,6 +136,9 @@ function parseTree(xml) {
 const descOf = (n) => n.attrs['content-desc'] || n.attrs.name || '';
 const textOf = (n) => n.attrs.text || n.attrs.label || n.attrs.value || '';
 const idOf = (n) => n.attrs['resource-id'] || '';
+// What Mobilewright's getByLabel compares: its own label, which on Android
+// falls back to the text when there is no content description.
+const mwLabelOf = (n) => n.attrs.label || descOf(n);
 // Android states this outright. XCUITest has no equivalent attribute, so iOS
 // falls back to the element types that are interactive by definition — testing
 // `enabled` instead would be useless, since almost every node is enabled.
@@ -142,8 +150,6 @@ const isClickable = (n) =>
 function isIdentifiable(node) {
   return !!(descOf(node) || textOf(node) || idOf(node));
 }
-
-const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
 /**
  * Candidate selectors for a node, most durable first, each annotated with how
@@ -170,22 +176,17 @@ function rankedSelectors(node, all) {
   const out = [];
   const add = (sel, pred) => out.push({ sel, count: all.filter(pred).length, pred });
 
-  // Accessibility id first: it is the one locator an app author sets
+  // Accessibility label first: it is the one locator an app author sets
   // deliberately, and it is the only form that is identical on Android and iOS.
-  if (desc) add(`~${desc}`, (n) => descOf(n) === desc);
+  if (desc) add(`label=${desc}`, (n) => mwLabelOf(n) === desc);
   if (text) {
-    add(`android=new UiSelector().text("${esc(text)}")`, (n) => textOf(n) === text);
-    add(`//${node.cls}[@text="${esc(text)}"]`, (n) => n.cls === node.cls && textOf(n) === text);
+    add(`text=${text}`, (n) => textOf(n) === text);
+    add(`type=${node.cls} && text=${text}`, (n) => n.cls === node.cls && textOf(n) === text);
   }
   if (id) {
-    add(`android=new UiSelector().resourceId("${esc(id)}")`, (n) => idOf(n) === id);
+    add(`testId=${id}`, (n) => idOf(n) === id);
     // resource-id plus the node's own text is often unique where neither is.
-    if (text) {
-      add(
-        `android=new UiSelector().resourceId("${esc(id)}").text("${esc(text)}")`,
-        (n) => idOf(n) === id && textOf(n) === text,
-      );
-    }
+    if (text) add(`testId=${id} && text=${text}`, (n) => idOf(n) === id && textOf(n) === text);
   }
   return out;
 }
@@ -209,27 +210,23 @@ function selectorsFor(node, all) {
   // predicate had to travel with the candidate.
   for (const { sel, pred } of ambiguous) {
     const nth = all.filter(pred).indexOf(node);
-    if (nth < 0) continue;
-    // XPath positions are 1-based; UiSelector.instance() is 0-based.
-    out.push(sel.startsWith('//') ? `(${sel})[${nth + 1}]` : `${sel}.instance(${nth})`);
+    if (nth >= 0) out.push(`${sel} >> nth=${nth}`);
   }
   // Always keep a structural locator at the end. It is the most brittle form
   // there is, but a step with no selector at all can never be replayed.
-  out.push(xpathFor(node));
+  out.push(typeFallbackFor(node, all));
   return out;
 }
 
 /**
- * Positional XPath, the locator of last resort for a node with no text, no
- * accessibility id and no resource id — a bare layout container, which native
- * UIs are full of.
+ * The element type and its position among every element of that type: the
+ * locator of last resort for a node with no text, no label and no resource id
+ * (a bare layout container, which native UIs are full of). Mobilewright has no
+ * XPath, so this replaces the positional XPath Appium recordings ended with.
  */
-function xpathFor(node) {
-  const parts = [];
-  for (let n = node; n && n.parent; n = n.parent) {
-    parts.unshift(`${n.cls}[${n.childIndex}]`);
-  }
-  return '//' + (parts.join('/') || node.cls);
+function typeFallbackFor(node, all) {
+  const nth = all.filter((n) => n.cls === node.cls).indexOf(node);
+  return `type=${node.cls} >> nth=${Math.max(nth, 0)}`;
 }
 
 // ---- hit testing ----------------------------------------------------------
@@ -343,7 +340,7 @@ module.exports = {
   describe,
   selectorsFor,
   rankedSelectors,
-  xpathFor,
+  typeFallbackFor,
   isIdentifiable,
   isEditable,
   isCheckable,

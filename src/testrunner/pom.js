@@ -37,7 +37,7 @@ const {
   tagLabel,
   tagsOf,
 } = require('./spec');
-const { stepToAppium } = require('./mobileSpec');
+const { DEFAULT_APP, MOBILE_CONFIG_NAME, locatorFor, mobileSpecName, stepToMobilewright } = require('./mobileSpec');
 const { pwOf } = require('./pwLocator');
 
 // ---- identifiers ---------------------------------------------------------
@@ -47,9 +47,9 @@ const { pwOf } = require('./pwLocator');
 // punctuation ("E-mail" and "E mail") collide after folding, and the collision
 // is invisible in the list of names that were checked.
 
-// Words that cannot be a member or a local without breaking the file. `page`
-// and `driver` are not reserved by the language but are taken by the generated
-// classes, and a locator called `this.page` would overwrite the one every method
+// Words that cannot be a member or a local without breaking the file. `page`,
+// `screen` and the rest are not reserved by the language but are taken by the
+// generated classes, and a locator called `this.page` would overwrite the one every method
 // goes through.
 const TAKEN = [
   'break', 'case', 'catch', 'class', 'const', 'constructor', 'continue', 'debugger',
@@ -58,6 +58,7 @@ const TAKEN = [
   'let', 'new', 'null', 'package', 'private', 'protected', 'public', 'return',
   'static', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var',
   'void', 'while', 'with', 'yield', 'page', 'driver', 'path', 'goto', 'expect',
+  'screen', 'device',
 ];
 
 // Split on anything that is not a letter or digit, and on camelCase humps, so
@@ -127,8 +128,9 @@ const SELECTOR_HINTS = [
   { re: /#([A-Za-z][\w-]*)/, last: true },
   { re: /:has-text\(["']([^"')]+)/i },
   { re: /(?:^|[\s>])text=["']?([^"'\]]+)/i },
-  // An Appium accessibility id, which is the mobile equivalent of a testid.
+  // A native accessibility label or id: the mobile equivalent of a testid.
   { re: /^~(.+)$/ },
+  { re: /^(?:label|testId)=(?:[\w.]+:id\/)?([^&>]+?)(?:\s+(?:&&|>>)|$)/ },
   { re: /\.([A-Za-z][\w-]*)/, last: true },
 ];
 
@@ -217,10 +219,10 @@ function methodShape(st) {
     // goes in the name, because "expectEmailText" and "expectEmailValue" are
     // different questions about the same element.
     if (st.assertType === 'exists') return { name: `expect${subject}Visible`, param: null };
-    // `expectedText`, not `expected`: the Appium assertion template declares a
-    // local called `expected`, and a parameter of the same name turns the
-    // generated body into `const expected = expected;` — a dead reference the
-    // generator would emit happily and the device would only fail on.
+    // `expectedText`, not `expected`: a step template that declared a local
+    // called `expected` would turn the body into `const expected = expected;`,
+    // a dead reference only a run would catch. Kept although no template does
+    // today, because renaming it changes every exported method signature.
     if (st.assertType === 'value') return { name: `expect${subject}Value`, param: 'expectedText' };
     return { name: `expect${subject}Text`, param: 'expectedText' };
   }
@@ -656,39 +658,34 @@ function toPlaywrightPom(test, startUrl, set, opts) {
   };
 }
 
-// ---- rendering: Appium ----------------------------------------------------
-// The same plan, rendered for a device. Screen objects rather than page objects
-// — the word every mobile suite uses — and getters rather than constructor
-// assignment, because WebdriverIO resolves an element when it is asked for
-// rather than holding a lazy handle the way a Playwright Locator does.
+// ---- rendering: Mobilewright ---------------------------------------------
+// The same plan, rendered for a device: screen objects rather than page
+// objects — the word every mobile suite uses — run by `npx mobilewright test`.
+// Mobilewright Locators are lazy, like Playwright's, so the shape is the
+// Playwright page class's: locators assigned once in the constructor.
 
-/** One WebdriverIO screen object class. */
-function appiumScreenClass(page, testName) {
-  const getters = page.locators
+/** One Mobilewright screen object class, without its imports. */
+function mobilewrightScreenClass(page, testName) {
+  const fields = page.locators.map((l) => `  readonly ${l.member}: Locator;\n`).join('');
+
+  const assigns = page.locators
     .map((l) => {
-      const note = l.alts.length ? `  // fallbacks: ${l.alts.join('  |  ')}\n` : '';
-      return (
-        note +
-        `  get ${l.member}() {\n    return driver.$(${q(l.selector)});\n  }\n\n`
-      );
+      const note = l.alts.length ? `    // fallbacks: ${l.alts.join('  |  ')}\n` : '';
+      const step = { selectors: [l.selector].concat(l.alts), text: l.label };
+      return `${note}    this.${l.member} = ${locatorFor(step, 'screen')};\n`;
     })
     .join('');
 
   const methods = page.methods
     .map((m) => {
-      const sig = m.param ? `${m.param}` : '';
-      const bare = Object.assign({}, m.step, { selectors: [m.locator.selector] });
-      const body = stepToAppium(
-        bare,
-        `await this.${m.locator.member}`,
-        m.param ? () => m.param : undefined,
-      );
+      const sig = m.param ? `${m.param}: string` : '';
+      const body = stepToMobilewright(m.step, `this.${m.locator.member}`, m.param ? () => m.param : undefined);
       return (
         // One line, and it carries the selector rather than restating the
         // method name: which element this drives is the one thing the name
         // cannot say, and it saves scrolling back to the constructor.
         `  /** ${describeMethod(m)} (recorded as \`${m.locator.selector}\`). */\n` +
-        `  async ${m.name}(${sig}) {\n` +
+        `  async ${m.name}(${sig}): Promise<void> {\n` +
         indent(body.replace(/\n$/, ''), '  ') +
         `\n  }\n\n`
       );
@@ -706,142 +703,133 @@ function appiumScreenClass(page, testName) {
       '',
     ) +
     `export class ${page.className} {\n` +
-    getters +
-    (page.needsGoto
-      ? '  /** Bring the app under test to the front. */\n' +
-        `  async open(appId) {\n    await driver.activateApp(appId);\n  }\n\n`
-      : '') +
+    `  readonly screen: Screen;\n` +
+    fields +
+    `\n  constructor(screen: Screen) {\n    this.screen = screen;\n` +
+    assigns +
+    `  }\n\n` +
     methods.replace(/\n+$/, '\n') +
     `}\n`
   );
 }
 
-function appiumCalls(plan, indentPad) {
-  const used = plan.pages.filter((p) => plan.calls.some((c) => c.page === p && c.kind !== 'raw'));
-  let out = used.map((p) => `${indentPad}const ${p.varName} = new ${p.className}();\n`).join('');
+// Only what the class body uses: an unused import is the first thing the lint
+// rules of whatever repo a generated file lands in will reject.
+const mwScreenImports = (pages) =>
+  (pages.some(asserts) ? "import { expect } from '@mobilewright/test';\n" : '') +
+  "import type { Locator, Screen } from 'mobilewright';\n";
+
+function mobilewrightCalls(plan, indentPad) {
+  const used = pagesUsedBy(plan);
+  let out = used.map((p) => `${indentPad}const ${p.varName} = new ${p.className}(screen);\n`).join('');
   if (used.length) out += '\n';
   plan.calls.forEach((c) => {
     if (c.kind === 'goto') {
-      out += `${indentPad}await ${c.page.varName}.open(APP);\n`;
+      out += `${indentPad}await device.launchApp(APP);\n`;
     } else if (c.kind === 'method') {
       out += `${indentPad}await ${c.page.varName}.${c.method.name}(${c.arg || ''});\n`;
     } else {
-      out += indent(stepToAppium(c.step).replace(/\n$/, ''), indentPad.slice(2)) + '\n';
+      out += indent(stepToMobilewright(c.step).replace(/\n$/, ''), indentPad.slice(2)) + '\n';
     }
   });
   return out;
 }
 
 /**
- * A mobile recording as a WebdriverIO Screen Object Model.
+ * A mobile recording as a Mobilewright Screen Object Model.
  *
- * Same return shape as toPlaywrightPom, and for the same reasons.
+ * Same return shape as toPlaywrightPom, and for the same reasons. The app is
+ * launched by the `@mobilewright/test` fixture from `bundleId` before the test
+ * body runs, so unlike the Playwright export nothing is prepended to open it.
+ *
+ * @param {object} test the recording
+ * @param {string} [defaultApp] app id to fall back to
+ * @param {object} [set] the data set its {{refs}} resolve against
  */
-function toAppiumPom(test, defaultApp, set, opts) {
+function toMobilewrightPom(test, defaultApp, set, opts) {
   const plan = planPom(test, { suffix: 'Screen', registry: opts && opts.registry });
+  plan.pages.forEach((p) => {
+    p.fileName = `${p.className}.ts`;
+  });
   const steps = (test && test.steps) || [];
   const app =
     (test && test.startUrl) ||
     (steps.find((s) => s.action === 'launchApp' || s.action === 'navigate') || {}).app ||
     (steps.find((s) => s.url) || {}).url ||
     defaultApp ||
-    'com.example.app';
+    DEFAULT_APP;
   const tags = tagsOf(test);
   const title = tags.length ? `${test.name} ${tags.map(tagLabel).join(' ')}` : test.name;
   const owner = ownerOf(test);
   const ownerLine = owner ? `// Owner: ${ownerLabel(owner)}\n` : '';
-  const fileName = `${slug(test.name, 'test')}.mobile.spec.js`;
-  const data = dataBlock(steps, set, `npx mocha ${fileName}`);
+  const fileName = mobileSpecName(test.name);
+  const run = `npx mobilewright test ${fileName}`;
+  const grepHint = tags.length ? `//   ${run} --grep ${tagLabel(tags[0])}\n` : '';
+  const data = dataBlock(steps, set, run);
   const iterating = iteratesOver(steps, set);
+  const platform = test && test.platform === 'iOS' ? 'ios' : 'android';
 
-  if (plan.pages.length && !plan.calls.some((c) => c.kind === 'goto')) {
-    plan.pages[0].needsGoto = true;
-    plan.calls.unshift({ kind: 'goto', page: plan.pages[0] });
-  }
-
+  const calls = mobilewrightCalls(plan, '  ');
+  // Only the fixtures the body uses: an unused destructured parameter fails a
+  // noUnusedParameters build in the repo the file lands in.
+  const fixtures = ['screen', 'device'].filter((f) => new RegExp(`\\b${f}\\b`).test(calls));
   const block =
-    `it(${iterating ? iterTitle(title) : q(title)}, async function () {\n` +
-    `  this.timeout(180000);\n` +
-    appiumCalls(plan, '  ') +
+    `test(${iterating ? iterTitle(title) : q(title)}, async (${fixtures.length ? `{ ${fixtures.join(', ')} }` : '{}'}) => {\n` +
+    calls +
     `});\n`;
   const runBlock = iterating ? ITER_OPEN + indent(block, '  ') + ITER_CLOSE : block;
 
   const header =
     `// Generated from the in-browser recording "${test.name}".\n` +
     `${ownerLine}// Screen objects hold every locator; this spec holds none.\n` +
-    `//   appium --address 127.0.0.1 --port 4723\n` +
-    `//   APP_PACKAGE=com.example.staging npx mocha ${fileName}\n` +
-    `const APPIUM_URL = process.env.APPIUM_URL ?? 'http://127.0.0.1:4723';\n` +
-    `const APP = process.env.APP_PACKAGE ?? ${q(app)};\n` +
-    `const DEVICE_UDID = process.env.DEVICE_UDID;\n\n`;
-
-  const platform = test && test.platform === 'iOS' ? 'iOS' : 'Android';
-  const automation = platform === 'iOS' ? 'XCUITest' : 'UiAutomator2';
-
-  const harness =
-    `let driver;\n\n` +
-    `before(async function () {\n` +
-    `  this.timeout(120000);\n` +
-    `  const url = new URL(APPIUM_URL);\n` +
-    `  driver = await remote({\n` +
-    `    protocol: url.protocol.replace(':', ''),\n` +
-    `    hostname: url.hostname,\n` +
-    `    port: Number(url.port) || 4723,\n` +
-    `    path: '/',\n` +
-    `    logLevel: 'error',\n` +
-    `    capabilities: {\n` +
-    `      platformName: ${q(platform)},\n` +
-    `      'appium:automationName': ${q(automation)},\n` +
-    `      ...(DEVICE_UDID ? { 'appium:udid': DEVICE_UDID } : {}),\n` +
-    `      'appium:noReset': true,\n` +
-    `      'appium:newCommandTimeout': 600,\n` +
-    `    },\n` +
-    `  });\n` +
-    `  // The screen objects reach the session through this global, which is how\n` +
-    `  // WebdriverIO's own page object examples are written.\n` +
-    `  global.driver = driver;\n` +
-    `});\n\n` +
-    `after(async () => {\n` +
-    `  if (driver) await driver.deleteSession();\n` +
+    `// Needs: npm i -D mobilewright @mobilewright/test   (Node 22.12 or later)\n` +
+    `// and the ${MOBILE_CONFIG_NAME} TestExpress exports beside it in tests/mobile.\n` +
+    `// Point it at another build or device without editing this file:\n` +
+    `//   APP_ID=com.example.staging DEVICE_ID=emulator-5556 ${run}\n` +
+    grepHint +
+    `const APP = process.env.APP_ID ?? ${q(app)};\n\n` +
+    // Set here rather than only in mobilewright.config.ts so a single exported
+    // file runs as it is. The fixture terminates and relaunches APP before
+    // every test, which is the clean start a recording assumes.
+    `test.use({\n` +
+    `  platform: ${q(platform)},\n` +
+    `  bundleId: APP,\n` +
+    `  ...(process.env.DEVICE_ID ? { deviceId: process.env.DEVICE_ID } : {}),\n` +
     `});\n\n`;
 
-  const screenImports = plan.pages
-    .map((p) => `import { ${p.className} } from '${(opts && opts.pagesDir) || './screens'}/${p.className}';\n`)
-    .join('');
+  const emitted = pagesUsedBy(plan);
+  // `expect` in the spec only when its body calls it directly; screen objects
+  // import their own.
+  const testImport = `import { ${/\bexpect\(/.test(runBlock) ? 'expect, test' : 'test'} } from '@mobilewright/test';\n`;
 
   return {
-    pages: plan.pages.map((p) => ({
-      fileName: `${p.className}.js`,
+    pages: emitted.map((p) => ({
+      fileName: p.fileName,
       className: p.className,
-      // `driver` needs no import — a screen object reaches the session through
-      // the global the spec sets, which is how a standalone WebdriverIO session
-      // is shared with the objects that drive it. `assert` is a real module and
-      // does, but only where an assertion was actually recorded.
-      source: (asserts(p) ? "import assert from 'node:assert/strict';\n\n" : '') +
-        appiumScreenClass(p, test.name),
+      source: mwScreenImports([p]) + '\n' + mobilewrightScreenClass(p, test.name),
     })),
     spec: {
       fileName,
       source:
-        `import { remote } from 'webdriverio';\n` +
-        `import assert from 'node:assert/strict';\n` +
-        screenImports +
-        `\n${header}${data}${harness}${runBlock}`,
+        testImport +
+        emitted
+          .map((p) => `import { ${p.className} } from '${(opts && opts.pagesDir) || './screens'}/${p.className}';\n`)
+          .join('') +
+        `\n${header}${data}${runBlock}`,
     },
     bundle:
-      `import { remote } from 'webdriverio';\n` +
-      `import assert from 'node:assert/strict';\n\n` +
+      `import { ${emitted.some(asserts) || /\bexpect\(/.test(runBlock) ? 'expect, test' : 'test'} } from '@mobilewright/test';\n` +
+      (emitted.length ? "import type { Locator, Screen } from 'mobilewright';\n" : '') +
+      '\n' +
       header +
       data +
-      plan.pages.map((p) => appiumScreenClass(p, test.name)).join('\n') +
+      emitted.map((p) => mobilewrightScreenClass(p, test.name)).join('\n') +
       '\n' +
-      harness +
       runBlock,
   };
 }
 
 module.exports = {
-  appiumScreenClass,
   camel,
   elementName,
   memberName,
@@ -852,8 +840,9 @@ module.exports = {
   planPom,
   playwrightPageClass,
   newRegistry,
+  mobilewrightScreenClass,
   pwPageImport,
-  toAppiumPom,
+  toMobilewrightPom,
   toPlaywrightPom,
   unique,
 };

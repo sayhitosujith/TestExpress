@@ -2,13 +2,9 @@
 
 // Starting an Android emulator on the tester's behalf.
 //
-// The sibling of ./appiumServer, and it exists for the same reason. That module
-// stopped telling people to run `appium --address …` in a shell with two
-// environment variables they had to go and find; this one stops the capability
-// probe ending in "start an emulator (Android Studio > Device Manager)".
-//
-// That instruction was wrong in two separate ways on a machine that is not the
-// author's:
+// It exists so the capability probe never ends in "start an emulator (Android
+// Studio > Device Manager)". That instruction was wrong in two separate ways on
+// a machine that is not the author's:
 //
 //   * it names a GUI that need not be installed. Android Studio is an IDE. The
 //     pieces that actually matter — adb, the emulator binary, a system image —
@@ -17,15 +13,13 @@
 //     open Device Manager on a machine with no Studio is a dead end.
 //   * it is homework even when Studio *is* installed. An AVD that already
 //     exists can be booted from here in one press; sending someone to another
-//     application to press a button this process could press is the same
-//     mistake ./appiumServer was written to undo.
+//     application to press a button this process could press is homework for
+//     nobody's benefit.
 //
 // So: find the emulator binary, list the AVDs, boot one, and wait until it is
 // genuinely ready rather than merely visible to adb.
 //
-// Deliberately detached, which is the opposite of what ./appiumServer does, and
-// the difference is not an oversight. An Appium server is cheap to restart and
-// an orphan holding port 4723 is actively confusing. An emulator takes minutes
+// Deliberately detached, not a child of the backend. An emulator takes minutes
 // to boot, survives perfectly well on its own, and is routinely shared with
 // whatever else the tester is doing — killing it because the backend restarted
 // would be rude and expensive.
@@ -34,7 +28,7 @@ const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { promisify } = require('util');
-const { findAdb, listAndroidDevices, sdkRoots } = require('./appium');
+const { findAdb, listAndroidDevices, sdkRoots } = require('./androidSdk');
 
 const execFileAsync = promisify(execFile);
 

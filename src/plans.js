@@ -92,7 +92,7 @@ export const CAPABILITIES = [
   },
   {
     id: "android",
-    label: "Native Android recording over Appium",
+    label: "Native Android recording over Mobilewright",
     refusal: "Recording against an Android device is not part of this plan.",
   },
   {

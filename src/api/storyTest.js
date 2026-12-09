@@ -30,7 +30,7 @@ export function startPageOf(input, origin) {
   return { startUrl: url.href, startPath: own ? url.pathname + url.search : url.href };
 }
 
-// Where each kind of test is generated. Mobile lives with the Appium routes,
+// Where each kind of test is generated. Mobile lives with the mobile routes,
 // which own the device; web and API with the browser engine's.
 const ENDPOINT = {
   web: "/api/testrunner/story",

@@ -236,7 +236,7 @@ function main() {
   // reviewer would be reading a generated file to find out why.
   //
   // Skipped and named rather than dropped quietly, because the recording is
-  // perfectly good — it is this script that has no Appium half yet. Exporting
+  // perfectly good — it is this script that has no mobile half yet. Exporting
   // one is the in-app "Download Spec" button, which picks the right generator.
   const native = selected.filter(isMobileTest);
   const picked = selected.filter((t) => !isMobileTest(t));
@@ -246,7 +246,7 @@ function main() {
         `Playwright cannot replay a device test:\n` +
         native.map((t) => `  - ${t.name}`).join('\n') +
         `\nUse "Download Spec" in TestExpress for ${native.length === 1 ? 'it' : 'those'}; ` +
-        `it writes a WebdriverIO spec instead.\n`,
+        `it writes a Mobilewright spec instead.\n`,
     );
   }
   // Every match was a mobile one, which is a dead end rather than a no-op: it

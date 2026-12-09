@@ -16,7 +16,7 @@
 // plan could name the top one.
 //
 // Signing in is not enough on its own, unlike the other two engines.
-// Playwright and Appium can only ever do what a recorded step already does —
+// Playwright and Mobilewright can only ever do what a recorded step already does —
 // click, fill, navigate. This is the first engine that originates real,
 // sustained network load against a target the caller names, which makes an
 // open version of it a DDoS-as-a-service endpoint; restricting it to paying

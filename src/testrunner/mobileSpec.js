@@ -1,39 +1,28 @@
-// WebdriverIO/Appium export for TestExpress mobile recordings.
+// Mobilewright export for TestExpress mobile recordings: the step mapping.
 //
 // The counterpart of ./spec.js, which emits Playwright for the two browser
 // engines. A native recording cannot export as Playwright — there is no page to
 // goto and no CSS to select with — so it exports as the runner that actually
-// drives it.
+// drives it: a `@mobilewright/test` spec, run with `npx mobilewright test`.
+// ./pom.js assembles these lines into screen objects and a spec.
 //
-// Everything not specific to the runner is imported from ./spec rather than
-// reimplemented: quoting, the test-data block, owner and tag handling. A second
-// copy of those would drift the first time a data feature changed, and the drift
-// would only show up as an exported spec that quietly used stale values.
+// Locators are written by ./mobileSelectors' locatorSource, the code form of
+// the Locator the replay engine builds from the same string, so an exported
+// spec aims at exactly the element a replay in TestExpress did.
 //
 // Deliberately CommonJS and free of any React or DOM reference, for the same
 // reason ./spec.js is: the Node CLI requires it and the app imports it.
 
-const {
-  ITER_CLOSE,
-  ITER_OPEN,
-  dataBlock,
-  expr,
-  indent,
-  iterTitle,
-  iteratesOver,
-  ownerLabel,
-  ownerOf,
-  q,
-  slug,
-  tagLabel,
-  tagsOf,
-} = require('./spec');
+const { expr, q, slug } = require('./spec');
+const { locatorSource } = require('./mobileSelectors');
 
-const mobileSpecName = (name) => `${slug(name, 'test')}.mobile.spec.js`;
+/** The file name an exported mobile spec is written under. */
+const mobileSpecName = (name) => `${slug(name, 'test')}.mobile.spec.ts`;
 
-// Actions and locator forms that only exist on a device.
+// Actions and locator forms that only exist on a device. `text=` is missing on
+// purpose: Playwright has a text engine too, so it proves nothing.
 const MOBILE_ACTIONS = new Set(['back', 'launchApp', 'tapAt', 'swipe']);
-const MOBILE_SELECTOR = /^(~|android=|ios=|\/\/(android|XCUIElement))/;
+const MOBILE_SELECTOR = /^(~|android=|ios=|\/\/(android|XCUIElement)|label=|testId=|type=)/;
 
 /**
  * Is this recording a native-mobile one?
@@ -61,109 +50,102 @@ function isMobileTest(test) {
 const DEFAULT_APP = 'com.example.app';
 
 /**
- * One recorded step as one or more lines of WebdriverIO.
+ * The Mobilewright locator expression for a step's element.
  *
- * The locator bundle is preserved as a comment exactly as the Playwright export
- * preserves it, because a native locator rots the same way a CSS one does and
- * the next candidate in the list is usually the fix.
+ * The first selector in the bundle that Mobilewright can express wins; a legacy
+ * XPath cannot be. With none left, the element is matched by its recorded
+ * label, which is the same last resort the replay engine takes.
+ *
+ * @param {object} st the recorded step.
+ * @param {string} root the expression of the Mobilewright Screen in scope.
+ * @returns {string}
+ */
+function locatorFor(st, root) {
+  const candidates = [].concat(st.selectors || [], st.selector ? [st.selector] : []);
+  for (let i = 0; i < candidates.length; i++) {
+    const src = locatorSource(candidates[i], root);
+    if (src) return src;
+  }
+  return `${root}.getByText(${q(st.text || st.label || '')}, { exact: true })`;
+}
+
+// The engine's swipe direction is where the *content* goes, matching the web
+// engine's scroll step; Mobilewright's is where the finger goes.
+const FINGER = { down: 'up', up: 'down', left: 'right', right: 'left' };
+
+/**
+ * One recorded step as one or more lines of a Mobilewright test body.
+ *
+ * The body runs inside `test(..., async ({ screen, device }) => …)` or a screen
+ * object method; either way `screen` and `device` are in scope, which is what
+ * lets the two share this one mapping rather than keeping two that drift apart.
  *
  * @param {object} st        the recorded step
  * @param {string} [locExpr] the expression that yields the element, for callers
  *   with a better source than a raw selector — the screen object emitter passes
- *   `await this.userField`, which is what lets a screen object and a flat spec
- *   share one mapping rather than keeping two that drift apart.
+ *   `this.userField`.
  * @param {function} [valueFn] how a recorded value becomes an expression.
  *   Defaults to resolving {{refs}} against DATA; a screen object passes the
  *   name of the method parameter, so the value arrives from its caller.
  */
-function stepToAppium(st, locExpr, valueFn) {
-  const sel = (st.selectors && st.selectors[0]) || st.selector;
-  const loc = locExpr || `await driver.$(${q(sel)})`;
+function stepToMobilewright(st, locExpr, valueFn) {
+  const loc = locExpr || locatorFor(st, 'screen');
   const val = valueFn || expr;
   const alts = (st.selectors || []).slice(1);
-  const note = alts.length ? `    // fallbacks: ${alts.join('  |  ')}\n` : '';
+  const note = alts.length && !locExpr ? `  // fallbacks: ${alts.join('  |  ')}\n` : '';
 
   switch (st.action) {
     // On mobile the address of a screen is the foreground app, so both spellings
     // of "go somewhere" mean the same thing.
     case 'launchApp':
     case 'navigate':
-      return `  await driver.activateApp(${expr(st.app || st.url)});\n`;
+      return `  await device.launchApp(${expr(st.app || st.url)});\n`;
 
     case 'click':
     case 'tap':
-      return `${note}  await (${loc}).click();\n`;
+      return `${note}  await ${loc}.tap();\n`;
 
+    // Mobilewright's fill replaces the field's contents rather than appending.
     case 'fill':
-      return (
-        `${note}  {\n` +
-        `    const el = ${loc};\n` +
-        // Mirrors mobileReplay.js: some drivers append rather than replace, which
-        // silently doubles the text.
-        `    await el.clearValue();\n` +
-        `    await el.setValue(${val(st.value)});\n` +
-        `  }\n`
-      );
+      return `${note}  await ${loc}.fill(${val(st.value)});\n`;
 
-    // A native toggle has no setChecked — it is tapped, so tapping one that is
-    // already right would turn it back off.
+    // setChecked reads the toggle first, so a switch already in the recorded
+    // state is left alone rather than tapped back off.
     case 'check':
-      return (
-        `${note}  {\n` +
-        `    const el = ${loc};\n` +
-        `    if ((await el.getAttribute('checked')) !== ${q(st.value ? 'true' : 'false')}) await el.click();\n` +
-        `  }\n`
-      );
+      return `${note}  await ${loc}.setChecked(${st.value ? 'true' : 'false'});\n`;
 
     case 'back':
-      return `  await driver.back();\n`;
+      return `  await screen.goBack();\n`;
 
     case 'scroll':
     case 'swipe':
-      return (
-        `  await driver.execute('mobile: scrollGesture', {\n` +
-        `    left: 100, top: 300, width: 600, height: 1200,\n` +
-        `    direction: ${q(st.direction || 'down')}, percent: ${Number(st.percent) || 0.8},\n` +
-        `  });\n`
-      );
+      return `  await screen.swipe(${q(FINGER[st.direction] || 'up')});\n`;
 
     case 'wait':
-      return `  await driver.pause(${Number(st.ms) || 0});\n`;
+      return `  await new Promise((resolve) => setTimeout(resolve, ${Number(st.ms) || 0}));\n`;
 
+    // Mobilewright locators wait on their own, up to the config's timeout.
     case 'implicitWait':
-      return `  await driver.setTimeout({ implicit: ${Number(st.ms) || 8000} });\n`;
+      return `  // implicit wait of ${Number(st.ms) || 0}ms: set \`timeout\` in mobilewright.config.ts instead.\n`;
 
     // Nothing to reload in a native app; restarting it proves the same thing a
     // browser reload does — that what was saved survived leaving the screen.
     case 'reload':
-      return (
-        `  await driver.execute('mobile: terminateApp', { appId: APP });\n` +
-        `  await driver.activateApp(APP);\n`
-      );
+      return `  await device.terminateApp(APP);\n  await device.launchApp(APP);\n`;
 
     case 'tapAt':
       return (
         `  // Recorded as a coordinate: nothing identifiable was under the finger.\n` +
         `  // This will not survive a layout change — re-record it against an element.\n` +
-        `  await driver.action('pointer', { parameters: { pointerType: 'touch' } })\n` +
-        `    .move({ x: ${Number(st.x) || 0}, y: ${Number(st.y) || 0} })\n` +
-        `    .down().pause(60).up().perform();\n`
+        `  await screen.tap(${Number(st.x) || 0}, ${Number(st.y) || 0});\n`
       );
 
     case 'assert':
-      if (st.assertType === 'exists') {
-        return `${note}  assert.ok(await (${loc}).isDisplayed(), ${q(`expected ${st.label || sel} to be visible`)});\n`;
-      }
-      // `value` and `text` are the same attribute on a native control — a field's
-      // contents are its text — so both read the same way. Substring rather than
-      // equality, matching what the recorder's own playback checks.
-      return (
-        `${note}  {\n` +
-        `    const actual = await (${loc}).getText();\n` +
-        `    const expected = ${val(st.expected)};\n` +
-        `    assert.ok(actual.includes(expected), \`expected \${JSON.stringify(actual)} to contain \${JSON.stringify(expected)}\`);\n` +
-        `  }\n`
-      );
+      if (st.assertType === 'exists') return `${note}  await expect(${loc}).toBeVisible();\n`;
+      // `value` and `text` are the same thing on a native control — a field's
+      // contents are its text. Substring rather than equality, matching what the
+      // recorder's own playback checks.
+      return `${note}  await expect(${loc}).toContainText(${val(st.expected)});\n`;
 
     case 'select':
     case 'hover':
@@ -175,95 +157,44 @@ function stepToAppium(st, locExpr, valueFn) {
   }
 }
 
+/** Where the exported config lives, next to the specs it configures. */
+const MOBILE_CONFIG_NAME = 'mobilewright.config.ts';
+
 /**
- * A recorded mobile test as a runnable WebdriverIO spec.
+ * The mobilewright.config.ts an exported spec needs.
  *
- * Emitted as a Mocha spec driving `remote()` directly rather than as a
- * `wdio.conf.js` project: it runs with nothing but `mocha` and `webdriverio`
- * installed, which is what makes an exported file useful on its own.
+ * Not optional: `@mobilewright/test` refuses to start a device without a
+ * config made by defineConfig(), which injects the device-pool coordinator.
+ * `npx mobilewright init` writes an iOS one (`deviceName: /iPhone/`) that never
+ * matches an Android device, so the export carries its own instead. Each spec
+ * sets its platform and app with test.use; this holds only what runs share.
  *
- * @param {object} test the recording
- * @param {string} [defaultApp] app package to fall back to
- * @param {object} [set] the test data set its {{refs}} resolve against
+ * @param {string} [platform] 'iOS' or 'Android', the default for a spec that
+ *   sets none.
+ * @returns {string}
  */
-function toAppiumSpec(test, defaultApp, set) {
-  const steps = test.steps || [];
-  // The app under test: what the recording started in, else the first launch
-  // step it contains, else the caller's default.
-  const app =
-    test.startUrl ||
-    (steps.find((s) => s.action === 'launchApp' || s.action === 'navigate') || {}).app ||
-    (steps.find((s) => s.url) || {}).url ||
-    defaultApp ||
-    DEFAULT_APP;
-
-  // Wrapped rather than passed by reference: map hands its callback the index
-  // and the array too, which now land in stepToAppium's optional locator and
-  // value parameters and produce a spec that fills every field with an array.
-  const body = steps.map((st) => stepToAppium(st)).join('');
-  const data = dataBlock(steps, set, `npx mocha ${mobileSpecName(test.name)}`);
-  const tags = tagsOf(test);
-  const title = tags.length ? `${test.name} ${tags.map(tagLabel).join(' ')}` : test.name;
-  const grepHint = tags.length ? `//   npx mocha ${mobileSpecName(test.name)} --grep ${tagLabel(tags[0])}\n` : '';
-  const owner = ownerOf(test);
-  const ownerLine = owner ? `// Owner: ${ownerLabel(owner)}\n` : '';
-  const platform = test.platform === 'iOS' ? 'iOS' : 'Android';
-  const automation = platform === 'iOS' ? 'XCUITest' : 'UiAutomator2';
-
-  // The same loop the Playwright export uses, for the same reason and from the
-  // same helpers — a mobile recording driven by a row table has to produce one
-  // `it` per row, or a twelve-case table silently becomes one case on a device.
-  const iterating = iteratesOver(steps, set);
-  const block =
-    `it(${iterating ? iterTitle(title) : q(title)}, async function () {\n` +
-    `  this.timeout(180000);\n` +
-    `  await driver.activateApp(APP);\n` +
-    body +
-    `});\n`;
-  const runBlock = iterating ? ITER_OPEN + indent(block, '  ') + ITER_CLOSE : block;
-
-  return `import { remote } from 'webdriverio';
-import assert from 'node:assert/strict';
-
-// Generated from the in-browser recording "${test.name}".
-${ownerLine}// Runs against any device Appium can see. Start a server first:
-//   appium --address 127.0.0.1 --port 4723
-// and make sure ANDROID_HOME and JAVA_HOME are set in that shell.
-//
-// Point it at another device or build without editing this file:
-//   APP_PACKAGE=com.example.staging DEVICE_UDID=emulator-5556 npx mocha ${mobileSpecName(test.name)}
-${grepHint}const APPIUM_URL = process.env.APPIUM_URL ?? 'http://127.0.0.1:4723';
-const APP = process.env.APP_PACKAGE ?? ${q(app)};
-const DEVICE_UDID = process.env.DEVICE_UDID;
-
-${data}let driver;
-
-before(async function () {
-  // Starting a session installs and launches nothing until activateApp below,
-  // so a slow first run is the driver warming up, not the app.
-  this.timeout(120000);
-  const url = new URL(APPIUM_URL);
-  driver = await remote({
-    protocol: url.protocol.replace(':', ''),
-    hostname: url.hostname,
-    port: Number(url.port) || 4723,
-    path: '/',
-    logLevel: 'error',
-    capabilities: {
-      platformName: ${q(platform)},
-      'appium:automationName': ${q(automation)},
-      ...(DEVICE_UDID ? { 'appium:udid': DEVICE_UDID } : {}),
-      'appium:noReset': true,
-      'appium:newCommandTimeout': 600,
-    },
-  });
-});
-
-after(async () => {
-  if (driver) await driver.deleteSession();
-});
-
-${runBlock}`;
+function mobilewrightConfigSource(platform) {
+  return (
+    "import { defineConfig } from 'mobilewright';\n\n" +
+    '// Written by TestExpress for the mobile specs in this folder. Run them from here:\n' +
+    '//   npx mobilewright test\n' +
+    'export default defineConfig({\n' +
+    `  platform: ${q(platform === 'iOS' ? 'ios' : 'android')},\n` +
+    '  timeout: 60_000,\n' +
+    // Mobilewright's default is 5s; TestExpress replay waits 8s for an element,
+    // and an export that gives up sooner than the recorder did fails steps
+    // that passed when they were recorded.
+    '  expect: { timeout: 10_000 },\n' +
+    '});\n'
+  );
 }
 
-module.exports = { toAppiumSpec, stepToAppium, mobileSpecName, isMobileTest, DEFAULT_APP };
+module.exports = {
+  stepToMobilewright,
+  locatorFor,
+  mobileSpecName,
+  mobilewrightConfigSource,
+  isMobileTest,
+  DEFAULT_APP,
+  MOBILE_CONFIG_NAME,
+};

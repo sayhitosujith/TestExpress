@@ -38,13 +38,14 @@ async function call(path, { method = "GET", body, signal } = {}) {
 /**
  * Can the mobile engine run, and against what?
  *
- * Returns `{ available, reason, devices, apps, platforms, adb, appiumUrl }`.
+ * Returns `{ available, engine, reason, blocker, devices, apps, platforms, adb }`.
  * Never throws: an unreachable backend is a normal answer here, because the UI
  * only uses this to decide whether to offer the engine.
  *
- * `reason` names the one missing piece of setup — webdriverio, the Appium
- * server, adb, or an attached device — rather than a generic failure, since each
- * has a different fix.
+ * `reason` names the one missing piece of setup — Mobilewright itself (or a
+ * Node too old for it), adb, or an attached device — rather than a generic
+ * failure, since each has a different fix. `blocker` is the same thing as a
+ * key: "engine", "adb" or "device".
  */
 export async function mobileCapabilities() {
   try {
@@ -61,35 +62,6 @@ export async function mobileCapabilities() {
         `(npm run dev starts it on :5000)\n${err.message}`,
     };
   }
-}
-
-/**
- * State of the local Appium server: is it up, did we start it, what would it be
- * started with. Never throws, for the same reason mobileCapabilities does not.
- */
-export async function appiumServerStatus() {
-  try {
-    return await call("/server");
-  } catch (err) {
-    return { up: false, managed: false, canStart: false, missing: [err.message] };
-  }
-}
-
-/**
- * Start a local Appium server, resolving only once it answers.
- *
- * Slow by nature — the first start loads every installed driver — so the caller
- * is expected to be showing something while it runs. The rejection carries the
- * tail of the server's own log, which is the only thing that explains a failure
- * like a missing driver or an occupied port.
- */
-export async function startAppiumServer() {
-  return call("/server/start", { method: "POST", body: {} });
-}
-
-/** Stop the server we started. Refused by the backend while a session is live. */
-export async function stopAppiumServer() {
-  return call("/server/stop", { method: "POST", body: {} });
 }
 
 /**
@@ -184,10 +156,10 @@ export class MobileSession {
     this.state = state;
   }
 
-  static async open({ app, udid, platform = "Android", appiumUrl } = {}) {
+  static async open({ app, udid, platform = "Android" } = {}) {
     const state = await call("/session", {
       method: "POST",
-      body: { app, udid, platform, appiumUrl },
+      body: { app, udid, platform },
     });
     return new MobileSession(state);
   }

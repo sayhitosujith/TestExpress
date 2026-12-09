@@ -1,20 +1,17 @@
 // "This will happen unless you stop it" — the countdown behind the recorder's
-// self-starting Appium server and emulator.
+// self-starting emulator (DeviceStarter in TestRunner.jsx).
 //
-// Its own module because two components make the tester that identical promise
-// (see AppiumStarter and DeviceStarter in TestRunner.jsx), and two copies of a
-// timer that fires a side effect is how one of them ends up firing twice, or
-// never, after an edit to the other. Being a module rather than a closure
-// inside that file also makes the one genuinely fiddly part of this — fire
-// exactly once, on time, and not at all if cancelled — testable on its own.
+// Its own module because the one genuinely fiddly part of this — fire exactly
+// once, on time, and not at all if cancelled — is testable on its own here,
+// and that file is already far too long.
 
 import { useEffect, useRef, useState } from "react";
 
 // How long the dialog waits before starting a missing piece by itself.
 //
-// This reverses the older rule that a server "is worth a deliberate press", and
-// the countdown is what keeps the half of that rule which was right. Spawning a
-// server and booting an emulator both change the tester's machine, so the choice
+// This reverses the older rule that a start "is worth a deliberate press", and
+// the countdown is what keeps the half of that rule which was right. Booting an
+// emulator changes the tester's machine, so the choice
 // stays visible and refusable — it simply stops being something you must press
 // before anything can happen. On the common path you pick Mobile app, look away,
 // and it is ready; on the uncommon one you have ten seconds to say no.
@@ -37,8 +34,8 @@ export const AUTO_CANCEL_BTN = {
  * Fires at most once per mount. Deliberately not re-armed after the run, for
  * two reasons: a start that failed needs a person to read the log rather than a
  * timer that relaunches over it, and a start that succeeded without satisfying
- * the probe (Appium up, still no device) would otherwise sit here relaunching a
- * server that is already running.
+ * the probe (emulator booted, still not visible to the engine) would otherwise
+ * sit here relaunching an emulator that is already running.
  *
  * @param {{armed: boolean, run: function(): void}} opts `armed` gates the
  *   countdown — false whenever there is nothing to start, or a start is already
@@ -69,8 +66,8 @@ export default function useAutoStart({ armed, run }, seconds = AUTO_START_SECOND
   }, [armed, off, seconds]);
 
   // Launched from its own effect rather than from inside the tick's updater:
-  // React invokes a state updater twice under StrictMode, and starting a server
-  // from in there would spawn two of them.
+  // React invokes a state updater twice under StrictMode, and booting an
+  // emulator from in there would launch two of them.
   useEffect(() => {
     if (left !== 0 || fired.current) return;
     fired.current = true;

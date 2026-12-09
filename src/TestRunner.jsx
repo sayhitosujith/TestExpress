@@ -66,7 +66,6 @@ import {
   installApk,
   mobileCapabilities,
   mobileKeyInputFor,
-  startAppiumServer,
   startEmulator,
 } from "./trMobile";
 import {
@@ -89,14 +88,14 @@ import {
   tagLabel,
   tagsOf,
 } from "./testrunner/spec";
-// The Appium export. A native recording cannot become a Playwright spec, so the
+// The Mobilewright export. A native recording cannot become a Playwright spec, so the
 // two generators sit side by side and `isMobileTest` picks between them.
 import { isMobileTest, mobileSpecName } from "./testrunner/mobileSpec";
 // Page Object Model generation — what "Export spec" and the live code view both
 // emit. A flat spec carries its selectors inline, so the same button recorded in
 // six tests is six copies of one selector; a page object is the one place it
 // lives. See ./testrunner/pom.
-import { toAppiumPom, toPlaywrightPom } from "./testrunner/pom";
+import { toMobilewrightPom, toPlaywrightPom } from "./testrunner/pom";
 // CI pipeline generation for the specs above — the file that makes a recorded
 // suite run without anybody remembering to. See ./testrunner/pipeline.
 import { BROWSERS, PROVIDERS, TRIGGERS, secretEnv, toPipeline } from "./testrunner/pipeline";
@@ -173,8 +172,8 @@ import {
 // The authoring panel for a REST step. Its own file because this one is already
 // far too long to be taking on another editor — see the note at its head.
 import ApiStepEditor from "./ApiStepEditor";
-// The countdown behind the self-starting Appium server and emulator below.
-// Shared by both starters, so it lives on its own — see the note at its head.
+// The countdown behind the self-starting emulator below. Its own module — see
+// the note at its head.
 import useAutoStart, { AUTO_CANCEL_BTN } from "./useAutoStart";
 
 // Self-healing locators: what to try once every recorded selector has gone
@@ -285,7 +284,7 @@ const verdictColor = (latest) => {
  * Worth showing rather than leaving to be inferred from the name: it is the one
  * property of a test that changes what the buttons beside it do. Play opens a
  * device session for one and a browser for the other, and Download Spec writes
- * a WebdriverIO file for one and a Playwright file for the other — so a rail
+ * a Mobilewright file for one and a Playwright file for the other — so a rail
  * that does not say which is which leaves both of those as a surprise.
  *
  * Derived through isMobileTest rather than read straight off `test.engine`,
@@ -302,8 +301,8 @@ const testType = (test) =>
         label: "Mobile",
         Glyph: MobileIcon,
         title:
-          "Native Android recording — replays through Appium on a device or " +
-          "emulator, and exports as a WebdriverIO spec.",
+          "Native app recording — replays through Mobilewright on a device or " +
+          "emulator, and exports as a Mobilewright spec.",
       }
     : {
         label: "Web",
@@ -2253,7 +2252,7 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
   // ---- engine ------------------------------------------------------------
   // "iframe" is the zero-setup default and can only ever reach this origin;
   // "remote" drives a real Chromium on the backend and can reach anything;
-  // "mobile" drives a native app on a real device or emulator through Appium.
+  // "mobile" drives a native app on a real device or emulator through Mobilewright.
   // Three sources, in order of authority:
   //   * what the new-test dialog was told, for a recording that has not started;
   //   * what an existing recording was made with — a native test replayed in an
@@ -2292,7 +2291,7 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
   const maximised = mode === "replay" || driven;
 
   // Mobile capabilities are a separate probe from the browser ones: the answers
-  // are unrelated (Playwright browsers versus an Appium server, adb and an
+  // are unrelated (Playwright browsers versus Mobilewright, adb and an
   // attached device) and each names its own missing piece of setup.
   const [mobileCaps, setMobileCaps] = useState(null);
   // Which device and app the mobile engine opens against. Defaulted from
@@ -2347,7 +2346,7 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
   const generated = useMemo(() => {
     if (!steps.length) return null;
     try {
-      return (mobile ? toAppiumPom(draftTest, mobileApp, dataSet) : toPlaywrightPom(draftTest, startUrl, dataSet))
+      return (mobile ? toMobilewrightPom(draftTest, mobileApp, dataSet) : toPlaywrightPom(draftTest, startUrl, dataSet))
         .bundle;
     } catch (err) {
       console.warn("[TestRunner] could not generate code for this recording:", err);
@@ -2524,7 +2523,7 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
     // the request: there is no way to move a live page from Gecko to WebKit.
     // Device is in here for the same reason — emulation is fixed when the
     // context is created, so changing it needs a new one. The mobile pair
-    // (device, app) is in for the same reason again: an Appium session is bound
+    // (device, app) is in for the same reason again: a device session is bound
     // to one device when it is created.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [driven, mobile, headlessRun, browser, device, mobileUdid, mobileApp, sessionNonce]);
@@ -3697,10 +3696,10 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
       : ": instant, but this origin only (same-origin policy).\n" +
         "Real browser: Playwright on the backend — any URL, any origin, and\n" +
         "Chromium, Firefox or WebKit rather than only the browser you are in.\n" +
-        "Mobile app: Appium driving a native app on a real device or emulator.";
+        "Mobile app: Mobilewright driving a native app on a real device or emulator.";
 
   // Why the mobile engine cannot be used, if it cannot. The backend names the
-  // one missing piece — webdriverio, the Appium server, adb, or a device — and
+  // one missing piece — Mobilewright itself, adb, or a device — and
   // each has a different fix, so the reason is passed through rather than
   // flattened into "unavailable".
   const mobileHint =
@@ -4340,7 +4339,7 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
                 ) : (
                   <>
                     <div style={REC.codeBar}>
-                      <span>{mobile ? "WebdriverIO · screen objects" : "Playwright · page objects"}</span>
+                      <span>{mobile ? "Mobilewright · screen objects" : "Playwright · page objects"}</span>
                       <span style={{ flex: 1 }} />
                       <CopyButton text={generated} title="Copy this test" />
                     </div>
@@ -5551,7 +5550,7 @@ export default function TestRunner() {
   // the set knows what.
   //
   // Which runner depends on what recorded it. A native test has no page to goto
-  // and no CSS to select with, so it exports as WebdriverIO/Appium rather than as
+  // and no CSS to select with, so it exports as Mobilewright rather than as
   // a Playwright spec that could never run.
   //
   // Exported as a Page Object Model: the locators live on a class per page and
@@ -5567,7 +5566,7 @@ export default function TestRunner() {
   const exportSpec = (t) =>
     isMobileTest(t)
       ? download(
-          toAppiumPom(t, t.startUrl, dataSetFor(t)).bundle,
+          toMobilewrightPom(t, t.startUrl, dataSetFor(t)).bundle,
           mobileSpecName(t.name),
           "text/plain;charset=utf-8",
         )
@@ -6046,7 +6045,7 @@ export default function TestRunner() {
               names the one under the pointer.
 
               A mobile recording keeps its own glyph and word — its engine is a
-              device driven through Appium, not a browser. */}
+              device driven through Mobilewright, not a browser. */}
           {(() => {
             const mobileTest = isMobileTest(t);
             // Where it ran, when that is known; otherwise the engine selected
@@ -7329,204 +7328,7 @@ function KindRadio({ value, title, blurb, kind, onPick, blocked }) {
   );
 }
 
-// The missing-Appium-server case, with the fix attached to it.
-//
-// The engine's diagnostic for this ends in "start one with: appium --address …
-// and make sure ANDROID_HOME and JAVA_HOME are set in that shell", which is the
-// hardest part of the setup handed back as homework — Android Studio sets
-// neither variable, so the tester has to go and find two paths the backend can
-// locate in milliseconds. It locates them, and this offers the button.
-//
-// Started automatically after a countdown — see ./useAutoStart for why that
-// replaced the deliberate press this used to require, and what the ten seconds
-// are protecting.
-function AppiumStarter({ caps, onStarted }) {
-  const [phase, setPhase] = useState("idle"); // idle | starting | failed
-  const [err, setErr] = useState(null);
-  const [secs, setSecs] = useState(0);
-
-  // The first start loads every installed driver and can take the better part of
-  // a minute. A count that is visibly moving is the difference between "slow"
-  // and "hung" for someone watching it.
-  useEffect(() => {
-    if (phase !== "starting") return undefined;
-    const t = setInterval(() => setSecs((s) => s + 1), 1000);
-    return () => clearInterval(t);
-  }, [phase]);
-
-  const go = async () => {
-    setErr(null);
-    setSecs(0);
-    setPhase("starting");
-    try {
-      await startAppiumServer();
-      // The server being up is not the end of the story — there may still be no
-      // device — so hand back to the capability probe rather than declaring
-      // success here.
-      await onStarted();
-      setPhase("idle");
-    } catch (e) {
-      setErr(e.message);
-      setPhase("failed");
-    }
-  };
-
-  // Only when there is something to press. Where the server cannot be started
-  // from here at all — no Appium, no JDK — the countdown would be promising
-  // something that is never going to happen.
-  const { left, cancel } = useAutoStart({ armed: !!caps.canStartServer && phase === "idle", run: go });
-
-  const setup = caps.serverSetup || {};
-
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      {/* The probe's diagnostic — but only while it is still true.
-          `caps` is the answer from the last capability probe, and a probe that
-          ran before the button was pressed goes on saying "no Appium server at
-          127.0.0.1:4723, start one with: appium --address …" for the whole
-          minute the first start takes. Beside a spinner reading "Starting
-          Appium… 21s" that is a flat contradiction, and it reads as the start
-          having already failed: the instruction tells you to do the thing the
-          button is visibly doing. It is replaced below by what is actually
-          happening, and comes back by itself if the fresh probe after the start
-          still cannot find a server. */}
-      {phase === "starting" ? (
-        <div style={{ ...S.dataWarn, margin: 0, alignItems: "flex-start", ...S.appiumStarting }}>
-          <span
-            style={{ ...S.icon, ...S.spin, width: 12, height: 12, borderTopColor: "var(--tr-info)", marginTop: 2 }}
-          />
-          <span>
-            Starting an Appium server on 127.0.0.1:4723 — nothing to do here, this window will move
-            on by itself once it answers.
-          </span>
-        </div>
-      ) : left !== null ? (
-        /* The pending countdown, in place of the probe's diagnostic and for the
-           same reason the branch above replaces it: that text tells you to go
-           and start a server by hand, which is precisely what this is about to
-           do for you. Showing both at once reads as a contradiction. */
-        <div style={{ ...S.dataWarn, margin: 0, alignItems: "flex-start", ...S.appiumStarting }}>
-          <span style={{ marginTop: 1 }}>⏳</span>
-          <span>
-            No Appium server yet — starting one on 127.0.0.1:4723 in {left}s.{" "}
-            <button type="button" onClick={cancel} style={AUTO_CANCEL_BTN}>
-              Not now
-            </button>
-          </span>
-        </div>
-      ) : (
-        <div style={{ ...S.dataWarn, margin: 0, whiteSpace: "pre-wrap", alignItems: "flex-start" }}>
-          <span>⚠</span>
-          <span>{caps.reason}</span>
-        </div>
-      )}
-
-      {caps.canStartServer ? (
-        <>
-          <button
-            type="button"
-            disabled={phase === "starting"}
-            onClick={go}
-            style={{
-              ...S.btn,
-              ...S.btnIcon,
-              alignSelf: "flex-start",
-              background: "var(--tr-accent-bg-2)",
-              color: "var(--tr-accent)",
-              border: "1px solid var(--tr-accent-line)",
-              cursor: phase === "starting" ? "progress" : "pointer",
-            }}
-            title={`Runs appium --address 127.0.0.1 --port 4723 here, with JAVA_HOME and ANDROID_HOME set for it`}
-          >
-            {phase === "starting" ? (
-              <>
-                <span
-                  style={{
-                    ...S.icon,
-                    ...S.spin,
-                    width: 13,
-                    height: 13,
-                    borderTopColor: "var(--tr-accent)",
-                  }}
-                />{" "}
-                Starting Appium… {secs}s
-              </>
-            ) : (
-              <>▶ Start Appium server</>
-            )}
-          </button>
-
-          {/* Not a black box: these are the two paths the tester was being asked
-              to find, so show which ones were found. */}
-          <div style={{ fontSize: 10.5, color: "var(--tr-dim)", lineHeight: 1.6, fontFamily: mono }}>
-            {phase === "starting" ? "loading drivers — the first start is the slow one" : "will run with"}
-            <div>JAVA_HOME={setup.javaHome || "?"}</div>
-            <div>ANDROID_HOME={setup.sdkRoot || "?"}</div>
-          </div>
-        </>
-      ) : (
-        // Nothing to press: the server cannot be started here, and each missing
-        // piece has its own install step.
-        setup.missing &&
-        setup.missing.length > 0 && (
-          <div
-            style={{
-              fontSize: 11.5,
-              color: "var(--tr-soft)",
-              lineHeight: 1.6,
-              whiteSpace: "pre-wrap",
-              display: "flex",
-              flexDirection: "column",
-              gap: 8,
-            }}
-          >
-            {setup.missing.map((m) => (
-              <div key={m}>{m}</div>
-            ))}
-          </div>
-        )
-      )}
-
-      {err && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={{ fontSize: 11.5, color: "var(--tr-rec)", fontWeight: 700 }}>
-            Appium did not start.
-          </div>
-          {/* Appium's own log tail, which is the only thing that explains a
-              failure like a missing driver or an occupied port. */}
-          <pre
-            style={{
-              margin: 0,
-              maxHeight: 160,
-              overflow: "auto",
-              fontFamily: mono,
-              fontSize: 10.5,
-              lineHeight: 1.5,
-              color: "var(--tr-text-2)",
-              background: "var(--tr-sunken)",
-              border: "1px solid var(--tr-border)",
-              borderRadius: 8,
-              padding: 10,
-              whiteSpace: "pre-wrap",
-            }}
-          >
-            {err}
-          </pre>
-          <button
-            type="button"
-            onClick={go}
-            style={{ ...S.btn, ...S.btnGhost, alignSelf: "flex-start" }}
-          >
-            Try again
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// The no-device case, with the fix attached to it — the sibling of
-// AppiumStarter above, and there for the same reason.
+// The no-device case, with the fix attached to it.
 //
 // The diagnostic this replaces ended in "start an emulator (Android Studio >
 // Device Manager)", which is wrong in two ways on a machine that is not the
@@ -7574,7 +7376,7 @@ function DeviceStarter({ caps, onStarted }) {
     setPhase("starting");
     try {
       await startEmulator(avd);
-      // A booted device is not the whole story — Appium still has to see it —
+      // A booted device is not the whole story — Mobilewright still has to see it —
       // so hand back to the capability probe rather than declaring success.
       await onStarted();
       setPhase("idle");
@@ -7599,7 +7401,7 @@ function DeviceStarter({ caps, onStarted }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       {phase === "starting" ? (
-        <div style={{ ...S.dataWarn, margin: 0, alignItems: "flex-start", ...S.appiumStarting }}>
+        <div style={{ ...S.dataWarn, margin: 0, alignItems: "flex-start", ...S.setupStarting }}>
           <span
             style={{ ...S.icon, ...S.spin, width: 12, height: 12, borderTopColor: "var(--tr-info)", marginTop: 2 }}
           />
@@ -7610,7 +7412,7 @@ function DeviceStarter({ caps, onStarted }) {
           </span>
         </div>
       ) : left !== null ? (
-        <div style={{ ...S.dataWarn, margin: 0, alignItems: "flex-start", ...S.appiumStarting }}>
+        <div style={{ ...S.dataWarn, margin: 0, alignItems: "flex-start", ...S.setupStarting }}>
           <span style={{ marginTop: 1 }}>⏳</span>
           <span>
             No device attached — booting {(avd || "").replace(/_/g, " ") || "the emulator"} in{" "}
@@ -8109,7 +7911,7 @@ function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart
     };
   }, []);
 
-  // Re-runnable rather than a bare on-mount effect: starting an Appium server
+  // Re-runnable rather than a bare on-mount effect: booting an emulator
   // changes the answer, and so does attaching a device, so the dialog has to be
   // able to ask again without being closed and reopened.
   const probe = useCallback(async () => {
@@ -8257,7 +8059,7 @@ function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart
               title="📱 Mobile app"
               blurb={
                 mobileBlocked ||
-                "Record against a native Android app on a connected device or emulator, through Appium."
+                "Record against a native Android or iOS app on a connected device or emulator, through Mobilewright. iOS needs a Mac."
               }
               blocked={mobileBlocked}
               kind={kind}
@@ -8292,16 +8094,13 @@ function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {/* Say plainly what is missing rather than showing a dead Start
                   button — each cause has a different fix. */}
-              {/* A missing server is the one blocker with a fix this UI can
-                  perform, so it gets its own component; the rest can only be
-                  explained. */}
-              {caps && !caps.available && caps.blocker === "server" && (
-                <AppiumStarter caps={caps} onStarted={probe} />
-              )}
+              {/* A missing device is the one blocker with a fix this UI can
+                  perform, so it gets its own component; the rest (Mobilewright
+                  not installed, a Node too old for it) can only be explained. */}
               {caps && !caps.available && (caps.blocker === "device" || caps.blocker === "adb") && (
                 <DeviceStarter caps={caps} onStarted={probe} />
               )}
-              {caps && !caps.available && !["server", "device", "adb"].includes(caps.blocker) && (
+              {caps && !caps.available && !["device", "adb"].includes(caps.blocker) && (
                 // dataWarn carries the side margins of the steps list it was
                 // written for; in this padded column they read as a misaligned
                 // inset against everything else.
@@ -14213,7 +14012,7 @@ const S = {
   // info colour. Red here would say the start had already gone wrong, which is
   // the exact misreading this state exists to prevent.
   // Tinted from --tr-info itself, so the wash follows the theme with it.
-  appiumStarting: {
+  setupStarting: {
     background: "color-mix(in srgb, var(--tr-info) 10%, transparent)",
     border: "1px solid color-mix(in srgb, var(--tr-info) 35%, transparent)",
     color: "var(--tr-info)",

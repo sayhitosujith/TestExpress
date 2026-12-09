@@ -242,8 +242,8 @@ const iterTitle = (title) => '`' + tpl(title) + ' — ${ROW.label}`';
 // in-browser run resolve identically.
 //
 // `runner` is the command the emitted comments tell the reader to use. It is a
-// parameter because the same block is embedded in both a Playwright spec and an
-// Appium one, and a mobile spec telling you to run `npx playwright test` is an
+// parameter because the same block is embedded in both a Playwright spec and a
+// Mobilewright one, and a mobile spec telling you to run `npx playwright test` is an
 // instruction that does not work.
 function dataBlock(steps, set, runner = 'npx playwright test') {
   const vars = varMap(set);

@@ -19,9 +19,10 @@ const {
   nodeAt,
   describe: describeNode,
   selectorsFor,
-  xpathFor,
+  typeFallbackFor,
   isIdentifiable,
 } = require('../testrunner/mobileTree');
+const { parseSelector, normalizeSelector } = require('../../testrunner/mobileSelectors');
 
 const xml = fs.readFileSync(path.join(__dirname, 'fixtures', 'android-settings.xml'), 'utf8');
 const nodes = parseTree(xml);
@@ -92,7 +93,7 @@ test('hit-testing returns null outside the screen', () => {
   assert.equal(nodeAt(nodes, 99999, 99999), null);
 });
 
-test('primary selector is unique within the tree', () => {
+test('primary selector resolves to exactly the node that was hit', () => {
   // The other half of the same regression: resource-id looked authoritative but
   // "android:id/title" matches every row on the screen.
   const hits = [0.2, 0.3, 0.4, 0.5, 0.6]
@@ -101,36 +102,52 @@ test('primary selector is unique within the tree', () => {
   assert.ok(hits.length);
   for (const hit of hits) {
     const d = describeNode(hit, nodes);
-    const matches = countMatches(d.selector, hit);
-    assert.equal(matches, 1, `"${d.selector}" matches ${matches} nodes, expected 1`);
+    const found = resolve(d.selector);
+    assert.equal(found.length, 1, `"${d.selector}" matches ${found.length} nodes, expected 1`);
   }
 });
 
-test('ambiguous selectors are pinned with an instance index', () => {
+test('ambiguous selectors are pinned to their own node', () => {
   // A node identified only by a shared resource-id must still get a locator that
-  // resolves to it alone.
+  // resolves to it alone — and to *it*, so the index has to be counted against
+  // the same predicate that made the selector ambiguous.
   const shared = nodes.filter((n) => n.attrs['resource-id'] === 'android:id/title');
   assert.ok(shared.length > 1, 'fixture should contain a repeated resource-id');
   const sels = selectorsFor(shared[2], nodes);
-  assert.ok(
-    sels.some((s) => /\.instance\(\d+\)/.test(s) || /^\(\/\/.*\)\[\d+\]$/.test(s) || s.startsWith('//')),
-    `expected a pinned or structural locator, got: ${sels.join(' | ')}`,
-  );
-});
-
-test('every node gets at least one selector', () => {
-  for (const n of nodes) {
-    const sels = selectorsFor(n, nodes);
-    assert.ok(sels.length > 0, `no selector for ${n.cls}`);
-    assert.ok(sels.every((s) => typeof s === 'string' && s.length));
+  const pinned = sels.filter((s) => / >> nth=\d+$/.test(s));
+  assert.ok(pinned.length, `expected a pinned locator, got: ${sels.join(' | ')}`);
+  for (const sel of pinned) {
+    assert.deepEqual(resolve(sel), [shared[2]], `"${sel}" does not resolve to the node it was built for`);
   }
 });
 
-test('xpathFor builds a rooted positional path', () => {
+test('every node gets at least one selector, all in the Mobilewright format', () => {
+  for (const n of nodes) {
+    const sels = selectorsFor(n, nodes);
+    assert.ok(sels.length > 0, `no selector for ${n.cls}`);
+    for (const s of sels) assert.ok(parseSelector(s), `not a parseable selector: ${s}`);
+  }
+});
+
+test('typeFallbackFor pins a node by type and position', () => {
   const deep = nodes.find((n) => n.depth > 3);
-  const xp = xpathFor(deep);
-  assert.ok(xp.startsWith('//'), xp);
-  assert.ok(/\[\d+\]$/.test(xp), xp);
+  const sel = typeFallbackFor(deep, nodes);
+  assert.match(sel, /^type=[\w.]+ >> nth=\d+$/);
+  assert.deepEqual(resolve(sel), [deep]);
+});
+
+test('legacy Appium selectors translate to the Mobilewright format', () => {
+  // Recordings made before the engine change must replay without migration.
+  assert.equal(normalizeSelector('~Sign in'), 'label=Sign in');
+  assert.equal(normalizeSelector('id=com.app:id/login'), 'testId=com.app:id/login');
+  assert.equal(normalizeSelector('android=new UiSelector().text("Say \\"hi\\"")'), 'text=Say "hi"');
+  assert.equal(
+    normalizeSelector('android=new UiSelector().resourceId("android:id/title").text("Apps").instance(1)'),
+    'testId=android:id/title && text=Apps >> nth=1',
+  );
+  // No Mobilewright equivalent: replay skips these and tries the next selector.
+  assert.equal(normalizeSelector('//android.widget.TextView[3]'), null);
+  assert.equal(normalizeSelector('android=new UiSelector().scrollable(true)'), null);
 });
 
 test('isIdentifiable is false for anonymous containers', () => {
@@ -150,37 +167,24 @@ test('describe reports the fields a step needs', () => {
   assert.equal(d.selectors[0], d.selector);
 });
 
-// Function declarations, not const arrows: the tests above run at module top
-// level and call these before this point in the file.
-function unesc(s) {
-  return s.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
-}
-
-// Approximates on the parsed tree what the driver would resolve on the device.
-// Only the forms the generator actually emits need to be understood here.
-function countMatches(sel, node) {
-  let m;
-  if ((m = /^~(.*)$/.exec(sel))) {
-    return nodes.filter((n) => (n.attrs['content-desc'] || n.attrs.name) === m[1]).length;
-  }
-  if ((m = /^android=new UiSelector\(\)\.text\("(.*)"\)$/.exec(sel))) {
-    return nodes.filter((n) => n.attrs.text === unesc(m[1])).length;
-  }
-  if ((m = /^android=new UiSelector\(\)\.resourceId\("(.*)"\)$/.exec(sel))) {
-    return nodes.filter((n) => n.attrs['resource-id'] === unesc(m[1])).length;
-  }
-  if ((m = /^android=new UiSelector\(\)\.resourceId\("(.*)"\)\.text\("(.*)"\)$/.exec(sel))) {
-    return nodes.filter(
-      (n) => n.attrs['resource-id'] === unesc(m[1]) && n.attrs.text === unesc(m[2]),
-    ).length;
-  }
-  if ((m = /^\/\/([\w.]+)\[@text="(.*)"\]$/.exec(sel))) {
-    return nodes.filter((n) => n.cls === m[1] && n.attrs.text === unesc(m[2])).length;
-  }
-  // Pinned or structural forms resolve to one by construction.
-  if (/\.instance\(\d+\)$/.test(sel) || /^\(\/\/.*\)\[\d+\]$/.test(sel)) return 1;
-  if (sel.startsWith('//') && node) return 1;
-  return NaN;
+// A function declaration, not a const arrow: the tests above run at module top
+// level and call it before this point in the file.
+//
+// The nodes a stored selector resolves to on the parsed tree, approximating
+// Mobilewright's exact matching: label falls back to content-desc, text to
+// label or value, testId is the resource-id, nth is 0-based over the matches.
+function resolve(sel) {
+  const parsed = parseSelector(sel);
+  if (!parsed) return [];
+  const has = {
+    label: (n, v) => (n.attrs.label || n.attrs['content-desc'] || n.attrs.name || '') === v,
+    text: (n, v) => (n.attrs.text || n.attrs.label || n.attrs.value || '') === v,
+    testId: (n, v) => (n.attrs['resource-id'] || '') === v,
+    type: (n, v) => n.cls === v,
+  };
+  const matches = nodes.filter((n) => parsed.parts.every((p) => has[p.kind](n, p.value)));
+  if (parsed.nth == null) return matches;
+  return matches[parsed.nth] ? [matches[parsed.nth]] : [];
 }
 
 console.log(failures ? `\n${failures} test(s) failed` : '\nall tests passed');

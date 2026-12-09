@@ -143,8 +143,8 @@ app.use('/api/patients', patientsRouter);
 // Real-browser test engine. Answers 501 with install instructions if Playwright
 // is absent, so the rest of the API is unaffected either way.
 app.use('/api/testrunner', testrunnerRouter);
-// Native-mobile test engine (Appium). Answers `available: false` with the setup
-// step that is missing — server, adb, device — rather than failing the request,
+// Native-mobile test engine (Mobilewright). Answers `available: false` with the
+// setup step that is missing — engine, adb, device — rather than failing the request,
 // so the recorder can offer or hide the engine on its own.
 app.use('/api/mobile', mobileRouter);
 // Load testing (JMeter or k6, picked per run). Needs the "performance" plan

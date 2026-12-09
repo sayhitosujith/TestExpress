@@ -1,7 +1,7 @@
-// User story -> native Android test: the Appium engine's steps, exported by
-// ../../testrunner/pom.js as WebdriverIO screen objects plus a spec.
+// User story -> native mobile test: the Mobilewright engine's steps, exported by
+// ../../testrunner/pom.js as screen objects plus a spec.
 //
-// The grounding is the app's first screen as Appium sees it — the accessibility
+// The grounding is the app's first screen as the device reports it — the accessibility
 // hierarchy, parsed by ../testrunner/mobileTree.js, the same module the mobile
 // recorder takes its locators from. So an element the model picks by ref carries
 // exactly the selector bundle a recorded tap on it would.
@@ -23,13 +23,13 @@ const SCHEMA = testSchema(
   ),
 );
 
-const SYSTEM = `You turn a user story into ONE automated test for a native Android app, for TestExpress. Your steps are replayed through Appium and exported as WebdriverIO screen objects, so every step must be executable as written.
+const SYSTEM = `You turn a user story into ONE automated test for a native Android or iOS app, for TestExpress. Your steps are replayed through Mobilewright and exported as Mobilewright screen objects, so every step must be executable as written.
 
 The test already starts with the app open on its first screen. Do not add a step to launch it.
 
 Elements:
 - When a screen inventory is given, every step on that screen must use elementRef with a ref from it. Never invent a ref, and never write a selector for an element that is in the inventory.
-- Only for elements on later screens, or when no inventory is given, set elementRef to "" and write an Appium selector: "~accessibility id" first, then android=new UiSelector().text("Exact text"), then android=new UiSelector().resourceId("pkg:id/name").
+- Only for elements on later screens, or when no inventory is given, set elementRef to "" and write a selector: "label=Accessibility label" first, then "text=Exact visible text", then "testId=resource-or-accessibility-identifier". Combine two with " && " (e.g. "type=Button && text=Save") and pick the Nth match with " >> nth=1" only when nothing else is unique.
 
 Steps:
 - Actions: click (tap), fill (type into a field), check (set a switch or checkbox), assert, back (system back), swipe (scroll; set direction), wait.
@@ -42,11 +42,11 @@ Steps:
 Everything this one test does not cover goes in coverageNotes. Do not pad it.`;
 
 /**
- * The actionable and readable elements of a screen, from Appium's page source.
+ * The actionable and readable elements of a screen, from the device's view tree.
  *
  * Kept: anything a user can tap, type into or toggle, and anything carrying
  * text (what an assertion reads). Unnamed layout containers are dropped — they
- * have only a positional XPath, which is not a locator worth offering.
+ * have only a positional type-and-index locator, which is not worth offering.
  *
  * @param {string} xml the page source.
  * @returns {{elements: object[]}}
@@ -93,7 +93,7 @@ function buildPrompt({ story, app, inventory }) {
   if (inventory && inventory.elements.length) {
     parts.push('', '# Screen inventory of the first screen', describeInventory(inventory));
   } else {
-    parts.push('', 'No screen inventory is available: write an Appium selector for every element step.');
+    parts.push('', 'No screen inventory is available: write a selector for every element step.');
   }
   return parts.join('\n');
 }

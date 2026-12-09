@@ -11,13 +11,14 @@
 // same shape scripts/review-tests.js writes to disk.
 //
 // A native recording has no page objects in that sense, so it goes in
-// tests/mobile as its single-file WebdriverIO bundle.
+// tests/mobile as its single-file Mobilewright bundle, beside the
+// mobilewright.config.ts that `npx mobilewright test` cannot start without.
 //
 // CommonJS and free of React and the DOM, like ./pom and ./spec, so the Node
 // side can require it too. No object spread, for the reason ./pom.js gives.
 
-const { pwPageImport, playwrightPageClass, toAppiumPom, toPlaywrightPom, newRegistry } = require('./pom');
-const { isMobileTest } = require('./mobileSpec');
+const { pwPageImport, playwrightPageClass, toMobilewrightPom, toPlaywrightPom, newRegistry } = require('./pom');
+const { MOBILE_CONFIG_NAME, isMobileTest, mobilewrightConfigSource } = require('./mobileSpec');
 const { slug } = require('./spec');
 
 const ROOT = 'tests';
@@ -79,7 +80,7 @@ function buildWorkspaceFiles(input) {
 
   tests.forEach((t) => {
     if (isMobileTest(t)) {
-      const pom = toAppiumPom(t, t.startUrl, input.dataSetFor(t));
+      const pom = toMobilewrightPom(t, t.startUrl, input.dataSetFor(t));
       files.push({ path: uniquePath(`${ROOT}/mobile`, pom.spec.fileName), source: pom.bundle, kind: 'mobile', testId: t.id });
       return;
     }
@@ -90,6 +91,16 @@ function buildWorkspaceFiles(input) {
     });
     files.push({ path: uniquePath(`${ROOT}/${specDir}`, pom.spec.fileName), source: pom.spec.source, kind: 'spec', testId: t.id });
   });
+
+  const firstMobile = tests.find(isMobileTest);
+  if (firstMobile) {
+    files.push({
+      path: `${ROOT}/mobile/${MOBILE_CONFIG_NAME}`,
+      source: mobilewrightConfigSource(firstMobile.platform),
+      kind: 'mobile',
+      testId: null,
+    });
+  }
 
   // After every spec, because each one may have added methods to a page another
   // spec already created.

@@ -501,7 +501,7 @@ function Welcome() {
     { Icon: IconRecord,  label: "Record & Replay",     note: "Clicks and typing become steps" },
     { Icon: IconHeal,    label: "Self-Healing",        note: "Repairs a moved locator" },
     { Icon: IconBrowser, label: "Real Browsers",       note: "Chromium, Firefox, WebKit" },
-    { Icon: IconMobile,  label: "Android Apps",        note: "Native, over Appium" },
+    { Icon: IconMobile,  label: "Android Apps",        note: "Native, over Mobilewright" },
     { Icon: IconData,    label: "Data Sets",           note: "{{email}} instead of literals" },
     { Icon: IconClock,   label: "Scheduled Runs",      note: "Every 15m, hourly or daily" },
     { Icon: IconCode,    label: "Playwright Export",   note: "A spec you can commit" },
@@ -554,8 +554,8 @@ function Welcome() {
       tag: "Native apps",
       Icon: IconMobile,
       blurb:
-        "Records against a real device or emulator through Appium. Taps and typing are captured the same way, and the same step list replays them.",
-      limit: "Needs an Appium server, adb and a connected device.",
+        "Records against a real device or emulator through Mobilewright. Taps and typing are captured the same way, and the same step list replays them.",
+      limit: "Needs adb and a connected device or emulator; iOS needs a Mac.",
     },
   ];
 
@@ -586,14 +586,14 @@ function Welcome() {
   // is how a landing page ends up showing the wrong company's logo.
   //
   // A version is shown only where the label and the number genuinely refer to
-  // the same thing. Appium and DB Testing show the client library actually
-  // driving them (webdriverio, pg) rather than a server/engine version this
+  // the same thing. Mobilewright is the engine itself; DB Testing shows the
+  // client library actually driving it (pg) rather than a server version this
   // codebase has no way to know. API Automation and Security Testing have no
   // pinned dependency of their own at all, so they carry the "New" flag
   // instead of a fabricated number.
   const builtOn = [
     { name: "Playwright",           role: "Real-browser engine and export format", version: versionOf("playwright") },
-    { name: "Appium",               role: "Android & IOS device automation",        version: versionOf("webdriverio") },
+    { name: "Mobilewright",         role: "Android & iOS device automation",        version: versionOf("mobilewright") },
     { name: "API Automation",       role: "Request, response and contract checks", isNew: true },
     { name: "Performance Testing",  role: "Load testing with JMeter",              version: JMETER_VERSION, isNew: true },
     { name: "Security Testing",     role: "Vulnerability and penetration checks",  isNew: true },
@@ -619,7 +619,7 @@ function Welcome() {
     },
     {
       q: "What does the Android side need?",
-      a: "An Appium server, adb, and a device or emulator. If a server is not running or no device is attached, the recorder says which of those is missing and offers to start it — it can launch Appium and boot an emulator for you rather than handing you the commands.",
+      a: "adb and a device or emulator; Mobilewright, the engine, ships with TestExpress and needs no server of its own. If no device is attached, the recorder says so and offers to boot an emulator for you rather than handing you the commands. iOS devices and simulators need the backend running on a Mac.",
     },
     {
       q: "What happens when the app's markup changes?",
@@ -1311,7 +1311,7 @@ function Welcome() {
             // Plain text: these columns list what the product does; the header
             // and the calls to action are what take you into the app.
             { title: "Product", items: ["Open the recorder", "Sign in", "Create account", "Your profile"] },
-            { title: "Engines", items: ["Playwright", "Chromium · Firefox · WebKit", "Appium", "Extent Reports"] },
+            { title: "Engines", items: ["Playwright", "Chromium · Firefox · WebKit", "Mobilewright", "Extent Reports"] },
             { title: "Capabilities", items: ["Self-healing locators", "Named data sets", "Scheduled runs", "Playwright export"] },
           ].map(({ title, items }) => (
             <div key={title}>

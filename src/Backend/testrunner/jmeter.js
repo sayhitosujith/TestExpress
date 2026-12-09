@@ -6,7 +6,7 @@
 // JMeter itself generates into the summary the UI shows.
 //
 // This does not follow the shape of the other three engines. Playwright and
-// Appium are step-by-step: the client drives one HTTP call per recorded step
+// Mobilewright are step-by-step: the client drives one HTTP call per recorded step
 // and gets an answer back in milliseconds. A load test is the opposite — one
 // long-running external process that JMeter itself paces for minutes and that
 // produces its result as a file once it exits — so this module is a batch-job
@@ -24,8 +24,7 @@ const { runProcess } = require('./loadProcess');
 /**
  * Locate a JDK. JMeter is a JVM application and does not run without one.
  *
- * Checked in the same spirit as testrunner/appiumServer.js's findJavaHome:
- * a deploy image installs a JRE at a known apt path, and a developer's own
+ * Found rather than asked for: a deploy image installs a JRE at a known apt path, and a developer's own
  * machine may have JAVA_HOME set or a JDK under one of the usual roots —
  * neither should require typing a path in by hand.
  *
@@ -80,8 +79,7 @@ function findJavaHome() {
  * itself, and on Windows a `.bat` cannot be handed to `child_process.spawn`
  * directly — Windows' CreateProcess only runs real executables, so spawning
  * one without `shell: true` fails with EINVAL. Rather than go through a
- * shell (the thing appiumServer.js avoids for the same reason, spawning
- * `node <entry.js>` instead of the `appium` shim), this invokes `java -jar`
+ * shell, this invokes `java -jar`
  * on the jar directly, which is exactly what the wrapper script does as its
  * last step and works identically on every platform.
  *
@@ -130,7 +128,7 @@ function findJmeterHome() {
 /**
  * Can this machine run a load test, and with what?
  *
- * Answered up front, the same way appiumServer.preflight() is: "JMeter is not
+ * Answered up front: "JMeter is not
  * installed" is a setup problem the UI should show as a disabled engine with
  * install steps, not something discovered by pressing Run and reading a stack
  * trace.

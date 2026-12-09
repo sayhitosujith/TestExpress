@@ -1,6 +1,6 @@
 'use strict';
 
-// Native-mobile engine for TestExpress.
+// Native-mobile engine for TestExpress, on Mobilewright (../testrunner/mobilewright).
 //
 // Deliberately the same HTTP surface as routes/testrunner.js — capabilities,
 // session, recording, assert, steps, step, screenshot, input, pick — so the
@@ -19,15 +19,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const multer = require('multer');
-const {
-  MobileDriver,
-  capabilities,
-  installApk,
-  listPackages,
-  readApkInfo,
-  DEFAULT_APPIUM_URL,
-} = require('../testrunner/appium');
-const appiumServer = require('../testrunner/appiumServer');
+const { MobileDriver, capabilities, installApp, listApps } = require('../testrunner/mobilewright');
+const { readApkInfo } = require('../testrunner/androidSdk');
 const emulator = require('../testrunner/emulator');
 const { runStep, stepForTap } = require('../testrunner/mobileReplay');
 const storyMobile = require('../storyGen/mobile');
@@ -43,8 +36,8 @@ const router = express.Router();
 // builds anyway.
 //
 // diskStorage rather than plain `dest` for one reason: `dest` names the file
-// with a bare random hash, and `adb install` refuses outright to install
-// anything whose name does not end in .apk. The name is generated here rather
+// with a bare random hash, and an Android install refuses outright anything
+// whose name does not end in .apk. The name is generated here rather
 // than taken from the upload so that a crafted `originalname` cannot steer the
 // write out of the temp directory.
 const APK_DIR = path.join(os.tmpdir(), 'testexpress-apk');
@@ -116,8 +109,8 @@ function noteApp(s, app) {
   }
 }
 
-async function createSession({ platform, udid, app, appiumUrl }) {
-  const driver = await MobileDriver.open({ platform, udid, app, appiumUrl });
+async function createSession({ platform, udid, app }) {
+  const driver = await MobileDriver.open({ platform, udid, app });
   const id = crypto.randomUUID();
   const s = {
     id,
@@ -191,62 +184,19 @@ async function refresh(s) {
   }
 }
 
+// There is no engine server to start or stop: Mobilewright reaches the device
+// through mobilecli, which it ships, so the Appium /server routes are gone.
 router.get('/capabilities', async (req, res) => {
   try {
-    const caps = await capabilities(req.query.appiumUrl || DEFAULT_APPIUM_URL);
-    // Composed here rather than inside capabilities(): whether a server *could*
-    // be started is a fact about this host's install, not about the engine, and
-    // the engine module has no business knowing how to spawn one.
-    const pre = appiumServer.preflight();
-    res.json({
-      ...caps,
-      sessions: sessions.size,
-      canStartServer: caps.blocker === 'server' && pre.canStart,
-      serverSetup: { javaHome: pre.javaHome, sdkRoot: pre.sdkRoot, missing: pre.missing },
-    });
+    res.json({ ...(await capabilities()), sessions: sessions.size });
   } catch (err) {
     res.json({ available: false, devices: [], apps: [], reason: err.message });
   }
 });
 
-// ---- the local Appium server ----------------------------------------------
-//
-// Offered because the alternative is asking the tester to find ANDROID_HOME and
-// JAVA_HOME by hand — see the header of ../testrunner/appiumServer.
-
-router.get('/server', async (req, res) => {
-  try {
-    res.json(await appiumServer.status(req.query.appiumUrl || DEFAULT_APPIUM_URL));
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-router.post('/server/start', async (req, res) => {
-  try {
-    res.json(await appiumServer.start(req.body?.appiumUrl || DEFAULT_APPIUM_URL));
-  } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
-  }
-});
-
-router.post('/server/stop', async (req, res) => {
-  try {
-    // Refuse while a session is live: killing the server underneath one turns a
-    // recording into a stream of unexplained failures.
-    if (sessions.size) {
-      res.status(409).json({ error: `${sessions.size} session(s) are still using it` });
-      return;
-    }
-    res.json(await appiumServer.stop());
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
 // The virtual devices this machine could boot, and what is missing if it cannot.
 // Asked separately from /capabilities so the "no device" panel can refresh its
-// AVD list after somebody creates one without re-probing Appium.
+// AVD list after somebody creates one without re-probing every device.
 router.get('/emulator', async (req, res) => {
   try {
     res.json(await emulator.preflight());
@@ -274,9 +224,9 @@ router.post('/emulator/start', async (req, res) => {
 // making the user type a package name from memory.
 router.get('/apps', async (req, res) => {
   try {
-    res.json({ apps: await listPackages(req.query.udid) });
+    res.json({ apps: await listApps(req.query.udid, req.query.platform || 'Android') });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -284,7 +234,7 @@ router.get('/apps', async (req, res) => {
  * Install an APK chosen on the tester's own machine and report what it is.
  *
  * The browser will not disclose a picked file's real path — so the bytes are
- * uploaded rather than a path being passed to adb. The package name is read from
+ * uploaded rather than a path being passed to the device. The package name is read from
  * the APK itself rather than by diffing the device's package list, because
  * reinstalling an app that is already there would produce no diff at all.
  *
@@ -307,7 +257,7 @@ router.post('/apk', upload.single('apk'), async (req, res) => {
       throw e;
     }
     const info = await readApkInfo(file.path);
-    await installApk(file.path, req.body?.udid || undefined);
+    await installApp(file.path, req.body?.udid || undefined, 'Android');
     res.json({
       ...info,
       fileName: file.originalname,
@@ -327,7 +277,6 @@ router.post('/session', async (req, res) => {
       platform: req.body?.platform,
       udid: req.body?.udid,
       app: req.body?.app,
-      appiumUrl: req.body?.appiumUrl,
     });
     res.json(state(s));
   } catch (err) {
@@ -443,9 +392,9 @@ router.get('/session/:id/screenshot', async (req, res) => {
   if (!s) return;
   try {
     const buf = await s.driver.screenshot();
-    // Appium serves PNG only — there is no quality knob to trade away. The pane
-    // requests one frame at a time and waits for it, so a heavier frame costs
-    // frame rate rather than piling up requests.
+    // PNG, full size: the pane maps clicks back to device pixels from it. The
+    // pane requests one frame at a time and waits for it, so a heavier frame
+    // costs frame rate rather than piling up requests.
     res.set('Content-Type', 'image/png');
     res.set('Cache-Control', 'no-store');
     res.send(buf);
@@ -578,7 +527,7 @@ router.post('/session/:id/pick', async (req, res) => {
   }
 });
 
-// The accessibility tree as the device reports it. Not used by the recorder, but
+// The accessibility tree as the device reports it, in the XML shape ../testrunner/mobileTree parses. Not used by the recorder, but
 // it is the only way to see why a locator did not match, and reading it beats
 // guessing from a screenshot.
 router.get('/session/:id/source', async (req, res) => {
@@ -620,7 +569,7 @@ async function readFirstScreen({ app, udid }) {
 // POST /api/mobile/story  { story, app, udid }
 //
 // Signed in and on the plan that carries Android, unlike the rest of this
-// router: every call spends the server's Anthropic key. Without a device the
+// router: every call spends the configured AI's key. Without a device the
 // story is still written, every locator marked unverified.
 router.post('/story', authenticate, requirePlan('android'), requireAi, async (req, res) => {
   const { story, app, udid } = req.body || {};

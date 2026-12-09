@@ -15,6 +15,7 @@
 // analogue of navigate), `back` (Android's hardware button) and `swipe`.
 
 const { parseTree, nodeAt, describe } = require('./mobileTree');
+const { normalizeSelector } = require('../../testrunner/mobileSelectors');
 
 const DEFAULT_TIMEOUT = 8000;
 // Native screens settle slower than web pages: an activity transition plus an
@@ -40,17 +41,16 @@ const normText = (s) => (s || '').trim().replace(/\s+/g, ' ');
  *
  * Text is often the most durable thing about a native control too — a row keeps
  * its label across an OS upgrade that renumbered every internal id — so it is
- * appended even when the recorded selectors look specific.
+ * appended even when the recorded selectors look specific. The list may mix
+ * the Mobilewright format with Appium strings from older recordings; the
+ * driver reads both (../../testrunner/mobileSelectors).
  */
 function selectorsOf(st) {
   const list = (st.selectors && st.selectors.length ? st.selectors : [st.selector]).filter(Boolean);
   const text = st.text || (st.action === 'assert' && st.assertType === 'text' ? st.expected : null);
   if (text) {
-    const esc = String(text).replace(/"/g, '\\"');
-    if (!list.some((s) => s.includes(`"${esc}"`))) {
-      list.push(`android=new UiSelector().text("${esc}")`);
-      list.push(`~${text}`);
-    }
+    const have = new Set(list.map(normalizeSelector));
+    for (const extra of [`text=${text}`, `label=${text}`]) if (!have.has(extra)) list.push(extra);
   }
   return list;
 }
@@ -82,12 +82,12 @@ async function assertStep(driver, st, timeout) {
     if (found) {
       try {
         if (st.assertType === 'exists') {
-          if (await found.el.isDisplayed()) return;
+          if (await found.el.isVisible()) return;
           last = `element found but never became visible — ${summary(st)}`;
         } else {
           // `value` and `text` are the same attribute on a native control: a
           // field's contents are its text, so both read the same way.
-          const actual = normText(await found.el.getText());
+          const actual = normText(await found.el.getText({ timeout: 400 }));
           if (String(actual).includes(st.expected || '')) return;
           last = `expected "${st.expected}", got "${String(actual).slice(0, 60)}"`;
         }
@@ -96,14 +96,14 @@ async function assertStep(driver, st, timeout) {
       }
     }
     if (Date.now() >= end) throw new Error(last);
-    await driver.driver.pause(200);
+    await driver.pause(200);
   }
 }
 
 /**
  * Run one step against a device.
  *
- * @param {import('./appium').MobileDriver} driver live session
+ * @param {import('./mobilewright').MobileDriver} driver live session
  * @param {object} st the recorded step
  * @param {object} session carries `implicit`, the running auto-wait budget, and
  *   `baseApp`, the package the recording started in
@@ -131,13 +131,13 @@ async function runStep(driver, st, session, onHold) {
     case 'wait': {
       const ms = Math.max(0, Number(st.ms) || 0);
       if (onHold) await onHold(ms, st.label || 'wait');
-      else await driver.driver.pause(ms);
+      else await driver.pause(ms);
       return { holdMs: ms };
     }
 
     case 'back':
       await driver.back();
-      await driver.driver.pause(400);
+      await driver.pause(400);
       return { holdMs: 0 };
 
     case 'scroll':
@@ -145,7 +145,7 @@ async function runStep(driver, st, session, onHold) {
       await driver.swipe(st.direction || 'down', st.percent);
       // Let the fling settle: reading the tree mid-animation yields rects that
       // are already stale by the time the next step uses them.
-      await driver.driver.pause(500);
+      await driver.pause(500);
       return { holdMs: 0 };
 
     case 'assert':
@@ -157,8 +157,7 @@ async function runStep(driver, st, session, onHold) {
     // previous step saved survived leaving the screen.
     case 'reload': {
       const pkg = (await driver.currentApp()) || session.baseApp;
-      await driver.driver.execute('mobile: terminateApp', { appId: pkg }).catch(() => {});
-      await driver.launchApp(pkg);
+      await driver.restartApp(pkg);
       return { holdMs: 0 };
     }
 
@@ -178,25 +177,22 @@ async function runStep(driver, st, session, onHold) {
   switch (st.action) {
     case 'fill': {
       const el = await requireMatch(driver, st, timeout);
-      // clearValue then setValue rather than setValue alone: a native field
-      // appends on some drivers, which silently doubles the text.
-      await el.clearValue().catch(() => {});
-      await el.setValue(String(st.value ?? ''));
+      // Mobilewright's fill replaces the field's contents, so a replay never
+      // appends to text left over from the recording.
+      await el.fill(String(st.value ?? ''));
       break;
     }
     case 'check': {
       const el = await requireMatch(driver, st, timeout);
-      const want = !!st.value;
-      const now = (await el.getAttribute('checked')) === 'true';
-      // setChecked has no native equivalent — a toggle is tapped, so tapping an
-      // already-correct switch would turn it back off.
-      if (now !== want) await el.click();
+      // setChecked reads the current state first, so an already-correct switch
+      // is left alone rather than tapped back off.
+      await el.setChecked(!!st.value);
       break;
     }
     case 'click':
     case 'tap': {
       const el = await requireMatch(driver, st, timeout);
-      await el.click();
+      await el.tap();
       break;
     }
     // Recorded when nothing identifiable was under the finger. Brittle by
@@ -219,12 +215,12 @@ async function runStep(driver, st, session, onHold) {
 
   // Let the consequences finish — the tap handler, the activity transition, the
   // animation — before the next step reads the screen.
-  await driver.driver.pause(350);
+  await driver.pause(350);
 
   const hold = holdMsFor(st);
   if (hold) {
     if (onHold) await onHold(hold, st.label || 'save');
-    else await driver.driver.pause(hold);
+    else await driver.pause(hold);
   }
   return { holdMs: hold };
 }
