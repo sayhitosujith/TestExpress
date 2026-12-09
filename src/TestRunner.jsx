@@ -64,6 +64,7 @@ import {
   appLabel,
   emulatorOptions,
   installApk,
+  mobileApps,
   mobileCapabilities,
   mobileKeyInputFor,
   startEmulator,
@@ -7337,16 +7338,87 @@ function KindRadio({ value, title, blurb, kind, onPick, blocked }) {
 // it is a detour even where Studio *is* installed, since an AVD that already
 // exists can be booted from here in one press.
 //
+/**
+ * Booting one AVD, as both device starters drive it: the phase, a seconds
+ * counter while it runs, and the emulator's output if it fails.
+ *
+ * @param {(avd: string) => Promise<void>} onStarted called once the device has
+ *   booted. A booted device is not the whole story — Mobilewright still has to
+ *   see it — so callers re-run the capability probe rather than assume success.
+ * @returns {{phase: "idle"|"starting"|"failed", secs: number, err: string|null,
+ *            boot: (avd: string) => Promise<void>}}
+ */
+function useEmulatorBoot(onStarted) {
+  const [phase, setPhase] = useState("idle");
+  const [err, setErr] = useState(null);
+  const [secs, setSecs] = useState(0);
+
+  // A cold boot runs into minutes. A number that is visibly moving is the
+  // difference between "slow" and "hung" for whoever is watching it.
+  useEffect(() => {
+    if (phase !== "starting") return undefined;
+    const t = setInterval(() => setSecs((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [phase]);
+
+  const boot = async (avd) => {
+    setErr(null);
+    setSecs(0);
+    setPhase("starting");
+    try {
+      await startEmulator(avd);
+      await onStarted(avd);
+      setPhase("idle");
+    } catch (e) {
+      setErr(e.message);
+      setPhase("failed");
+    }
+  };
+
+  return { phase, secs, err, boot };
+}
+
+/** A failed boot: the emulator's own output, and a retry. */
+function BootFailure({ err, onRetry }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <div style={{ fontSize: 11.5, color: "var(--tr-rec)", fontWeight: 700 }}>The device did not start.</div>
+      {/* The emulator's own output, which is the only thing that explains a
+          refusal like "HAXM is not installed" or a full disk. */}
+      <pre
+        style={{
+          margin: 0,
+          maxHeight: 160,
+          overflow: "auto",
+          fontFamily: mono,
+          fontSize: 10.5,
+          lineHeight: 1.5,
+          color: "var(--tr-text-2)",
+          background: "var(--tr-sunken)",
+          border: "1px solid var(--tr-border)",
+          borderRadius: 8,
+          padding: 10,
+          whiteSpace: "pre-wrap",
+        }}
+      >
+        {err}
+      </pre>
+      <button type="button" onClick={onRetry} style={{ ...S.btn, ...S.btnGhost, alignSelf: "flex-start" }}>
+        Try again
+      </button>
+    </div>
+  );
+}
+
 // So: list the AVDs this machine has, boot one, and fall back to instructions
 // that never mention Studio when there is nothing to press.
 function DeviceStarter({ caps, onStarted }) {
-  const [phase, setPhase] = useState("idle"); // idle | starting | failed
-  const [err, setErr] = useState(null);
-  const [secs, setSecs] = useState(0);
   // The probe's own answer is the starting point; re-asked after a boot so the
   // list is right if the tester created an AVD while this was open.
   const [setup, setSetup] = useState(caps.deviceSetup || null);
   const [avd, setAvd] = useState((caps.deviceSetup?.avds || [])[0] || "");
+  const { phase, secs, err, boot } = useEmulatorBoot(onStarted);
+  const go = () => boot(avd);
 
   useEffect(() => {
     let alive = true;
@@ -7361,30 +7433,6 @@ function DeviceStarter({ caps, onStarted }) {
       alive = false;
     };
   }, [caps.deviceSetup]);
-
-  // A cold boot runs into minutes. A number that is visibly moving is the
-  // difference between "slow" and "hung" for whoever is watching it.
-  useEffect(() => {
-    if (phase !== "starting") return undefined;
-    const t = setInterval(() => setSecs((s) => s + 1), 1000);
-    return () => clearInterval(t);
-  }, [phase]);
-
-  const go = async () => {
-    setErr(null);
-    setSecs(0);
-    setPhase("starting");
-    try {
-      await startEmulator(avd);
-      // A booted device is not the whole story — Mobilewright still has to see it —
-      // so hand back to the capability probe rather than declaring success.
-      await onStarted();
-      setPhase("idle");
-    } catch (e) {
-      setErr(e.message);
-      setPhase("failed");
-    }
-  };
 
   const avds = (setup && setup.avds) || [];
   const canStart = !!(setup && setup.canStart);
@@ -7503,36 +7551,106 @@ function DeviceStarter({ caps, onStarted }) {
         )
       )}
 
-      {err && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={{ fontSize: 11.5, color: "var(--tr-rec)", fontWeight: 700 }}>
-            The device did not start.
-          </div>
-          {/* The emulator's own output, which is the only thing that explains a
-              refusal like "HAXM is not installed" or a full disk. */}
-          <pre
-            style={{
-              margin: 0,
-              maxHeight: 160,
-              overflow: "auto",
-              fontFamily: mono,
-              fontSize: 10.5,
-              lineHeight: 1.5,
-              color: "var(--tr-text-2)",
-              background: "var(--tr-sunken)",
-              border: "1px solid var(--tr-border)",
-              borderRadius: 8,
-              padding: 10,
-              whiteSpace: "pre-wrap",
-            }}
+      {err && <BootFailure err={err} onRetry={go} />}
+    </div>
+  );
+}
+
+/**
+ * "Start device" beside the device list, for booting another virtual device
+ * while one is already attached (DeviceStarter covers the none-attached case).
+ *
+ * Offers only AVDs that are not already running: launching one twice makes the
+ * emulator refuse. Closed until pressed, because asking the backend for the
+ * AVD list costs an emulator-binary call that most dialogs never need.
+ *
+ * @param {{onStarted: (avd: string) => Promise<void>}} props `onStarted`
+ *   receives the AVD name, which is also the device id Mobilewright lists it by.
+ */
+function DeviceAdder({ onStarted }) {
+  const [setup, setSetup] = useState(null); // null = closed
+  const [avd, setAvd] = useState("");
+  const { phase, secs, err, boot } = useEmulatorBoot(async (name) => {
+    await onStarted(name);
+    setSetup(null);
+  });
+
+  const open = async () => {
+    const next = await emulatorOptions();
+    const idle = (next.avds || []).filter((a) => !(next.running || []).includes(a));
+    setSetup({ ...next, idle });
+    setAvd(idle[0] || "");
+  };
+
+  if (!setup) {
+    return (
+      <button type="button" onClick={open} style={REC.paceBtn} title="Boot another virtual device">
+        ＋ Start device
+      </button>
+    );
+  }
+
+  const starting = phase === "starting";
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, width: "100%", marginTop: 6 }}>
+      {!setup.canStart ? (
+        <div style={{ fontSize: 11.5, color: "var(--tr-soft)", lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
+          {(setup.missing || []).join("\n\n") || "No emulator is available on this machine."}
+        </div>
+      ) : setup.idle.length === 0 ? (
+        <div style={{ fontSize: 11.5, color: "var(--tr-soft)" }}>
+          Every virtual device on this machine is already running.
+        </div>
+      ) : (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <select
+            value={avd}
+            onChange={(e) => setAvd(e.target.value)}
+            disabled={starting}
+            style={S.dataSetSelect}
+            aria-label="Which virtual device to start"
           >
-            {err}
-          </pre>
-          <button type="button" onClick={go} style={{ ...S.btn, ...S.btnGhost, alignSelf: "flex-start" }}>
-            Try again
+            {setup.idle.map((name) => (
+              <option key={name} value={name}>
+                {name.replace(/_/g, " ")}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={starting || !avd}
+            onClick={() => boot(avd)}
+            style={{
+              ...S.btn,
+              ...S.btnIcon,
+              background: "var(--tr-accent-bg-2)",
+              color: "var(--tr-accent)",
+              border: "1px solid var(--tr-accent-line)",
+              cursor: starting ? "progress" : "pointer",
+            }}
+            title="Runs the SDK's own emulator binary here — no Android Studio involved"
+          >
+            {starting ? (
+              <>
+                <span style={{ ...S.icon, ...S.spin, width: 13, height: 13, borderTopColor: "var(--tr-accent)" }} />{" "}
+                Booting… {secs}s
+              </>
+            ) : (
+              <>▶ Start</>
+            )}
           </button>
         </div>
       )}
+      {!starting && (
+        <button
+          type="button"
+          onClick={() => setSetup(null)}
+          style={{ ...S.btn, ...S.btnGhost, alignSelf: "flex-start" }}
+        >
+          Close
+        </button>
+      )}
+      {err && <BootFailure err={err} onRetry={() => boot(avd)} />}
     </div>
   );
 }
@@ -7897,6 +8015,9 @@ function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart
   const [busy, setBusy] = useState(null); // human-readable stage while working
   const [pct, setPct] = useState(0);
   const [err, setErr] = useState(null);
+  // The APK a refusal could be cured for by replacing the installed copy. Held
+  // so the Replace button can resend it: the file input cannot be refilled.
+  const [replaceable, setReplaceable] = useState(null);
   const fileRef = useRef(null);
 
   // Closing the dialog mid-probe must not write to a component that is gone.
@@ -7935,31 +8056,52 @@ function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart
     return () => document.removeEventListener("keydown", onKey);
   }, [busy, onCancel]);
 
+  // The probe lists apps for the first device only, so any other selected
+  // device has its own list fetched. Keyed by device so a slow answer for one
+  // that is no longer selected cannot show up under another.
+  const [deviceApps, setDeviceApps] = useState(null); // { udid, apps }
+  const firstUdid = caps && caps.devices && caps.devices[0] ? caps.devices[0].udid : null;
+  useEffect(() => {
+    if (!udid || udid === firstUdid) return;
+    mobileApps(udid)
+      .then((apps) => alive.current && setDeviceApps({ udid, apps }))
+      .catch(() => alive.current && setDeviceApps({ udid, apps: [] }));
+  }, [udid, firstUdid]);
+
   const devices = (caps && caps.devices) || [];
-  const installedApps = ((caps && caps.apps) || []).filter(
+  const appsForDevice =
+    udid === firstUdid ? (caps && caps.apps) || [] : deviceApps && deviceApps.udid === udid ? deviceApps.apps : [];
+  const installedApps = appsForDevice.filter(
     (a) => a.kind === "app" || /settings|calculator|contacts|clock/i.test(a.name),
   );
 
   // Upload, install, and read back what was installed. The package name comes
   // from the APK's own manifest — see the /apk route for why it cannot come from
   // the device.
-  const chooseApk = async (file) => {
+  const chooseApk = async (file, replace = false) => {
     if (!file) return;
     setErr(null);
+    setReplaceable(null);
     setApk(null);
     setPct(0);
     setBusy(`Uploading ${file.name}…`);
     try {
-      const info = await installApk(file, udid, (p) => {
-        setPct(p);
-        // The install itself happens after the last byte lands, and on a large
-        // APK that is the slower half — say so rather than sitting at 100%.
-        if (p >= 100) setBusy("Installing on the device…");
-      });
+      const info = await installApk(
+        file,
+        udid,
+        (p) => {
+          setPct(p);
+          // The install itself happens after the last byte lands, and on a large
+          // APK that is the slower half — say so rather than sitting at 100%.
+          if (p >= 100) setBusy(replace ? "Replacing the app on the device…" : "Installing on the device…");
+        },
+        { replace },
+      );
       setApk(info);
       setPkg(info.package);
     } catch (e) {
       setErr(e.message);
+      if (e.code === "replace-needed" && !replace) setReplaceable(file);
     } finally {
       setBusy(null);
       setPct(0);
@@ -7973,6 +8115,18 @@ function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart
   const pickSource = (next) => {
     setSource(next);
     setPkg(next === "upload" && apk ? apk.package : "");
+  };
+
+  // An app picked from one device's list may not exist on another, and the
+  // picker would go on showing it as chosen; an uploaded APK went to the old
+  // device only. Either way the choice has to be made again.
+  const pickDevice = (next) => {
+    if (next === udid) return;
+    setUdid(next);
+    setApk(null);
+    setPkg("");
+    setErr(null);
+    setReplaceable(null);
   };
 
   const mobileReady = kind === "mobile" && caps && caps.available && !!pkg && !busy;
@@ -8134,13 +8288,21 @@ function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart
                         <button
                           key={d.udid}
                           type="button"
-                          onClick={() => setUdid(d.udid)}
+                          onClick={() => pickDevice(d.udid)}
                           title={d.udid}
                           style={{ ...REC.paceBtn, ...(udid === d.udid ? REC.paceBtnActive : {}) }}
                         >
                           📱 {d.model || d.udid}
                         </button>
                       ))}
+                      <DeviceAdder
+                        onStarted={async (avd) => {
+                          await probe();
+                          // Mobilewright lists an emulator by its AVD name, so
+                          // the device just booted can be selected by it.
+                          pickDevice(avd);
+                        }}
+                      />
                     </div>
                   </div>
 
@@ -8231,6 +8393,22 @@ function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart
                 <div style={{ ...S.dataWarn, margin: 0, whiteSpace: "pre-wrap", alignItems: "flex-start" }}>
                   <span>⚠</span>
                   <span>{err}</span>
+                </div>
+              )}
+              {/* Never automatic: replacing uninstalls the copy on the device,
+                  and with it whatever logins and data the tester set up there. */}
+              {replaceable && !busy && (
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    onClick={() => chooseApk(replaceable, true)}
+                    style={{ ...REC.paceBtn, border: "1px solid var(--tr-border-strong)", padding: "6px 10px" }}
+                  >
+                    Replace the installed app
+                  </button>
+                  <span style={{ fontSize: 11, color: "var(--tr-dim)", lineHeight: 1.5 }}>
+                    Uninstalls the copy on the device first, which wipes its data there (logins, settings).
+                  </span>
                 </div>
               )}
             </div>

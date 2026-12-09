@@ -240,6 +240,10 @@ router.get('/apps', async (req, res) => {
  *
  * The temporary copy is always removed: an abandoned recording must not leave
  * hundreds of megabytes in the system temp directory.
+ *
+ * Body field `replace=true` uninstalls the APK's package first. The client sends
+ * it only after a refusal answered with `code: "replace-needed"` and the tester
+ * chose to wipe the installed copy; it is never the default.
  */
 router.post('/apk', upload.single('apk'), async (req, res) => {
   const file = req.file;
@@ -257,7 +261,9 @@ router.post('/apk', upload.single('apk'), async (req, res) => {
       throw e;
     }
     const info = await readApkInfo(file.path);
-    await installApp(file.path, req.body?.udid || undefined, 'Android');
+    await installApp(file.path, req.body?.udid || undefined, 'Android', {
+      replacePackage: req.body?.replace === 'true' ? info.package : null,
+    });
     res.json({
       ...info,
       fileName: file.originalname,
@@ -265,7 +271,7 @@ router.post('/apk', upload.single('apk'), async (req, res) => {
       installed: true,
     });
   } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message, code: err.code });
   } finally {
     fs.promises.unlink(file.path).catch(() => {});
   }

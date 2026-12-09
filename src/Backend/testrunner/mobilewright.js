@@ -24,7 +24,7 @@
 
 const { parseTree, nodeAt, describe } = require('./mobileTree');
 const { toLocator } = require('../../testrunner/mobileSelectors');
-const { findAdb } = require('./androidSdk');
+const { findAdb, installApk } = require('./androidSdk');
 
 const MIN_NODE = [22, 12];
 
@@ -155,12 +155,17 @@ async function listApps(udid, platform = 'Android') {
  * @param {string} filePath the build on this machine.
  * @param {string} udid Mobilewright device id.
  * @param {string} [platform]
+ * @param {{replacePackage?: string|null}} [opts] Android only; see androidSdk.installApk.
+ * @throws {Error} carrying the device's reason, and `code` when the UI can offer a fix.
  */
-async function installApp(filePath, udid, platform = 'Android') {
+async function installApp(filePath, udid, platform = 'Android', opts = {}) {
   try {
-    await withDevice(udid, platform, (device) => device.installApp(filePath));
+    if (platform === 'Android') await installApk(filePath, udid, opts);
+    else await withDevice(udid, platform, (device) => device.installApp(filePath));
   } catch (err) {
-    throw statusError(err.status || 400, `the device refused the install: ${String(err.message).split('\n')[0]}`);
+    const e = statusError(err.status || 400, `the device refused the install: ${String(err.message).split('\n')[0]}`);
+    if (err.code === 'replace-needed') e.code = err.code;
+    throw e;
   } finally {
     for (const key of appsCache.keys()) if (key.endsWith(`:${udid || ''}`)) appsCache.delete(key);
   }

@@ -1,12 +1,12 @@
 'use strict';
 
-// Where the Android SDK is on this machine, and the two jobs that still need its
-// own tools after the move to Mobilewright: booting an emulator (./emulator,
-// which talks to `adb`) and reading an APK's package name (`aapt`), which
-// Mobilewright's installApp does not report.
+// Where the Android SDK is on this machine, and the jobs that still need its own
+// tools after the move to Mobilewright: booting an emulator (./emulator, which
+// talks to `adb`), reading an APK's package name (`aapt`), and installing an
+// APK, because Mobilewright's install hides the reason a device refuses one.
 //
-// Device listing, app listing and installs go through Mobilewright instead
-// (./mobilewright), so that every device id the UI sees is Mobilewright's.
+// Device and app listing go through Mobilewright instead (./mobilewright), so
+// every device id the UI sees is Mobilewright's; installApk maps it to adb's.
 
 const { execFile } = require('child_process');
 const fs = require('fs');
@@ -163,4 +163,119 @@ async function readApkInfo(apkPath) {
   throw e;
 }
 
-module.exports = { sdkRoots, findSdkRoot, findAdb, listAndroidDevices, findBuildTool, readApkInfo };
+/**
+ * The AVD an emulator was booted from.
+ *
+ * @param {string} serial adb serial, e.g. "emulator-5554".
+ * @returns {Promise<string|null>} AVD name, or null for a physical device or an
+ *   emulator still too early in its boot to answer.
+ */
+async function avdNameOf(serial) {
+  if (!serial.startsWith('emulator-')) return null;
+  try {
+    const { stdout } = await execFileAsync(findAdb(), ['-s', serial, 'shell', 'getprop', 'ro.boot.qemu.avd_name'], {
+      timeout: 10_000,
+    });
+    return stdout.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The adb serial behind a Mobilewright device id.
+ *
+ * Mobilewright names an emulator by its AVD ("Pixel_10a") but adb by its port
+ * ("emulator-5554"); a physical device has the same id in both.
+ *
+ * @param {string} [udid] Mobilewright device id; when omitted, the only device.
+ * @returns {Promise<string>} adb serial.
+ */
+async function adbSerialFor(udid) {
+  const online = (await listAndroidDevices()).filter((d) => d.state === 'device');
+  if (!udid) {
+    if (online.length === 1) return online[0].udid;
+    throw Object.assign(new Error(`${online.length} Android devices are connected; pick one.`), { status: 400 });
+  }
+  if (online.some((d) => d.udid === udid)) return udid;
+  for (const d of online) {
+    if ((await avdNameOf(d.udid)) === udid) return d.udid;
+  }
+  throw Object.assign(new Error(`adb cannot see the device "${udid}". Is it still running?`), { status: 404 });
+}
+
+// What each install refusal means for the person holding the APK. adb's own
+// codes are accurate but name the fix only to someone who already knows it.
+const INSTALL_FAILURES = {
+  INSTALL_FAILED_UPDATE_INCOMPATIBLE:
+    'a copy of this app signed with a different key is already on the device. Replace it to install this build; that wipes the app’s data on the device.',
+  INSTALL_FAILED_VERSION_DOWNGRADE:
+    'the device already has a newer version of this app. Replace it to install this build; that wipes the app’s data on the device.',
+  INSTALL_FAILED_NO_MATCHING_ABIS:
+    "this APK has native code for a CPU the device does not have (for example an ARM-only build on an x86_64 emulator). Use a build that includes the device's CPU, or a device that matches it.",
+  INSTALL_FAILED_OLDER_SDK: "this APK needs a newer Android version than the device runs.",
+  INSTALL_FAILED_INSUFFICIENT_STORAGE: 'the device is out of storage. Free some space, then install again.',
+  INSTALL_PARSE_FAILED_NO_CERTIFICATES: 'this APK is not signed. Build a signed APK (a debug build is signed automatically).',
+  INSTALL_FAILED_INVALID_APK: 'this file is not a complete, valid APK.',
+  INSTALL_PARSE_FAILED_NOT_APK: 'this file is not an APK.',
+};
+
+// The refusals that uninstalling the installed copy cures. Android allows
+// neither a downgrade nor a signing-key change in place on a production image,
+// even with `install -d`, unless the app is a debuggable build.
+const NEEDS_REPLACE = new Set(['INSTALL_FAILED_UPDATE_INCOMPATIBLE', 'INSTALL_FAILED_VERSION_DOWNGRADE']);
+
+/**
+ * Install an APK through adb.
+ *
+ * Used instead of Mobilewright's installApp for Android because mobilecli
+ * reduces every refusal to "exit status 1", and the reason (signature clash,
+ * wrong CPU, downgrade) is what decides the fix. `-r` replaces an installed
+ * copy, as uploading a new build means; `-t` accepts the test-only APKs
+ * Android Studio's Run button produces.
+ *
+ * @param {string} apkPath
+ * @param {string} [udid] Mobilewright device id.
+ * @param {{replacePackage?: string|null}} [opts] `replacePackage` uninstalls
+ *   that package first, wiping its data on the device. Only ever on the
+ *   tester's explicit request, after a refusal coded "replace-needed".
+ * @throws {Error} with status 400 and the device's reason when it refuses, and
+ *   `code: "replace-needed"` when replacing the installed copy would succeed.
+ */
+async function installApk(apkPath, udid, { replacePackage = null } = {}) {
+  const adb = findAdb();
+  if (!adb) throw Object.assign(new Error('could not find adb (Android SDK platform-tools).'), { status: 501 });
+  const serial = await adbSerialFor(udid);
+  if (replacePackage) {
+    // A failure here ("not installed") is not worth reporting: the install
+    // below either succeeds or says what is still in the way.
+    await execFileAsync(adb, ['-s', serial, 'uninstall', replacePackage], { timeout: 60_000 }).catch(() => {});
+  }
+  let out;
+  try {
+    const r = await execFileAsync(adb, ['-s', serial, 'install', '-r', '-t', apkPath], {
+      timeout: 5 * 60_000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    out = `${r.stdout}\n${r.stderr}`;
+  } catch (err) {
+    out = `${err.stdout || ''}\n${err.stderr || ''}\n${err.message}`;
+  }
+  if (/^Success/m.test(out)) return;
+  const code = (/\b(INSTALL_[A-Z_]+)/.exec(out) || [])[1];
+  const detail = code
+    ? `${INSTALL_FAILURES[code] || 'the device gave no further detail.'} (${code})`
+    : out.trim().split('\n').filter(Boolean).pop() || 'adb gave no output.';
+  throw Object.assign(new Error(detail), { status: 400, code: NEEDS_REPLACE.has(code) ? 'replace-needed' : undefined });
+}
+
+module.exports = {
+  sdkRoots,
+  findSdkRoot,
+  findAdb,
+  listAndroidDevices,
+  avdNameOf,
+  findBuildTool,
+  readApkInfo,
+  installApk,
+};

@@ -112,13 +112,19 @@ export async function mobileApps(udid) {
  * @param {File} file the chosen .apk
  * @param {string} udid device to install onto
  * @param {(pct: number) => void} [onProgress] 0-100, upload only
+ * @param {{replace?: boolean}} [opts] `replace` uninstalls the installed copy
+ *   first, wiping its data on the device. Send it only after the tester has
+ *   agreed to that, following a refusal whose error has code "replace-needed".
  * @returns {Promise<{package: string, activity: string|null, label: string|null}>}
+ *   Rejects with an Error whose `code` is "replace-needed" when replacing the
+ *   installed copy would let the install through.
  */
-export function installApk(file, udid, onProgress) {
+export function installApk(file, udid, onProgress, { replace = false } = {}) {
   return new Promise((resolve, reject) => {
     const form = new FormData();
     form.append("apk", file);
     if (udid) form.append("udid", udid);
+    if (replace) form.append("replace", "true");
 
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${BASE}/apk`);
@@ -134,7 +140,11 @@ export function installApk(file, udid, onProgress) {
         return;
       }
       if (xhr.status >= 200 && xhr.status < 300) resolve(data);
-      else reject(new Error((data && data.error) || `install failed (${xhr.status})`));
+      else {
+        const e = new Error((data && data.error) || `install failed (${xhr.status})`);
+        e.code = data && data.code;
+        reject(e);
+      }
     };
     xhr.onerror = () => reject(new Error("the upload failed — is the backend still running?"));
     xhr.send(form);
