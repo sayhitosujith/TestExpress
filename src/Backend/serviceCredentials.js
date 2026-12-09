@@ -58,8 +58,29 @@ async function refresh() {
   );
 }
 
+// The shape a real key has. A stored connection was tested against the provider
+// when it was saved; an env var never was, so a placeholder left in .env used to
+// count as "connected", win Automatic over a working Groq key, and fail every
+// call with "key rejected".
+const ENV_KEY_SHAPE = { anthropic: /^sk-ant-/ };
+const warnedShape = new Set();
+
+/** An env var key, or '' when it is missing or cannot be a key for `id`. */
+const envKey = (id) => {
+  const value = (process.env[ENV_KEYS[id]] || '').trim();
+  const shape = ENV_KEY_SHAPE[id];
+  if (value && shape && !shape.test(value)) {
+    if (!warnedShape.has(id)) {
+      warnedShape.add(id);
+      console.warn(`[connectors] ${ENV_KEYS[id]} is set but is not a valid key (expected ${shape.source.replace('^', '')}…); ignoring it.`);
+    }
+    return '';
+  }
+  return value;
+};
+
 /** The server default's key for an account service, or ''. */
-const defaultKey = (id) => (stored.get(id) || {})[ACCOUNT_SERVICES[id]] || process.env[ENV_KEYS[id]] || '';
+const defaultKey = (id) => (stored.get(id) || {})[ACCOUNT_SERVICES[id]] || envKey(id);
 
 /** The key in force for this request: the scoped one if any, else the server default. */
 const keyInScope = (id) => {
