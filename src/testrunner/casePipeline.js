@@ -70,6 +70,33 @@ export function stagesOf(c, test, history, busy = null) {
   });
 }
 
+// Steps whose whole job is to check the app. Changing one can turn a real
+// regression into a pass, so a fix to one always goes to a person.
+const CHECKING_ACTIONS = new Set(["assert", "api"]);
+
+/**
+ * Whether a heal proposal may be applied without a person accepting it.
+ *
+ * Only fixes that change *how* a step finds its element or *when* it acts:
+ * an inserted wait, or a replacement that keeps the same action and the same
+ * typed value. Anything that changes what the test checks or does (an
+ * assertion, a different action, other data, removing the step) is the
+ * person's call, and app_bug has nothing to apply.
+ *
+ * @param {object[]} steps the test's steps.
+ * @param {number} index the failed step.
+ * @param {{kind: string, step: object|null}} proposal from the healer.
+ * @returns {boolean}
+ */
+export function autoHealable(steps, index, proposal) {
+  const old = steps[index];
+  if (!proposal || !old || CHECKING_ACTIONS.has(old.action)) return false;
+  if (proposal.kind === "wait_before") return true;
+  if (proposal.kind !== "replace" || !proposal.step) return false;
+  const next = proposal.step;
+  return next.action === old.action && (next.value ?? "") === (old.value ?? "");
+}
+
 /**
  * The steps with an accepted heal proposal applied. The replacement keeps the
  * old step's `url` (where it runs) and `pagePath`, because the healer only

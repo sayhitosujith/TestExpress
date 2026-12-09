@@ -122,6 +122,7 @@ import GitView from "./testrunner/GitView.jsx";
 import ReportsView from "./testrunner/ReportsView.jsx";
 import { buildWorkspaceFiles } from "./testrunner/workspaceFiles";
 import { LIFECYCLE, lifecycleOf, recentExecutions } from "./testrunner/dashboardStats";
+import { loadAutoHeal, persistAutoHeal } from "./testrunner/autoHealPref";
 // Self-healing locators: what to try once every recorded selector has gone
 // stale. Shared with the backend engine, which requires it straight from Node,
 // so the module is CommonJS — and the bundler will only hand out its default
@@ -11597,6 +11598,9 @@ function UserSettingsModal({
   onClose,
   initialTab,
 }) {
+  // Kept here rather than lifted: only this row shows it, and the Test Cases
+  // view reads the stored value when a run fails (./testrunner/autoHealPref).
+  const [autoHeal, setAutoHeal] = useState(loadAutoHeal);
   // Measured once per open. It only changes when tests are saved or deleted,
   // neither of which can happen while this is the front-most thing on screen.
   const bytes = useMemo(runnerBytes, []);
@@ -11695,6 +11699,23 @@ function UserSettingsModal({
               ],
               selfHeal,
               onSelfHeal,
+              refusal("heal"),
+            )}
+          </SettingRow>
+          <SettingRow
+            name="Auto-heal failed runs"
+            hint="When Execute fails on a test case, ask the AI healer for a fix, apply it if it only changes how a step finds its element or when it acts, and re-run. The fix is kept only if the re-run passes. Fixes to assertions or data always wait for you in the Heal dialog."
+          >
+            {segments(
+              [
+                { value: true, label: "Auto", Glyph: WandIcon },
+                { value: false, label: "Ask me", Glyph: LockIcon },
+              ],
+              autoHeal,
+              (next) => {
+                persistAutoHeal(next);
+                setAutoHeal(next);
+              },
               refusal("heal"),
             )}
           </SettingRow>

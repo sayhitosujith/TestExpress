@@ -25,11 +25,14 @@ const KIND_TEXT = {
  * @param {(step: object) => string} props.describeStep one line for a step.
  * @param {(steps: object[], note: string) => void} props.onApply saves the healed steps.
  * @param {() => void} props.onClose
+ * @param {{proposal?: object, error?: string, note?: string}} [props.initial] what
+ *   auto-heal already got from the healer, so opening the dialog does not pay
+ *   for a second replay and AI call; `note` says why it was not applied.
  */
-export default function HealDialog({ test, failure, runFrom, describeStep, onApply, onClose }) {
-  const [proposal, setProposal] = useState(null);
-  const [err, setErr] = useState(null);
-  const started = useRef(false);
+export default function HealDialog({ test, failure, runFrom, describeStep, onApply, onClose, initial }) {
+  const [proposal, setProposal] = useState((initial && initial.proposal) || null);
+  const [err, setErr] = useState((initial && initial.error) || null);
+  const started = useRef(!!initial);
   const notTheTest = environmentFailure(failure.error);
   useEffect(() => {
     // Once per dialog: StrictMode mounts effects twice, and each call costs a browser replay and an AI call.
@@ -68,6 +71,7 @@ export default function HealDialog({ test, failure, runFrom, describeStep, onApp
           <div style={{ fontSize: 12.5, color: "var(--tr-text-2)" }}>{notTheTest}</div>
         </Box>
       )}
+      {initial && initial.note && <div style={{ ...muted, color: "var(--tr-warn)" }}>{initial.note}</div>}
       {err && <div style={{ fontSize: 12.5, color: "var(--tr-rec)", fontWeight: 600 }}>{err}</div>}
       {busy && <div style={muted}>Working…</div>}
       {proposal && (

@@ -4,8 +4,9 @@ import AutomateDialog from "./AutomateDialog";
 import HealDialog from "./HealDialog";
 import PipelineStrip from "./PipelineStrip";
 import PlanDialog from "./PlanDialog";
-import { planStepsForCase, writeTestForCase } from "./caseAgents";
-import { failureOf, stagesOf } from "./casePipeline";
+import { healTest, planStepsForCase, writeTestForCase } from "./caseAgents";
+import { applyHeal, autoHealable, environmentFailure, failureOf, stagesOf } from "./casePipeline";
+import { loadAutoHeal } from "./autoHealPref";
 import CaseDialog from "./CaseDialog";
 import NewFolderForm from "./NewFolderForm";
 import QaseImportDialog from "./QaseImportDialog";
@@ -77,7 +78,10 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
   const [dialog, setDialog] = useState(null); // null | { id|null, mode }
   const [automating, setAutomating] = useState(null); // null, or the manual cases being automated with AI
   const [planning, setPlanning] = useState(false);
-  const [healing, setHealing] = useState(null); // null | { test, failure, runFrom }
+  const [healing, setHealing] = useState(null); // null | { test, failure, runFrom, initial? }
+  // Tests in an auto-heal loop: test id -> { attempt, original, failure, runFrom }.
+  // A ref, not state: it steers what happens when a run lands, never what renders.
+  const autoHealing = useRef({});
   const [stageBusy, setStageBusy] = useState({}); // case id -> the pipeline stage running for it
   // Pipeline runs waiting for their result: test id -> { after }. When the run
   // lands in `runs` and failed, the heal dialog opens on it.
@@ -316,16 +320,77 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
     }
     executeCase(cur, test);
   };
+  // ---- Auto-heal: a failed Execute heals itself, within limits ----
+  // Ask the healer; apply a safe fix (autoHealable) and re-run; keep it only if
+  // the re-run passes, otherwise put the steps back and try once more. Fixes
+  // that change what the test checks, and anything still failing after the
+  // attempts, open the Heal dialog for a person, as before.
+  const AUTO_HEAL_ATTEMPTS = 2;
+  const ownerOf = (testId) => cases.find((c) => c.linkedTestId === testId);
+  const askPerson = (test, failure, runFrom, initial) => {
+    delete autoHealing.current[test.id];
+    setHealing({ test, failure, runFrom, initial });
+  };
+  const autoHeal = async (test, failure, runFrom, attempt) => {
+    // Always from the steps as they were before any auto-fix, so a failed
+    // attempt never becomes the base of the next.
+    const original = attempt > 1 ? autoHealing.current[test.id].original : test.steps;
+    const base = { ...test, steps: original };
+    const owner = ownerOf(test.id);
+    autoHealing.current[test.id] = { attempt, original, failure, runFrom };
+    if (owner) setStageBusy((b) => ({ ...b, [owner.id]: "heal" }));
+    let proposal;
+    try {
+      proposal = await healTest(base, failure, runFrom);
+    } catch (err) {
+      askPerson(base, failure, runFrom, { error: err.message });
+      return;
+    } finally {
+      if (owner) setStageBusy((b) => Object.fromEntries(Object.entries(b).filter(([id]) => id !== owner.id)));
+    }
+    if (!autoHealable(original, failure.index, proposal)) {
+      const note = proposal.kind === "app_bug" ? null : "Not applied automatically: this fix changes what the test checks or does, so it needs your review.";
+      askPerson(base, failure, runFrom, { proposal, note });
+      return;
+    }
+    const steps = applyHeal(original, failure.index, proposal);
+    onUpdateSteps(test.id, steps, `Auto-heal (attempt ${attempt}) on step ${failure.index + 1}: re-running to confirm`);
+    runCases([{ ...test, steps, runFrom }], `Auto-heal: ${test.name}`);
+    setAwaitingRun((w) => ({ ...w, [test.id]: { after: Date.now() } }));
+  };
+  /** What to do with a pipeline run that just landed for `test`. */
+  const onRunLanded = (test, report) => {
+    const loop = autoHealing.current[test.id];
+    const failure = failureOf(report);
+    if (!failure) {
+      if (loop) {
+        delete autoHealing.current[test.id];
+        setNote({ ok: true, text: `✓ Auto-healed "${test.name}": step ${loop.failure.index + 1} fixed and the re-run passed.` });
+      }
+      return;
+    }
+    const owner = ownerOf(test.id);
+    const runFrom = loop ? loop.runFrom : owner ? (pageOf(owner) || {}).startPath : undefined;
+    if (loop) {
+      // The fix did not hold: never leave a test changed by a fix that failed.
+      onUpdateSteps(test.id, loop.original, `Auto-heal attempt ${loop.attempt} reverted: the re-run still failed`);
+      const base = { ...test, steps: loop.original };
+      if (loop.attempt < AUTO_HEAL_ATTEMPTS) autoHeal(base, loop.failure, runFrom, loop.attempt + 1);
+      else askPerson(base, loop.failure, runFrom, { note: `Auto-heal tried ${AUTO_HEAL_ATTEMPTS} fixes and neither made the test pass, so the test is unchanged.` });
+      return;
+    }
+    // Another site, a missing real browser: no step edit fixes those.
+    if (!loadAutoHeal() || environmentFailure(failure.error)) askPerson(test, failure, runFrom);
+    else autoHeal(test, failure, runFrom, 1);
+  };
   useEffect(() => {
     const done = Object.keys(awaitingRun).filter((id) => ((runs[id] || [])[0] || {}).startedAt >= awaitingRun[id].after);
     if (!done.length) return;
     setAwaitingRun((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !done.includes(id))));
-    // One dialog at a time; any other failure stays one click away on its Heal chip.
-    const failedId = done.find((id) => failureOf(runs[id][0]) && (tests || []).some((t) => t.id === id));
-    if (failedId) {
-      const owner = cases.find((c) => c.linkedTestId === failedId);
-      setHealing({ test: tests.find((t) => t.id === failedId), failure: failureOf(runs[failedId][0]), runFrom: owner ? (pageOf(owner) || {}).startPath : undefined });
-    }
+    done.forEach((id) => {
+      const test = (tests || []).find((t) => t.id === id);
+      if (test) onRunLanded(test, runs[id][0]);
+    });
     // Reacts to new runs only; awaitingRun is read, not watched, so clearing it cannot loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runs]);
@@ -848,6 +913,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
           test={healing.test}
           failure={healing.failure}
           runFrom={healing.runFrom}
+          initial={healing.initial}
           describeStep={describeStep}
           onApply={(steps, text) => {
             onUpdateSteps(healing.test.id, steps, text);
