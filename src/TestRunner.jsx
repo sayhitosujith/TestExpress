@@ -107,6 +107,7 @@ import { BROWSERS, PROVIDERS, TRIGGERS, secretEnv, toPipeline } from "./testrunn
 import { toReportHtml } from "./testrunner/reportDoc";
 import { plainStep } from "./testrunner/reportSteps";
 import JiraFlow from "./testrunner/JiraFlow";
+import ProjectDialog from "./testrunner/ProjectDialog";
 import { jiraFiles, singleRunReport } from "./testrunner/jiraArtifacts";
 // Load testing (k6). Its own file and its own modal component, not a
 // fourth branch of the step-by-step engine picker above: a load test is a
@@ -2081,7 +2082,7 @@ function RemotePane({
   );
 }
 
-function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, onHeal, onAiHeal, selfHeal, autoPlay, onAutoDone, headless, browser, onBrowser, device, onDevice, suiteId, suitePath, dataSet, onDefineVar, initialEngine, initialApp, initialUdid, initialApiOnly, initialSideView, refusal }) {
+function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, onHeal, onAiHeal, selfHeal, autoPlay, onAutoDone, headless, browser, onBrowser, device, onDevice, suiteId, suitePath, dataSet, onDefineVar, initialEngine, initialApp, initialUdid, initialApiOnly, initialSideView, initialUrl, refusal }) {
   // No useBranding here: the palette's mark is drawn and its name is fixed, so
   // the recorder no longer subscribes to the branding store. The top bar still
   // does — see TestRunner below.
@@ -2196,11 +2197,12 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
   const [pace, setPace] = useState(1); // 0 = fast, 1 = normal, 2 = slow
   const paceMs = [0, 400, 1200][pace];
   const [status, setStatus] = useState({}); // idx -> passed|failed|running ; e<idx> -> message
-  // A new recording starts with no address at all: the recorder should not
-  // decide which page you meant to test. An existing test opens at the URL it
-  // was recorded against.
-  const [curUrl, setCurUrl] = useState(runFrom || initialTest?.startUrl || "");
-  const [addr, setAddr] = useState(runFrom || initialTest?.startUrl || ""); // editable address bar
+  // A new recording starts at its project's URL when the project has one, and
+  // otherwise with no address at all: the recorder should not decide which
+  // page you meant to test. An existing test opens at the URL it was recorded
+  // against.
+  const [curUrl, setCurUrl] = useState(runFrom || initialTest?.startUrl || initialUrl || "");
+  const [addr, setAddr] = useState(runFrom || initialTest?.startUrl || initialUrl || ""); // editable address bar
 
   const recordingRef = useRef(recording);
   recordingRef.current = recording;
@@ -5161,6 +5163,12 @@ export default function TestRunner() {
     return at ? `${at.project.name} › ${at.suite.name}` : null;
   };
 
+  /** Where a new test in this suite starts: its project's URL, or "" when it has none. */
+  const projectUrlOf = (suiteId) => {
+    const at = suiteIndex.get(suiteId);
+    return (at && at.project.url) || "";
+  };
+
   // Memoised so the dashboard's per-suite figures are not recounted on every render.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const suiteNameOf = useCallback((suiteId) => suitePathOf(suiteId) || "Unfiled", [suiteIndex]);
@@ -5195,17 +5203,19 @@ export default function TestRunner() {
     if (idx >= 0) setPage(containerId, Math.floor(idx / TESTS_PER_PAGE));
   };
 
-  const addProject = () => {
-    const name = (window.prompt("Name the new project — e.g. Patient Portal") || "").trim();
-    if (!name) return;
-    const project = { id: `proj-${Date.now()}`, name, suites: [] };
-    saveProjects([...projects, project]);
-  };
-
-  const renameProject = (project) => {
-    const name = (window.prompt("Rename project", project.name) || "").trim();
-    if (!name || name === project.name) return;
-    saveProjects(projects.map((p) => (p.id === project.id ? { ...p, name } : p)));
+  // The project being created ({ project: null }) or edited, while its
+  // dialog is open.
+  const [projectDialog, setProjectDialog] = useState(null);
+  const addProject = () => setProjectDialog({ project: null });
+  const renameProject = (project) => setProjectDialog({ project });
+  const saveProjectFields = ({ name, url }) => {
+    const editing = projectDialog && projectDialog.project;
+    saveProjects(
+      editing
+        ? projects.map((p) => (p.id === editing.id ? { ...p, name, url } : p))
+        : [...projects, { id: `proj-${Date.now()}`, name, url, suites: [] }],
+    );
+    setProjectDialog(null);
   };
 
   // Deleting a suite never deletes recordings — they are the expensive thing
@@ -6677,9 +6687,10 @@ export default function TestRunner() {
                     <div style={S.projectName} title={project.name}>
                       {project.name}
                     </div>
-                    <div style={S.suiteDesc}>
+                    <div style={S.suiteDesc} title={project.url ? `New tests start at ${project.url}` : undefined}>
                       {project.suites.length} suite{project.suites.length === 1 ? "" : "s"} ·{" "}
                       {projectTests.length} test{projectTests.length === 1 ? "" : "s"}
+                      {project.url ? ` · ${project.url.replace(/^https?:\/\//, "")}` : ""}
                     </div>
                   </div>
                   <button
@@ -6700,8 +6711,8 @@ export default function TestRunner() {
                         e.stopPropagation();
                         renameProject(project);
                       }}
-                      title="Rename this project"
-                      aria-label={`Rename project ${project.name}`}
+                      title="Edit this project's name and URL"
+                      aria-label={`Edit project ${project.name}`}
                     >
                       <PencilIcon />
                     </button>
@@ -7159,6 +7170,7 @@ export default function TestRunner() {
           mobileBlocked={refusal("android")}
           apiBlocked={refusal("apitesting")}
           suitePath={suitePathOf(newTest.suiteId)}
+          projectUrl={projectUrlOf(newTest.suiteId)}
           initialHow={newTest.how}
           onCancel={() => setNewTest(null)}
           onStart={({ engine, app, udid, apiOnly }) => {
@@ -7171,6 +7183,8 @@ export default function TestRunner() {
               app,
               udid,
               apiOnly,
+              // The project's URL, so the recording opens on the app it tests.
+              startAt: projectUrlOf(newTest.suiteId),
             });
           }}
           // A generated test is filed straight away, like a saved recording,
@@ -7211,6 +7225,7 @@ export default function TestRunner() {
           initialUdid={recorder.udid}
           initialApiOnly={recorder.apiOnly}
           initialSideView={recorder.sideView}
+          initialUrl={recorder.startAt}
           suitePath={suitePathOf(recorder.test ? recorder.test.suiteId : recorder.suiteId)}
           onSave={saveRecordedTest}
           onRunComplete={recordRun}
@@ -7270,6 +7285,10 @@ export default function TestRunner() {
       )}
 
       {perfOpen && <PerformanceModal onClose={() => setPerfOpen(false)} />}
+
+      {projectDialog && (
+        <ProjectDialog value={projectDialog.project} onSave={saveProjectFields} onClose={() => setProjectDialog(null)} />
+      )}
 
       <footer style={S.footer}>
         <span style={S.footerText}>
@@ -7776,7 +7795,7 @@ const STORY_KIND = {
  * @param {(draft: object) => void} onOpen saves the draft as a test and opens it
  *   in the recorder.
  */
-function StoryTestPanel({ kind, mobileTarget, onBusy, onCancel, onOpen }) {
+function StoryTestPanel({ kind, defaultStart, mobileTarget, onBusy, onCancel, onOpen }) {
   const cfg = STORY_KIND[kind];
   const [story, setStory] = useState("");
   // The Jira issue the story was loaded from. The story stays editable after
@@ -7785,7 +7804,9 @@ function StoryTestPanel({ kind, mobileTarget, onBusy, onCancel, onOpen }) {
   const [jiraKey, setJiraKey] = useState("");
   const [issue, setIssue] = useState(null);
   const [loadingIssue, setLoadingIssue] = useState(false);
-  const [start, setStart] = useState("");
+  // The project's URL, so a story is checked against the real page unless the
+  // tester clears it or names another one.
+  const [start, setStart] = useState(defaultStart || "");
   const [baseUrl, setBaseUrl] = useState("");
   const [specUrl, setSpecUrl] = useState("");
   const [specFile, setSpecFile] = useState(null); // { name, text }
@@ -7974,7 +7995,9 @@ function StoryTestPanel({ kind, mobileTarget, onBusy, onCancel, onOpen }) {
             placeholder="/login   or   https://staging.example.com/login"
             style={STORY_FIELD}
           />,
-          "Opened in a real browser first, so every step on this page uses an element that is actually there. Leave it empty and every selector is written from the story alone.",
+          defaultStart
+            ? "Opened in a real browser first, so every step on this page uses an element that is actually there. Filled in from the project's URL."
+            : "Opened in a real browser first, so every step on this page uses an element that is actually there. Leave it empty and every selector is written from the story alone. Give the project a URL (✎ beside its name) and this fills in for every new test.",
         )}
 
       {kind === "api" && (
@@ -8123,7 +8146,7 @@ function StoryTestPanel({ kind, mobileTarget, onBusy, onCancel, onOpen }) {
   );
 }
 
-function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart, onGenerated, initialHow }) {
+function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCancel, onStart, onGenerated, initialHow }) {
   const [kind, setKind] = useState("web");
   // How the test is created, a separate question from what it tests: record it
   // by hand, or describe it and have it written. Kept per dialog, not per kind,
@@ -8545,6 +8568,7 @@ function NewTestDialog({ suitePath, mobileBlocked, apiBlocked, onCancel, onStart
           {fromStory && (
             <StoryTestPanel
               kind={kind}
+              defaultStart={projectUrl}
               mobileTarget={{ app: pkg, udid }}
               onBusy={setBusy}
               onCancel={onCancel}
