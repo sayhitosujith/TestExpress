@@ -5,7 +5,7 @@
 // else is reachable through it, so a signed-in account cannot use the
 // organisation's token to edit, move or delete issues.
 const connectors = require('./connectorsDb');
-const { urlProblem } = require('./connectorCatalog');
+const { urlProblem, jiraSite } = require('./connectorCatalog');
 
 const TIMEOUT_MS = 15_000;
 
@@ -38,7 +38,7 @@ async function credentials() {
   const bad = urlProblem(c.siteUrl);
   if (bad) throw httpError(409, `The Jira connector's site address is not usable: ${bad}`);
   return {
-    site: String(c.siteUrl).trim().replace(/\/+$/, ''),
+    site: jiraSite(c.siteUrl),
     auth: `Basic ${Buffer.from(`${c.email}:${c.apiToken}`).toString('base64')}`,
   };
 }
@@ -61,7 +61,10 @@ async function jira(creds, method, path, body) {
     throw httpError(502, `Jira could not be reached (${err.message}).`);
   }
   const data = await res.json().catch(() => null);
-  if (res.ok) return data;
+  if (res.ok && data) return data;
+  if (res.ok) {
+    throw httpError(502, 'Jira answered with a web page instead of data. Check the Jira connector\'s site address is the site root, e.g. https://your-team.atlassian.net.');
+  }
   if (res.status === 401) throw httpError(502, 'Jira refused the stored credentials. Re-test the Jira connector.');
   if (res.status === 404) throw httpError(404, 'No such issue, or the connected account cannot see it.');
   const said = (data && ((data.errorMessages || [])[0] || Object.values(data.errors || {})[0])) || res.statusText;

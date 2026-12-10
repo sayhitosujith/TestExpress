@@ -51,6 +51,22 @@ function urlProblem(raw) {
 /** The base of a URL field, without a trailing slash. */
 const base = (raw) => String(raw).trim().replace(/\/+$/, '');
 
+/**
+ * A Jira Cloud site's root, from whatever was pasted as its address. People
+ * paste the page they are looking at (a board, an issue, a filter), and the
+ * REST API lives only at the root, so everything after the host is dropped.
+ *
+ * @param {string} raw e.g. "https://team.atlassian.net/jira/software/projects/X/boards/1".
+ * @returns {string} e.g. "https://team.atlassian.net".
+ */
+const jiraSite = (raw) => {
+  try {
+    return new URL(String(raw).trim()).origin;
+  } catch {
+    return base(raw);
+  }
+};
+
 const basic = (user, secret) => 'Basic ' + Buffer.from(`${user}:${secret}`).toString('base64');
 
 /**
@@ -232,10 +248,13 @@ const CATALOG = [
       },
     ],
     async test(v) {
-      const { body } = await call(`${base(v.siteUrl)}/rest/api/3/myself`, {
+      const { body } = await call(`${jiraSite(v.siteUrl)}/rest/api/3/myself`, {
         headers: { Authorization: basic(v.email, v.apiToken), Accept: 'application/json' },
       });
-      return `Signed in as ${(body && body.displayName) || v.email}.`;
+      // A web page instead of an account means the address is not a Jira
+      // Cloud site; passing the test on it would only defer the failure.
+      if (!body || !body.accountId) throw new Error('That address did not answer as a Jira Cloud site. Use the site root, e.g. https://your-team.atlassian.net.');
+      return `Signed in as ${body.displayName || v.email}.`;
     },
   },
   {
@@ -475,4 +494,4 @@ const publicCatalog = () =>
 
 const byId = (id) => CATALOG.find((c) => c.id === id) || null;
 
-module.exports = { CATALOG, publicCatalog, byId, urlProblem };
+module.exports = { CATALOG, publicCatalog, byId, urlProblem, jiraSite };
