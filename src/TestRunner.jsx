@@ -1645,6 +1645,30 @@ const REC = {
     letterSpacing: "0.06em",
     color: "var(--tr-muted)",
   },
+  codeFiles: {
+    display: "flex",
+    flexDirection: "column",
+    padding: "4px 6px",
+    borderBottom: "1px solid #1e293b",
+    maxHeight: 130,
+    overflowY: "auto",
+    flexShrink: 0,
+  },
+  codeFile: {
+    background: "transparent",
+    border: "none",
+    borderRadius: 5,
+    padding: "3px 6px",
+    textAlign: "left",
+    fontFamily: mono,
+    fontSize: 10.5,
+    color: "var(--tr-muted)",
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  codeFileOn: { background: "var(--tr-sunken)", color: "var(--tr-text)" },
   codeBody: {
     flex: 1,
     margin: 0,
@@ -2357,16 +2381,35 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
   // that threw on a half-formed step would take the whole recorder down with it,
   // and losing an unsaved recording to a preview panel is not a trade worth
   // making.
+  //
+  // Shown as the files a POM project holds — one per page/screen object under
+  // its folder, then the spec — because one concatenated bundle hides the very
+  // layout the view exists to show. The bundle stays available for "Copy all".
   const generated = useMemo(() => {
     if (!steps.length) return null;
     try {
-      return (mobile ? toMobilewrightPom(draftTest, mobileApp, dataSet) : toPlaywrightPom(draftTest, startUrl, dataSet))
-        .bundle;
+      const pom = mobile
+        ? toMobilewrightPom(draftTest, mobileApp, dataSet)
+        : toPlaywrightPom(draftTest, startUrl, dataSet);
+      const dir = mobile ? "screens" : "pages";
+      return {
+        files: [
+          { path: pom.spec.fileName, source: pom.spec.source, kind: "spec" },
+          ...pom.pages.map((p) => ({ path: `${dir}/${p.fileName}`, source: p.source, kind: "page" })),
+        ],
+        bundle: pom.bundle,
+      };
     } catch (err) {
       console.warn("[TestRunner] could not generate code for this recording:", err);
-      return `// This recording could not be turned into code:\n//   ${err.message}\n`;
+      const source = `// This recording could not be turned into code:\n//   ${err.message}\n`;
+      return { files: [{ path: "error", source, kind: "spec" }], bundle: source };
     }
   }, [draftTest, dataSet, mobile, mobileApp, startUrl, steps.length]);
+
+  // The file open in the code view, by path, so it survives regeneration while
+  // the same page object still exists; falls back to the spec when it does not.
+  const [codeFile, setCodeFile] = useState(null);
+  const openFile = generated && (generated.files.find((f) => f.path === codeFile) || generated.files[0]);
 
   // What "headless" means depends on the engine, so the two cases are not the
   // same question:
@@ -4390,12 +4433,38 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
                     <div style={REC.codeBar}>
                       <span>{mobile ? "Mobilewright · screen objects" : "Playwright · page objects"}</span>
                       <span style={{ flex: 1 }} />
-                      <CopyButton text={generated} title="Copy this test" />
+                      <CopyButton text={generated.bundle} label="Copy all" title="Copy every file as one runnable spec" />
+                    </div>
+                    <div style={REC.codeFiles} role="tablist" aria-label="Generated files">
+                      {generated.files.map((f) => {
+                        const on = f.path === openFile.path;
+                        return (
+                          <button
+                            key={f.path}
+                            type="button"
+                            role="tab"
+                            aria-selected={on}
+                            onClick={() => setCodeFile(f.path)}
+                            style={{ ...REC.codeFile, ...(on ? REC.codeFileOn : {}) }}
+                            title={f.kind === "spec" ? "The spec: calls page-object methods only" : "Page object: holds the locators"}
+                          >
+                            <span style={{ color: f.kind === "spec" ? "#38bdf8" : "#a78bfa" }}>
+                              {f.kind === "spec" ? "▶" : "◆"}
+                            </span>{" "}
+                            {f.path}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div style={REC.codeBar}>
+                      <span style={{ fontFamily: mono, textTransform: "none", letterSpacing: 0 }}>{openFile.path}</span>
+                      <span style={{ flex: 1 }} />
+                      <CopyButton text={openFile.source} title={`Copy ${openFile.path}`} />
                     </div>
                     {/* Not editable. What is authoritative is the recording —
                         edit the code and the next step recorded would overwrite
                         it, which is a worse surprise than not offering it. */}
-                    <pre style={REC.codeBody}>{generated}</pre>
+                    <pre style={REC.codeBody}>{openFile.source}</pre>
                   </>
                 )}
               </div>
