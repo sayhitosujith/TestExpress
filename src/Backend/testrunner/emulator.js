@@ -223,6 +223,13 @@ async function bootedDevice() {
   return null;
 }
 
+// Software rendering, unless EMULATOR_GPU says otherwise. With the host GPU
+// ("auto", the AVD default) an app that draws on a GPU surface -- Flutter,
+// React Native, games -- shows normally in the emulator window but comes back
+// black from every screenshot, and the live view and the report are screenshots.
+// Software rendering is slower and captures what is on the screen.
+const EMULATOR_GPU = String(process.env.EMULATOR_GPU || 'swiftshader_indirect').trim();
+
 /**
  * Boot an AVD and wait until it can actually take a session.
  *
@@ -251,7 +258,7 @@ async function start(avd) {
   if (alreadyRunning) return waitForBoot(name, true, () => null);
 
   launched = { child: null, avd: name, startedAt: Date.now(), log: [] };
-  const child = spawn(emulator, ['-avd', name, '-no-snapshot-save'], {
+  const child = spawn(emulator, ['-avd', name, '-no-snapshot-save', '-gpu', EMULATOR_GPU], {
     // Detached: see the note at the top. stdio still piped so a refusal to boot
     // ("no space left", "HAXM is not installed") is reportable rather than
     // vanishing into a console nobody sees.
