@@ -91,9 +91,15 @@ export async function startEmulator(avd) {
   return call("/emulator/start", { method: "POST", body: { avd: avd || null } });
 }
 
-/** Installed packages on a device, so the app picker is a list and not a guess. */
-export async function mobileApps(udid) {
-  const data = await call(`/apps?udid=${encodeURIComponent(udid || "")}`);
+/**
+ * Installed packages on a device, so the app picker is a list and not a guess.
+ *
+ * @param {string} udid the device.
+ * @param {{fresh?: boolean}} [opts] fresh skips the server's short cache, so an
+ *   app installed a moment ago outside TestExpress shows up.
+ */
+export async function mobileApps(udid, { fresh = false } = {}) {
+  const data = await call(`/apps?udid=${encodeURIComponent(udid || "")}${fresh ? "&fresh=1" : ""}`);
   return data.apps || [];
 }
 

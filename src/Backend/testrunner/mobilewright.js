@@ -120,7 +120,8 @@ async function withDevice(udid, platform, job) {
 
 // Connecting costs a few seconds, and the recorder asks for the app list each
 // time its setup panel opens, so the list is kept briefly per device. An
-// install clears it, which is the one event that changes it from here.
+// install from here clears it; one made outside the app (adb, the Play Store)
+// is picked up by asking with `fresh`.
 const APPS_TTL_MS = 30_000;
 const appsCache = new Map();
 
@@ -129,13 +130,15 @@ const appsCache = new Map();
  *
  * @param {string} udid Mobilewright device id.
  * @param {string} [platform] "Android" or "iOS".
+ * @param {{fresh?: boolean}} [opts] fresh skips the cache, for a tester who has
+ *   just installed something outside the app.
  * @returns {Promise<Array<{name: string, label: string, kind: 'app'}>>} `name`
  *   is the package / bundle id every step and launch uses.
  */
-async function listApps(udid, platform = 'Android') {
+async function listApps(udid, platform = 'Android', opts = {}) {
   const key = `${platform}:${udid || ''}`;
   const hit = appsCache.get(key);
-  if (hit && Date.now() - hit.at < APPS_TTL_MS) return hit.apps;
+  if (hit && !opts.fresh && Date.now() - hit.at < APPS_TTL_MS) return hit.apps;
   let raw;
   try {
     raw = await withDevice(udid, platform, (device) => device.listApps());

@@ -3968,7 +3968,7 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
                 <option value="">choose an app…</option>
                 {mobileAppChoices.map((a) => (
                   <option key={a.name} value={a.name}>
-                    {appLabel(a.name)} — {a.name}
+                    {a.label && a.label !== a.name ? a.label : appLabel(a.name)} — {a.name}
                   </option>
                 ))}
               </select>
@@ -8254,18 +8254,29 @@ function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCan
   // The probe lists apps for the first device only, so any other selected
   // device has its own list fetched. Keyed by device so a slow answer for one
   // that is no longer selected cannot show up under another.
+  //
+  // Read again, past the server's cache, whenever "Already on the device" is
+  // chosen or ↻ is pressed: an app installed after this dialog opened (adb, the
+  // Play Store, another tool) is exactly the one the tester is looking for.
   const [deviceApps, setDeviceApps] = useState(null); // { udid, apps }
+  const [loadingApps, setLoadingApps] = useState(false);
   const firstUdid = caps && caps.devices && caps.devices[0] ? caps.devices[0].udid : null;
+  const loadApps = useCallback((forUdid, fresh) => {
+    if (!forUdid) return;
+    setLoadingApps(true);
+    mobileApps(forUdid, { fresh })
+      .then((apps) => alive.current && setDeviceApps({ udid: forUdid, apps }))
+      .catch(() => alive.current && setDeviceApps({ udid: forUdid, apps: [] }))
+      .finally(() => alive.current && setLoadingApps(false));
+  }, []);
   useEffect(() => {
     if (!udid || udid === firstUdid) return;
-    mobileApps(udid)
-      .then((apps) => alive.current && setDeviceApps({ udid, apps }))
-      .catch(() => alive.current && setDeviceApps({ udid, apps: [] }));
-  }, [udid, firstUdid]);
+    loadApps(udid, false);
+  }, [udid, firstUdid, loadApps]);
 
   const devices = (caps && caps.devices) || [];
   const appsForDevice =
-    udid === firstUdid ? (caps && caps.apps) || [] : deviceApps && deviceApps.udid === udid ? deviceApps.apps : [];
+    deviceApps && deviceApps.udid === udid ? deviceApps.apps : udid === firstUdid ? (caps && caps.apps) || [] : [];
   const installedApps = appsForDevice.filter(
     (a) => a.kind === "app" || /settings|calculator|contacts|clock/i.test(a.name),
   );
@@ -8310,6 +8321,7 @@ function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCan
   const pickSource = (next) => {
     setSource(next);
     setPkg(next === "upload" && apk ? apk.package : "");
+    if (next !== "upload") loadApps(udid, true);
   };
 
   // An app picked from one device's list may not exist on another, and the
@@ -8558,6 +8570,7 @@ function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCan
                       </div>
                     </div>
                   ) : (
+                    <div style={{ display: "flex", gap: 6 }}>
                     <select
                       value={pkg}
                       onChange={(e) => setPkg(e.target.value)}
@@ -8573,13 +8586,26 @@ function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCan
                         padding: "8px 9px",
                       }}
                     >
-                      <option value="">choose an app…</option>
+                      <option value="">{loadingApps ? "reading the device's apps…" : "choose an app…"}</option>
                       {installedApps.map((a) => (
                         <option key={a.name} value={a.name}>
-                          {appLabel(a.name)} — {a.name}
+                          {/* The device's own name for the app ("Noodle QA") beats one
+                              guessed from the package's last segment ("stage"). */}
+                          {a.label && a.label !== a.name ? a.label : appLabel(a.name)} — {a.name}
                         </option>
                       ))}
                     </select>
+                    <button
+                      type="button"
+                      onClick={() => loadApps(udid, true)}
+                      disabled={loadingApps || !udid}
+                      title="Read the device's installed apps again"
+                      aria-label="Refresh the app list"
+                      style={{ ...REC.paceBtn, border: "1px solid var(--tr-border-strong)", padding: "6px 10px", flex: "none" }}
+                    >
+                      {loadingApps ? "…" : "↻"}
+                    </button>
+                    </div>
                   )}
                 </>
               )}

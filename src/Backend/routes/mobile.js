@@ -224,7 +224,9 @@ router.post('/emulator/start', async (req, res) => {
 // making the user type a package name from memory.
 router.get('/apps', async (req, res) => {
   try {
-    res.json({ apps: await listApps(req.query.udid, req.query.platform || 'Android') });
+    res.json({
+      apps: await listApps(req.query.udid, req.query.platform || 'Android', { fresh: req.query.fresh === '1' }),
+    });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
