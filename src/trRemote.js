@@ -5,7 +5,11 @@
 // backend, so any URL on any origin can be recorded and replayed. Both produce
 // and consume the same step objects.
 
-const BASE = "/api/testrunner";
+// Absolute when the backend is elsewhere, as every other client does
+// (src/api/*): the deployed site is served by Netlify, whose catch-all answers
+// a bare /api path with index.html. Empty locally, where the dev server
+// proxies /api to the backend.
+const BASE = `${process.env.REACT_APP_API_URL || ""}/api/testrunner`;
 
 // Viewport the backend gives every session, in css pixels. Forwarded clicks are
 // mapped back into it, so this must match VIEWPORT in routes/testrunner.js.

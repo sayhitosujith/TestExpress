@@ -15,7 +15,11 @@
 //     So the pane must map clicks against `session.viewport` rather than a
 //     module-level constant.
 
-const BASE = "/api/mobile";
+// Absolute when the backend is elsewhere, as every other client does
+// (src/api/*): the deployed site is served by Netlify, whose catch-all answers
+// a bare /api path with index.html. Empty locally, where the dev server
+// proxies /api to the backend.
+const BASE = `${process.env.REACT_APP_API_URL || ""}/api/mobile`;
 
 async function call(path, { method = "GET", body, signal } = {}) {
   const res = await fetch(`${BASE}${path}`, {
