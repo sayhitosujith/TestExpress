@@ -42,6 +42,20 @@ router.post(
   handle(async (req) => github.push({ ...(req.body || {}), message: commitMessage(req) })),
 );
 
+// POST /api/git/pull-request { branch, title, body }
+// The body says who asked, for the same reason the commit message does.
+router.post(
+  '/pull-request',
+  refuseWhileImpersonating,
+  handle(async (req) => {
+    const body = String((req.body && req.body.body) || '').trim();
+    return github.openPullRequest({
+      ...(req.body || {}),
+      body: `${body}${body ? '\n\n' : ''}Opened from TestExpress by ${req.account.email}.`,
+    });
+  }),
+);
+
 /** The message as typed, with who pushed it, since the token is shared. */
 function commitMessage(req) {
   const typed = String((req.body && req.body.message) || '').trim() || 'Update generated tests';

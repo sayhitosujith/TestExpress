@@ -54,6 +54,7 @@ const connectorsRouter = require('./routes/connectors');
 // Each account's own Claude and Qase keys, any signed-in account.
 const myConnectorsRouter = require('./routes/myConnectors');
 const gitRouter = require('./routes/git');
+const jiraRouter = require('./routes/jira');
 const settingsRouter = require('./routes/settings');
 const contactRouter = require('./routes/contact');
 
@@ -186,6 +187,8 @@ app.use('/api/my-connectors', myConnectorsRouter);
 // Project → Git: branches, commits and pushing generated tests to the
 // repository connected above. Never the default branch; see githubRepo.js.
 app.use('/api/git', gitRouter);
+// Read a Jira issue to write a test from, and comment the result back.
+app.use('/api/jira', jiraRouter);
 // Super Admin "clear all data", and the epoch browsers check on load.
 app.use('/api/data', require('./routes/dataReset'));
 // App-wide branding -- the logo, name and sub text every screen wears. The read

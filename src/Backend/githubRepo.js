@@ -206,4 +206,36 @@ async function push(input) {
   return { changed: true, created: !existing, branch, sha: commit.sha, commitUrl: commit.html_url, compareUrl };
 }
 
-module.exports = { status, branches, commits, push, branchProblem, filesProblem };
+/**
+ * Opens a pull request from `branch` into the default branch, or returns the
+ * one already open for it. Pushing again to a branch with an open request
+ * updates that request, so a second "Open PR" is an answer, not an error.
+ *
+ * @param {{branch: string, title: string, body?: string}} input
+ * @returns {Promise<{number: number, url: string, created: boolean}>}
+ */
+async function openPullRequest(input) {
+  const branch = String((input && input.branch) || '').trim();
+  const title = String((input && input.title) || '').trim();
+  const bad = branchProblem(branch) || (!title && 'A pull request needs a title.');
+  if (bad) throw httpError(400, bad);
+
+  const { token, repo } = await credentials();
+  const info = await repoInfo(token, repo);
+  if (branch === info.default_branch) throw httpError(400, `${branch} is the default branch; there is nothing to merge it into.`);
+
+  const owner = repo.split('/')[0];
+  const open = await gh(token, 'GET', `/repos/${repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`);
+  if (open && open.length) return { number: open[0].number, url: open[0].html_url, created: false };
+
+  const pr = await gh(token, 'POST', `/repos/${repo}/pulls`, {
+    title: title.slice(0, 250),
+    head: branch,
+    base: info.default_branch,
+    body: String((input && input.body) || ''),
+  });
+  if (!pr) throw httpError(404, `GitHub has no branch ${branch} in ${repo}. Push it first.`);
+  return { number: pr.number, url: pr.html_url, created: true };
+}
+
+module.exports = { status, branches, commits, push, openPullRequest, branchProblem, filesProblem };

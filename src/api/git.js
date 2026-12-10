@@ -48,3 +48,13 @@ export const getCommits = async (branch) =>
  * @returns {Promise<{changed: boolean, created: boolean, branch: string, sha?: string, commitUrl?: string, compareUrl: string}>}
  */
 export const pushFiles = (input) => call(() => axios.post(`${BASE}/push`, input), "Could not push the files");
+
+/**
+ * Opens a pull request from `branch` into the default branch, or returns the
+ * one already open for it.
+ *
+ * @param {{branch: string, title: string, body?: string}} input
+ * @returns {Promise<{number: number, url: string, created: boolean}>}
+ */
+export const openPullRequest = (input) =>
+  call(() => axios.post(`${BASE}/pull-request`, input), "Could not open the pull request");

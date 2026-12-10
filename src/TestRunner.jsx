@@ -45,6 +45,7 @@ import {
 } from "./api/corporate";
 // User story -> test, written server-side against the real page.
 import { generateTestFromStory, startPageOf } from "./api/storyTest";
+import { getJiraIssue } from "./api/jira";
 import RecorderAgentBar from "./testrunner/RecorderAgentBar";
 // The theme, now that the copy that used to live in this file has moved there —
 // the tidy-up the old comment said was due. Both screens read one key, and only
@@ -104,6 +105,9 @@ import { BROWSERS, PROVIDERS, TRIGGERS, secretEnv, toPipeline } from "./testrunn
 // The downloadable run report — an Extent-style dashboard in one self-contained
 // HTML file. See ./testrunner/reportDoc.
 import { toReportHtml } from "./testrunner/reportDoc";
+import { plainStep } from "./testrunner/reportSteps";
+import JiraFlow from "./testrunner/JiraFlow";
+import { jiraFiles, singleRunReport } from "./testrunner/jiraArtifacts";
 // Load testing (k6). Its own file and its own modal component, not a
 // fourth branch of the step-by-step engine picker above: a load test is a
 // batch job the server runs to completion and reports on, not a session this
@@ -2175,6 +2179,10 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
   // the frame goes straight back to being usable.
   const [hoverPick, setHoverPick] = useState(false);
   const [playing, setPlaying] = useState(false);
+  // The last run made in this recorder, for the Jira flow's report and pull
+  // request. Not read from the stored history: that belongs to the saved test,
+  // and the flow is about the steps on screen now.
+  const [lastRun, setLastRun] = useState(null);
   // Which iteration of a row table is on screen, while a data-driven run is in
   // flight — null when the set has no rows, which is what keeps the header of
   // an ordinary single-pass run exactly as it was.
@@ -3561,6 +3569,7 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
       } else {
         report.steps = passes[0].steps;
       }
+      setLastRun(report);
       onRunComplete(initialTest.id, report, shots);
     }
   };
@@ -3805,8 +3814,31 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
       // they are.
       ...(mobile ? { engine: "mobile", platform: "Android" } : {}),
       suiteId: (initialTest ? initialTest.suiteId : suiteId) || null,
+      // The Jira issue a generated test came from, which the recorder does not
+      // edit but must not drop: it is what shows the Jira flow next time.
+      ...(initialTest && initialTest.jira ? { jira: initialTest.jira } : {}),
     });
   };
+
+  // The Jira flow's view of the last run: the browser by name, as the report
+  // and the issue comment show it.
+  const jiraRun =
+    lastRun && lastRun.browser
+      ? { ...lastRun, browser: lastRun.browser === "in-page" ? "In-page" : browserLabel(lastRun.browser) }
+      : lastRun;
+  const jiraReportHtml = () =>
+    jiraRun ? toReportHtml(singleRunReport({ test: draftTest, run: jiraRun, suite: suitePath, browserName: jiraRun.browser })) : null;
+  const jiraFilesFor = (reportHtml) =>
+    jiraFiles({
+      key: initialTest.jira.key,
+      test: draftTest,
+      startUrl,
+      dataSet,
+      mobile,
+      mobileApp,
+      platform: "Android",
+      reportHtml,
+    });
 
   return (
     <div
@@ -4248,6 +4280,17 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
           </div>
 
           <div className="tr-recside" style={REC.side}>
+            {initialTest && initialTest.jira && (
+              <JiraFlow
+                issue={initialTest.jira}
+                test={draftTest}
+                run={jiraRun}
+                playing={playing}
+                onRun={play}
+                reportHtml={jiraReportHtml}
+                files={jiraFilesFor}
+              />
+            )}
             <div style={REC.sideHead}>
               {/* Steps or the code they generate. A toggle rather than a second
                   panel: both answer "what does this test do", and showing them
@@ -7144,6 +7187,9 @@ export default function TestRunner() {
               // A mobile test says so, as a recorded one does: export and replay
               // both choose their engine from it.
               ...(draft.engine ? { engine: draft.engine, platform: draft.platform } : {}),
+              // Written from a Jira issue: the recorder shows the run → report →
+              // pull request steps for it.
+              ...(draft.jira ? { jira: draft.jira } : {}),
               suiteId: newTest.suiteId || null,
             };
             setNewTest(null);
@@ -7733,6 +7779,12 @@ const STORY_KIND = {
 function StoryTestPanel({ kind, mobileTarget, onBusy, onCancel, onOpen }) {
   const cfg = STORY_KIND[kind];
   const [story, setStory] = useState("");
+  // The Jira issue the story was loaded from. The story stays editable after
+  // loading; the issue is kept so the saved test can link back to it and
+  // offer the run → report → pull request steps.
+  const [jiraKey, setJiraKey] = useState("");
+  const [issue, setIssue] = useState(null);
+  const [loadingIssue, setLoadingIssue] = useState(false);
   const [start, setStart] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [specUrl, setSpecUrl] = useState("");
@@ -7757,6 +7809,25 @@ function StoryTestPanel({ kind, mobileTarget, onBusy, onCancel, onOpen }) {
     setResult(null);
     setErr(null);
   }, [kind]);
+
+  const loadIssue = async (raw) => {
+    const key = String(raw || "").trim();
+    if (!key || loadingIssue) return;
+    setLoadingIssue(true);
+    setErr(null);
+    try {
+      const found = await getJiraIssue(key);
+      if (!alive.current) return;
+      setIssue(found);
+      setJiraKey(found.key);
+      setStory(found.story);
+      setResult(null);
+    } catch (e) {
+      if (alive.current) setErr(e.message);
+    } finally {
+      if (alive.current) setLoadingIssue(false);
+    }
+  };
 
   const page = startPageOf(start, window.location.origin);
   const badStart = kind === "web" && !!start.trim() && !page;
@@ -7810,7 +7881,12 @@ function StoryTestPanel({ kind, mobileTarget, onBusy, onCancel, onOpen }) {
   // What the saved test needs beyond its steps, per kind: where it starts, and
   // for mobile the engine and device it was written against.
   const draftOf = (r) => {
-    const base = { name: r.name, tags: r.tags, steps: r.steps };
+    const base = {
+      name: r.name,
+      tags: r.tags,
+      steps: r.steps,
+      ...(issue ? { jira: { key: issue.key, url: issue.url, summary: issue.summary } } : {}),
+    };
     if (kind === "mobile") {
       return { ...base, startUrl: mobileTarget.app, engine: "mobile", platform: "Android", udid: mobileTarget.udid };
     }
@@ -7830,6 +7906,52 @@ function StoryTestPanel({ kind, mobileTarget, onBusy, onCancel, onOpen }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {field(
+        "JIRA ISSUE",
+        <div style={{ display: "flex", gap: 8 }}>
+          <input
+            value={jiraKey}
+            onChange={(e) => {
+              setJiraKey(e.target.value);
+              // A different key is a different issue; the old link must not
+              // ride along on a story it no longer describes.
+              if (issue && e.target.value.trim().toUpperCase() !== issue.key) setIssue(null);
+            }}
+            // Pasting is the expected way in, so it loads without a second click.
+            onPaste={(e) => {
+              const pasted = e.clipboardData.getData("text");
+              if (pasted.trim()) {
+                e.preventDefault();
+                setJiraKey(pasted.trim());
+                loadIssue(pasted);
+              }
+            }}
+            onKeyDown={(e) => e.key === "Enter" && loadIssue(jiraKey)}
+            disabled={busy || loadingIssue}
+            placeholder="PROJ-123   or   https://your-team.atlassian.net/browse/PROJ-123"
+            style={{ ...STORY_FIELD, flex: 1 }}
+          />
+          <button
+            type="button"
+            style={{ ...S.btn, ...S.btnGhost }}
+            disabled={busy || loadingIssue || !jiraKey.trim()}
+            onClick={() => loadIssue(jiraKey)}
+          >
+            {loadingIssue ? "Loading…" : "Load"}
+          </button>
+        </div>,
+        issue ? (
+          <span>
+            ✓ Loaded{" "}
+            <a href={issue.url} target="_blank" rel="noreferrer" style={{ color: "var(--tr-accent)" }}>
+              {issue.key}
+            </a>
+            {issue.type ? ` (${issue.type}${issue.status ? `, ${issue.status}` : ""})` : ""}. Edit the story below if it needs it.
+          </span>
+        ) : (
+          "Paste an issue key to write the test from it. Or leave it empty and type the story yourself."
+        ),
+      )}
       {field(
         "USER STORY",
         <textarea
@@ -12001,41 +12123,6 @@ const portableSnapshot = (doc) =>
     // an invisible failed request, but it is a request per element on a document
     // that should make none.
     .replace(/url\((\s*['"]?)(?!data:)[^)'"]*\1\s*\)/gi, "none");
-
-// One recorded step result, reduced to what a report needs to show. Deliberately
-// lossy: a run also carries screenshots and healed-locator detail, and neither
-// belongs in a document that gets emailed around.
-// A REST step's response, reduced to what a shareable document may carry.
-//
-// Two things are deliberately dropped rather than trimmed. `extracted` goes
-// entirely: the values a recording chooses to capture are overwhelmingly
-// credentials — that is what extraction is *for* — and a bearer token pasted
-// into a report that gets emailed around is a leak nobody notices until it is
-// used. And the response body is kept only for a step that failed, where it is
-// the diagnosis, and capped shorter than the runner holds it: a passing call's
-// body is never read and may be a page of somebody's personal data.
-const plainApi = (api) => {
-  if (!api) return null;
-  return {
-    method: api.method || null,
-    url: api.url || null,
-    status: api.status == null ? null : api.status,
-    statusText: api.statusText || null,
-    ms: api.ms == null ? null : api.ms,
-    ok: !!api.ok,
-    checks: (api.results || []).map((r) => ({ ok: !!r.ok, text: r.ok ? r.text : r.detail })),
-    body: api.ok ? null : String(api.bodyPreview || '').slice(0, 600) || null,
-  };
-};
-
-const plainStep = (st) => ({
-  verb: st.verb || null,
-  label: st.label || null,
-  status: st.status || null,
-  durationMs: st.durationMs == null ? null : st.durationMs,
-  error: st.error || null,
-  api: plainApi(st.api),
-});
 
 // ---- reports -------------------------------------------------------------
 // The whole workspace's run history in one place.
