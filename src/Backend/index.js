@@ -135,6 +135,12 @@ app.use('/api/users', usersRouter);
 app.use('/api/otp', otpRouter);
 app.use('/api/notify', notifyRouter);
 app.use('/api/actions', actionsRouter);
+// The caller's own public address, for the account menu. Echoed back, never
+// stored, so it needs no sign-in: it tells a caller only what it already sent.
+// Not cached, because the same browser moves between networks.
+app.get('/api/client-ip', (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ ip: require('./visitorCountry').clientIp(req) });
+});
 // The same rows, read back as totals for the Super Admin panel. Behind a Super
 // Admin token, unlike the log itself -- see routes/homePageAnalytics.js.
 app.use('/api/homepage-analytics', homePageAnalyticsRouter);

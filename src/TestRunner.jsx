@@ -7,6 +7,7 @@ import { useBranding } from "./appBranding";
 import { useAuth } from "./context/AuthContext";
 import { updateMyProfile } from "./api/auth";
 import { closeBrowserSession, getLlmInfo, listBrowserSessions } from "./api/runnerInfo";
+import { getClientIp } from "./api/clientIp";
 import { DEPLOY_PARTS, ageLabel, deployStatus, loadConnectors, useDeployments, useLoaded } from "./settingsFeeds";
 import { fileToAvatarDataUrl } from "./avatarImage";
 import useSwitchBack from "./useSwitchBack";
@@ -12923,6 +12924,20 @@ function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal,
   const { impersonator, switchBack } = useSwitchBack();
   const [open, setOpen] = useState(false);
   const boxRef = useRef(null);
+  // Fetched on each opening rather than once, because a laptop moves between
+  // networks while the app stays open. The last answer stays on screen while
+  // the next one loads, and a failure leaves the line out rather than an error.
+  const [ip, setIp] = useState(null);
+  useEffect(() => {
+    if (!open || !user) return undefined;
+    let live = true;
+    getClientIp()
+      .then((value) => live && setIp(value))
+      .catch(() => live && setIp(null));
+    return () => {
+      live = false;
+    };
+  }, [open, user]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -13003,9 +13018,14 @@ function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal,
               What is left is what the bar has no room for — the role and the
               practice — so the head is drawn only when there is one, rather than
               leaving a picture of somebody sitting above the items on its own. */}
-          {user?.practiceName && (
+          {(user?.practiceName || (user && ip)) && (
             <div style={S.menuHead}>
-              <span style={S.roleChip}>{user.practiceName}</span>
+              {user.practiceName && <span style={S.roleChip}>{user.practiceName}</span>}
+              {ip && (
+                <span style={S.menuSub} title="The address your requests reach the server from">
+                  IP {ip}
+                </span>
+              )}
             </div>
           )}
 
