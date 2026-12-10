@@ -15,17 +15,44 @@
 //     So the pane must map clicks against `session.viewport` rather than a
 //     module-level constant.
 
+import { getToken } from "./api/authToken";
+
 // Absolute when the backend is elsewhere, as every other client does
 // (src/api/*): the deployed site is served by Netlify, whose catch-all answers
 // a bare /api path with index.html. Empty locally, where the dev server
 // proxies /api to the backend.
-const BASE = `${process.env.REACT_APP_API_URL || ""}/api/mobile`;
+const API_BASE = process.env.REACT_APP_API_URL || "";
+const HOSTED = `${API_BASE}/api/mobile`;
 
-async function call(path, { method = "GET", body, signal } = {}) {
-  const res = await fetch(`${BASE}${path}`, {
+// The tester's own backend, used as a device agent. Phones and emulators are
+// attached to the tester's computer, and a hosted server cannot see them, so
+// when the page is served from elsewhere and that server has no device, the
+// backend on this computer is asked instead — from the browser, which is on
+// the same machine as the devices.
+const AGENT_ORIGIN = process.env.REACT_APP_DEVICE_AGENT_URL || "http://localhost:5000";
+const AGENT = `${AGENT_ORIGIN}/api/mobile`;
+const AGENT_PROBE_MS = 2500;
+
+// Which backend the mobile engine is talking to. Chosen by mobileCapabilities,
+// which every mobile screen asks first, and read by every call after it.
+let BASE = HOSTED;
+
+/** Whether the page uses a backend on another machine, so devices need the agent. */
+const remoteBackend = () =>
+  !!API_BASE && typeof window !== "undefined" && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname);
+
+/** The mobile engine's current base URL (hosted or the local agent). */
+export const mobileBase = () => BASE;
+
+async function call(path, { method = "GET", body, signal, base = BASE, auth = false } = {}) {
+  const headers = {};
+  if (body) headers["Content-Type"] = "application/json";
+  const token = auth ? getToken() : null;
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${base}${path}`, {
     method,
     signal,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers,
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
@@ -35,7 +62,9 @@ async function call(path, { method = "GET", body, signal } = {}) {
   } catch {
     throw new Error(`backend returned non-JSON (${res.status}): ${text.slice(0, 200)}`);
   }
-  if (!res.ok) throw new Error((data && data.error) || `request failed (${res.status})`);
+  if (!res.ok) {
+    throw Object.assign(new Error((data && data.error) || `request failed (${res.status})`), { status: res.status });
+  }
   return data;
 }
 
@@ -52,19 +81,60 @@ async function call(path, { method = "GET", body, signal } = {}) {
  * key: "engine", "adb" or "device".
  */
 export async function mobileCapabilities() {
+  const empty = { available: false, devices: [], apps: [], platforms: [] };
+  let hosted;
   try {
-    const caps = await call("/capabilities");
-    return { devices: [], apps: [], platforms: ["Android"], ...caps };
+    hosted = { devices: [], apps: [], platforms: ["Android"], ...(await call("/capabilities", { base: HOSTED })) };
   } catch (err) {
-    return {
-      available: false,
-      devices: [],
-      apps: [],
-      platforms: [],
-      reason:
-        `cannot reach the backend at ${BASE} — is it running? ` +
-        `(npm run dev starts it on :5000)\n${err.message}`,
+    hosted = {
+      ...empty,
+      reason: `cannot reach the backend at ${HOSTED} — is it running? (npm run dev starts it on :5000)\n${err.message}`,
     };
+  }
+  if (hosted.available || !remoteBackend()) {
+    BASE = HOSTED;
+    return hosted;
+  }
+
+  // The hosted server has no device; the tester's computer may.
+  try {
+    const agent = await call("/capabilities", { base: AGENT, signal: AbortSignal.timeout(AGENT_PROBE_MS) });
+    BASE = AGENT;
+    return { devices: [], apps: [], platforms: ["Android"], ...agent, agent: AGENT_ORIGIN };
+  } catch {
+    BASE = HOSTED;
+    return {
+      ...empty,
+      blocker: "agent",
+      reason:
+        "Your phones and emulators are attached to your computer, and this site's server cannot see them.\n" +
+        "Start the TestExpress backend on that computer, then press Check again — this page uses it automatically:\n" +
+        "  npm --prefix src/Backend start\n" +
+        `(it is looked for at ${AGENT_ORIGIN}; your browser may ask to allow access to devices on your local network — allow it.)`,
+    };
+  }
+}
+
+/**
+ * Writes a mobile test from a user story, on whichever backend holds the device.
+ *
+ * Sent with this client rather than the shared axios instance: that one signs
+ * the user out on any 401, and a local agent refusing a sign-in it cannot
+ * verify is a setup problem, not an ended session.
+ *
+ * @param {{story: string, app: string, udid: string|null}} input
+ * @returns {Promise<object>} the generated draft, as /api/mobile/story answers.
+ */
+export async function generateMobileStory(input) {
+  try {
+    return await call("/story", { method: "POST", body: input, auth: true });
+  } catch (err) {
+    if (err.status === 401 && BASE === AGENT) {
+      throw new Error(
+        "The backend on your computer did not accept this sign-in. Its AUTH_SECRET (src/Backend/.env) must be the same as the live server's.",
+      );
+    }
+    throw err;
   }
 }
 

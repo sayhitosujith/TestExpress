@@ -60,6 +60,22 @@ const contactRouter = require('./routes/contact');
 
 const app = express();
 
+// The live site uses a tester's own backend as a device agent (see
+// src/trMobile.js): a page on the public internet calling localhost. Chrome
+// asks first, with a private-network preflight, and only the sites listed
+// here are told yes. Not every site: with this backend running, a page that
+// could reach it could install apps on, and read the screen of, any attached
+// device.
+const DEVICE_AGENT_ORIGINS = String(process.env.DEVICE_AGENT_ORIGINS || 'https://testexpressin.netlify.app')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+app.use((req, res, next) => {
+  if (req.headers['access-control-request-private-network'] === 'true' && DEVICE_AGENT_ORIGINS.includes(req.headers.origin)) {
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+  }
+  next();
+});
 app.use(cors());
 
 // Razorpay's webhook, mounted before the JSON parser and with a raw one of its

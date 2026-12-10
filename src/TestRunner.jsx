@@ -8470,7 +8470,7 @@ function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCan
                   <span>{caps.reason}</span>
                 </div>
               )}
-              {caps && !caps.available && caps.blocker === "device" && (
+              {caps && !caps.available && (caps.blocker === "device" || caps.blocker === "agent") && (
                 // The device list is the one thing that changes without any
                 // action here — an emulator finishes booting a few seconds after
                 // it is launched — so offer a re-check rather than a reopen.
