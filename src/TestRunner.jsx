@@ -7783,6 +7783,25 @@ const STORY_KIND = {
 };
 
 /**
+ * Which kind of test an issue's title names, or null when it names none.
+ *
+ * Only the title, and only an explicit word: a description mentions every
+ * platform in passing ("unlike the web app…"), and a suggestion from it would
+ * be wrong as often as right. Web is the default kind, so it is never suggested.
+ *
+ * @param {string} summary the Jira issue's title.
+ * @returns {"mobile"|"api"|null}
+ */
+const kindNamedIn = (summary) => {
+  const s = String(summary || "");
+  if (/\b(mobile|android|ios|apk|emulator)\b/i.test(s)) return "mobile";
+  if (/\b(api|endpoint|rest)\b/i.test(s)) return "api";
+  return null;
+};
+
+const KIND_LABEL = { web: "Web app", api: "API", mobile: "Mobile app" };
+
+/**
  * The story form, the generated draft, and the button that files it.
  *
  * @param {"web"|"api"|"mobile"} kind what the test is for; chooses the fields.
@@ -7794,8 +7813,11 @@ const STORY_KIND = {
  * @param {() => void} onCancel closes the dialog.
  * @param {(draft: object) => void} onOpen saves the draft as a test and opens it
  *   in the recorder.
+ * @param {(kind: string) => void} onSwitchKind changes the kind above, when a
+ *   loaded issue names a different one.
+ * @param {object} kindBlocked per kind, why the plan refuses it, or null.
  */
-function StoryTestPanel({ kind, defaultStart, mobileTarget, onBusy, onCancel, onOpen }) {
+function StoryTestPanel({ kind, defaultStart, projectName, mobileTarget, onBusy, onCancel, onOpen, onSwitchKind, kindBlocked }) {
   const cfg = STORY_KIND[kind];
   const [story, setStory] = useState("");
   // The Jira issue the story was loaded from. The story stays editable after
@@ -7850,10 +7872,19 @@ function StoryTestPanel({ kind, defaultStart, mobileTarget, onBusy, onCancel, on
     }
   };
 
+  // Offered, never applied: switching to mobile also needs a device and an app
+  // chosen, so the tester has to see that it happened.
+  const namedKind = issue ? kindNamedIn(issue.summary) : null;
+  const suggestKind = namedKind && namedKind !== kind ? namedKind : null;
+
   const page = startPageOf(start, window.location.origin);
   const badStart = kind === "web" && !!start.trim() && !page;
   const needsApp = kind === "mobile" && !(mobileTarget && mobileTarget.app);
-  const canGenerate = !!story.trim() && !busy && !badStart && !needsApp;
+  // A web test is never written blind: without a page to read, every selector
+  // is invented and the test fails on its first step. Required rather than
+  // warned about after the fact, which is where the warning used to live.
+  const needsStart = kind === "web" && !page;
+  const canGenerate = !!story.trim() && !busy && !badStart && !needsApp && !needsStart;
 
   // Read in the browser and sent as text: the server never sees a path on this
   // machine, and a YAML or JSON document is text either way.
@@ -7973,6 +8004,20 @@ function StoryTestPanel({ kind, defaultStart, mobileTarget, onBusy, onCancel, on
           "Paste an issue key to write the test from it. Or leave it empty and type the story yourself."
         ),
       )}
+      {suggestKind && (
+        <div style={{ ...S.dataWarn, margin: 0, alignItems: "center", flexWrap: "wrap" }}>
+          <span>⚠</span>
+          <span style={{ flex: 1, minWidth: 200 }}>
+            {issue.key}'s title names a {KIND_LABEL[suggestKind].toLowerCase()} test, but {KIND_LABEL[kind]} is selected.
+            {kindBlocked && kindBlocked[suggestKind] ? ` ${kindBlocked[suggestKind]}` : ""}
+          </span>
+          {!(kindBlocked && kindBlocked[suggestKind]) && (
+            <button type="button" style={{ ...S.btn, ...S.btnGhost }} disabled={busy} onClick={() => onSwitchKind(suggestKind)}>
+              Switch to {KIND_LABEL[suggestKind]}
+            </button>
+          )}
+        </div>
+      )}
       {field(
         "USER STORY",
         <textarea
@@ -7997,7 +8042,7 @@ function StoryTestPanel({ kind, defaultStart, mobileTarget, onBusy, onCancel, on
           />,
           defaultStart
             ? "Opened in a real browser first, so every step on this page uses an element that is actually there. Filled in from the project's URL."
-            : "Opened in a real browser first, so every step on this page uses an element that is actually there. Leave it empty and every selector is written from the story alone. Give the project a URL (✎ beside its name) and this fills in for every new test.",
+            : `Required. Opened in a real browser first, so every step uses an element that is actually there. ${projectName ? `The ${projectName} project has no URL: add one with ✎ beside its name` : "Give the project a URL (✎ beside its name)"} and this fills in for every new test.`,
         )}
 
       {kind === "api" && (
@@ -8136,7 +8181,9 @@ function StoryTestPanel({ kind, defaultStart, mobileTarget, onBusy, onCancel, on
               ? "Save this test in the suite and open it in the Studio"
               : needsApp
                 ? "Choose a device and an app first"
-                : "Write a test from this story"
+                : needsStart
+                  ? "Enter the start page first, so the test is written against the real page"
+                  : "Write a test from this story"
           }
         >
           {result ? "Save & open in Studio" : busy ? "Generating…" : "✨ Generate test"}
@@ -8569,6 +8616,9 @@ function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCan
             <StoryTestPanel
               kind={kind}
               defaultStart={projectUrl}
+              onSwitchKind={setKind}
+              kindBlocked={kindBlocked}
+              projectName={suitePath ? suitePath.split(" › ")[0] : null}
               mobileTarget={{ app: pkg, udid }}
               onBusy={setBusy}
               onCancel={onCancel}
