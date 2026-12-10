@@ -77,6 +77,43 @@ const hostPlatforms = () => (process.platform === 'darwin' ? ['Android', 'iOS'] 
 
 const launcherFor = (lib, platform) => (platform === 'iOS' ? lib.ios : lib.android);
 
+// The mobilecli server (ws://localhost:12000) is owned by this backend, not by
+// any one connection. Left to Mobilewright, the launch() that finds no server
+// starts one and kills it when *that* device closes — so a short app-list or
+// install connection that happened to start it took the server down under a
+// recorder's live view ("connect ECONNREFUSED 127.0.0.1:12000"). Started once
+// here, and again only if it has died; never stopped while the backend runs
+// (it is a child process, so it ends with the backend).
+let serverCheck = null;
+
+async function ensureServer() {
+  // Checked on every connect — a WebSocket open when the server is up — so a
+  // server that died is restarted. Concurrent connects share one check, so two
+  // of them cannot both start a server on the same port.
+  if (!serverCheck) {
+    serverCheck = import('@mobilewright/driver-mobilecli')
+      .then(({ ensureMobilecliReachable, DEFAULT_URL }) => ensureMobilecliReachable(DEFAULT_URL, { autoStart: true }))
+      .then(() => undefined)
+      .catch((err) => {
+        throw statusError(501, `could not start the mobilecli server: ${String(err.message).split('\n')[0]}`);
+      })
+      .finally(() => {
+        serverCheck = null;
+      });
+  }
+  return serverCheck;
+}
+
+/**
+ * Connects to a device over the shared mobilecli server. `autoStart: false` is
+ * the point: a connection that started the server would own it and kill it on
+ * close.
+ */
+async function launchDevice(lib, platform, udid) {
+  await ensureServer();
+  return launcherFor(lib, platform).launch({ ...(udid ? { deviceId: udid } : {}), autoStart: false });
+}
+
 function assertPlatform(platform) {
   if (platform === 'iOS' && process.platform !== 'darwin') {
     throw statusError(501, 'iOS automation needs macOS with Xcode, so it cannot run on this machine. Android works here.');
@@ -110,7 +147,7 @@ async function listDevices() {
 async function withDevice(udid, platform, job) {
   assertPlatform(platform);
   const lib = await loadMobilewright();
-  const device = await launcherFor(lib, platform).launch(udid ? { deviceId: udid } : {});
+  const device = await launchDevice(lib, platform, udid);
   try {
     return await job(device);
   } finally {
@@ -317,7 +354,7 @@ class MobileDriver {
     const lib = await loadMobilewright();
     let device;
     try {
-      device = await launcherFor(lib, platform).launch(udid ? { deviceId: udid } : {});
+      device = await launchDevice(lib, platform, udid);
     } catch (err) {
       throw statusError(501, `could not connect to the device: ${String(err.message).split('\n')[0]}`);
     }
