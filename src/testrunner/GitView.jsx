@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { getBranches, getCommits, getGitStatus, pushFiles } from "../api/git";
+import { getBranches, getCommits, getGitStatus, openPullRequest, pushFiles } from "../api/git";
 import { EmptyNote, PageHeader, PipelineIcon, Pill, ago, button, card, cardTitle, input, muted, plural, primaryButton, td, th } from "./viewKit";
 
 /** A branch name nobody has used yet today, so a second push does not pile onto the first by accident. */
@@ -41,6 +41,7 @@ export default function GitView({ files, canConnect, onOpenConnectors, onCicd, c
   const [message, setMessage] = useState("Update generated tests");
   const [pushing, setPushing] = useState(false);
   const [pushed, setPushed] = useState(null);
+  const [pr, setPr] = useState(null); // { number, url, created } | { busy: true }
 
   const load = useCallback(async () => {
     setError(null);
@@ -91,18 +92,39 @@ export default function GitView({ files, canConnect, onOpenConnectors, onCicd, c
   const push = async () => {
     setPushing(true);
     setPushed(null);
+    setPr(null);
     setError(null);
     try {
       const result = await pushFiles({ branch: target.trim(), message, files: files.map(({ path, source }) => ({ path, source })) });
       setPushed(result);
-      if (result.changed) {
-        setBranch(result.branch);
-        await load();
-      }
+      // Shown on the branch pushed to either way: "nothing to push" still
+      // means the branch holds these files, and its commits are what to look at.
+      setBranch(result.branch);
+      if (result.changed) await load();
     } catch (err) {
       setError(err.message);
     } finally {
       setPushing(false);
+    }
+  };
+
+  // Through the API rather than GitHub's compare page, so one click opens it.
+  // The server returns the request already open for the branch instead of a
+  // second one, which is what makes this safe to offer after "nothing to push".
+  const openPr = async () => {
+    setPr({ busy: true });
+    setError(null);
+    try {
+      setPr(
+        await openPullRequest({
+          branch: pushed.branch,
+          title: message.trim() || "Update generated tests",
+          body: `${plural(files.length, "generated test file")} pushed from TestExpress.`,
+        }),
+      );
+    } catch (err) {
+      setPr(null);
+      setError(err.message);
     }
   };
 
@@ -160,14 +182,26 @@ export default function GitView({ files, canConnect, onOpenConnectors, onCicd, c
               </div>
             )}
             {pushed && (
-              <div style={{ fontSize: 12.5, color: "var(--tr-text-2)" }}>
-                {pushed.changed ? (
-                  <>
-                    {pushed.created ? "Created" : "Updated"} <b>{pushed.branch}</b>. <Ext href={pushed.commitUrl}>View commit</Ext> ·{" "}
-                    <Ext href={pushed.compareUrl}>Open a pull request</Ext>
-                  </>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12.5, color: "var(--tr-text-2)" }}>
+                <span>
+                  {pushed.changed ? (
+                    <>
+                      {pushed.created ? "Created" : "Updated"} <b>{pushed.branch}</b>. <Ext href={pushed.commitUrl}>View commit</Ext>
+                    </>
+                  ) : (
+                    <>
+                      <b>{pushed.branch}</b> is already up to date: these files are on it, so there was no new commit to make.
+                    </>
+                  )}
+                </span>
+                {pr && pr.url ? (
+                  <Ext href={pr.url}>
+                    {pr.created ? "Opened" : "Open"} pull request #{pr.number}
+                  </Ext>
                 ) : (
-                  <>Nothing to push: <b>{pushed.branch}</b> already has these files.</>
+                  <button style={button} onClick={openPr} disabled={!!(pr && pr.busy)}>
+                    {pr && pr.busy ? "Opening…" : "Open pull request"}
+                  </button>
                 )}
               </div>
             )}
