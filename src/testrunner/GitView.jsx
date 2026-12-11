@@ -173,7 +173,7 @@ export default function GitView({ files, canConnect, onOpenConnectors, onCicd, c
                 disabled={pushing || !files.length || isDefault || !target.trim()}
                 onClick={push}
               >
-                {pushing ? "Pushing…" : `Push ${plural(files.length, "file")}`}
+                {pushing ? "Pushing…" : "Push"}
               </button>
             </div>
             {isDefault && (
