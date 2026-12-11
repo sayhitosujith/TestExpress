@@ -179,3 +179,13 @@ export const Icon = ({ size = 13, children, ...rest }) => (
     {children}
   </svg>
 );
+
+/** Two nodes feeding a third: the shape every CI product uses for a pipeline. Shared by the sidebar, the CI/CD dialog and the Git page. */
+export const PipelineIcon = (props) => (
+  <Icon {...props}>
+    <circle cx="5" cy="6" r="2" />
+    <circle cx="5" cy="18" r="2" />
+    <circle cx="19" cy="12" r="2" />
+    <path d="M7 6h4a2 2 0 0 1 2 2v2M7 18h4a2 2 0 0 0 2-2v-2M13 12h4" />
+  </Icon>
+);

@@ -15,7 +15,7 @@ import useSwitchBack from "./useSwitchBack";
 // with decides whether this menu offers it, so the entry can never appear for
 // a role RoleRoute would turn away at the door.
 import { canVisit, PRIVILEGED_ROLES, roleAllowed, roleName } from "./routeAccess";
-import { Icon } from "./testrunner/viewKit";
+import { Icon, PipelineIcon } from "./testrunner/viewKit";
 import TopBarTools from "./testrunner/TopBarTools";
 import { getConnectors, getMyConnectors, myConnectors, serverConnectors } from "./api/connectors";
 import { useConnectorForm } from "./useConnectorForm";
@@ -6456,7 +6456,6 @@ export default function TestRunner() {
             onBrowser={applyBrowser}
             device={device}
             onDevice={applyDevice}
-            onCicd={() => setCicdOpen(true)}
             settingsOpen={settingsOpen}
             onSettingsOpen={setSettingsOpen}
           />
@@ -7087,6 +7086,8 @@ export default function TestRunner() {
               files={workspaceFiles}
               canConnect={roleAllowed(PRIVILEGED_ROLES, user && user.role)}
               onOpenConnectors={() => setSettingsOpen("tokens")}
+              onCicd={() => setCicdOpen(true)}
+              cicdRefusal={refusal("cicd")}
             />
           ) : view === "reports" ? (
             <ReportsView
@@ -13195,7 +13196,7 @@ const CI = {
   inlineLink: { background: "none", border: "none", padding: 0, font: "inherit", color: "var(--tr-accent)", cursor: "pointer", textDecoration: "underline" },
 };
 
-function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal, onSelfHeal, parallel, onParallel, browser, onBrowser, onCicd, refusal, settingsOpen, onSettingsOpen: setSettingsOpen }) {
+function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal, onSelfHeal, parallel, onParallel, browser, onBrowser, refusal, settingsOpen, onSettingsOpen: setSettingsOpen }) {
   const navigate = useNavigate();
   // Tolerate being rendered outside the provider rather than crashing the whole
   // runner over a decoration.
@@ -13331,24 +13332,6 @@ function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal,
                 }}
               >
                 <GearIcon size={13} /> User Settings
-              </button>
-              {/* Beside User Settings rather than in the top bar: generating a
-                  pipeline is something you do once per repo, not once per test,
-                  and the bar is for the things you do to a test. */}
-              {/* Both halves of that panel — the pipeline file and the suite
-                  schedule — are the same capability, so it is the entry that is
-                  refused rather than the two controls inside it. */}
-              <button
-                role="menuitem"
-                disabled={!!refusal("cicd")}
-                title={refusal("cicd") || "Generate a pipeline, or run the suite on a timer"}
-                style={{ ...S.menuItem, opacity: refusal("cicd") ? 0.45 : 1 }}
-                onClick={() => {
-                  setOpen(false);
-                  if (onCicd) onCicd();
-                }}
-              >
-                <PipelineIcon size={13} /> CI/CD
               </button>
               {/* The only way into account administration.
                   /SuperAdmin was reachable solely by typing the URL: the menu
@@ -13609,18 +13592,6 @@ function FileCodeIcon(props) {
       <path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z" />
       <path d="M14 2v5h5" />
       <path d="M10 13l-2 2 2 2M14 13l2 2-2 2" />
-    </Icon>
-  );
-}
-
-// Two nodes feeding a third: the shape every CI product uses for a pipeline.
-function PipelineIcon(props) {
-  return (
-    <Icon {...props}>
-      <circle cx="5" cy="6" r="2" />
-      <circle cx="5" cy="18" r="2" />
-      <circle cx="19" cy="12" r="2" />
-      <path d="M7 6h4a2 2 0 0 1 2 2v2M7 18h4a2 2 0 0 0 2-2v-2M13 12h4" />
     </Icon>
   );
 }

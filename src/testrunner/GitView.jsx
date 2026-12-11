@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { getBranches, getCommits, getGitStatus, pushFiles } from "../api/git";
-import { EmptyNote, PageHeader, Pill, ago, button, card, cardTitle, input, muted, plural, primaryButton, td, th } from "./viewKit";
+import { EmptyNote, PageHeader, PipelineIcon, Pill, ago, button, card, cardTitle, input, muted, plural, primaryButton, td, th } from "./viewKit";
 
 /** A branch name nobody has used yet today, so a second push does not pile onto the first by accident. */
 const suggestedBranch = () => `testexpress/tests-${new Date().toISOString().slice(0, 10)}`;
+
+const RELOAD_MS = 15_000;
 
 /** An external link that opens in a new tab. */
 const Ext = ({ href, children }) => (
@@ -25,8 +27,11 @@ const Ext = ({ href, children }) => (
  * @param {{path: string, source: string}[]} props.files from buildWorkspaceFiles.
  * @param {boolean} props.canConnect whether this account may set up connectors.
  * @param {() => void} props.onOpenConnectors opens Settings where GitHub is connected.
+ * @param {() => void} props.onCicd opens CI/CD, which writes the pipeline file
+ *   this repository runs; it sits here because that file is pushed alongside the tests.
+ * @param {string|null} [props.cicdRefusal] why this plan cannot use CI/CD, if it cannot.
  */
-export default function GitView({ files, canConnect, onOpenConnectors }) {
+export default function GitView({ files, canConnect, onOpenConnectors, onCicd, cicdRefusal }) {
   const [repo, setRepo] = useState(null);
   const [error, setError] = useState(null);
   const [branches, setBranches] = useState([]);
@@ -55,15 +60,31 @@ export default function GitView({ files, canConnect, onOpenConnectors }) {
     load();
   }, [load]);
 
+  // Commits for the chosen branch: loaded when it changes, then re-read every
+  // RELOAD_MS while this page is visible so a push from an IDE shows up here.
+  // Paused while the tab is hidden, and re-read the moment it is shown again.
+  // Each read is one GitHub API call against the connector's token (5,000 an
+  // hour), which is why it is not every second: that would starve Push itself.
   useEffect(() => {
     if (!branch) return undefined;
     let live = true;
+    const read = () =>
+      getCommits(branch)
+        .then((list) => live && setCommits(list))
+        .catch((err) => live && setError(err.message));
     setCommits(null);
-    getCommits(branch)
-      .then((list) => live && setCommits(list))
-      .catch((err) => live && setError(err.message));
+    read();
+    const id = setInterval(() => {
+      if (!document.hidden) read();
+    }, RELOAD_MS);
+    const onShow = () => {
+      if (!document.hidden) read();
+    };
+    document.addEventListener("visibilitychange", onShow);
     return () => {
       live = false;
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onShow);
     };
   }, [branch]);
 
@@ -93,7 +114,14 @@ export default function GitView({ files, canConnect, onOpenConnectors }) {
         title="Git"
         subtitle={repo && repo.connected ? <>Connected to <Ext href={repo.url}>{repo.repo}</Ext></> : "Push your generated tests to a repository"}
       >
-        <button style={button} onClick={load}>Refresh</button>
+        <button
+          style={{ ...button, display: "inline-flex", alignItems: "center", gap: 6, opacity: cicdRefusal ? 0.45 : 1 }}
+          onClick={onCicd}
+          disabled={!!cicdRefusal}
+          title={cicdRefusal || "Generate a pipeline, or run the suite on a timer"}
+        >
+          <PipelineIcon size={13} /> CI/CD
+        </button>
       </PageHeader>
 
       {error && <div style={{ ...muted, fontSize: 12.5, color: "var(--tr-rec)" }}>{error}</div>}
