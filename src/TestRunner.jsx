@@ -5068,10 +5068,25 @@ export default function TestRunner() {
   const [, setTick] = useState(0); // bumped on a timer purely to refresh countdowns
   const importRef = useRef(null);
 
-  const saveSchedules = (next) => {
+  // Every write starts from what is stored, not from this render's `schedules`.
+  // A copy held in a closure (a run that finishes long after it started) or in
+  // another tab is stale, and writing it back whole re-enabled a schedule the
+  // tester had just turned off.
+  const updateSchedules = (change) => {
+    const next = change(loadSchedules());
     persistSchedules(next);
     setSchedules(next);
   };
+
+  // Another tab changed the schedules: adopt them, so its Off is not undone by
+  // this tab's next tick.
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key === SCHEDULES_KEY) setSchedules(loadSchedules());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   // Preferences are settable from two places now — the top-bar toggles and the
   // settings modal — so persisting them lives here rather than in either
@@ -5156,23 +5171,36 @@ export default function TestRunner() {
   const setSchedule = (testId, presetId) => {
     const preset = SCHEDULE_PRESETS.find((p) => p.id === presetId);
     if (!preset || preset.id === "off") {
-      const { [testId]: _off, ...rest } = schedules;
-      saveSchedules(rest);
+      // Kept as a disabled entry rather than deleted. A deleted key is one this
+      // browser has never seen as far as dbSync is concerned, so a copy still
+      // enabled in another browser was pulled back in on the next load — Off
+      // that turned itself back on. A key held locally is never overwritten.
+      updateSchedules((all) => ({ ...all, [testId]: { ...(all[testId] || {}), enabled: false, nextRunAt: null } }));
       return;
     }
-    const sched = {
-      mode: preset.mode,
-      minutes: preset.minutes,
-      time: schedules[testId]?.time || preset.time,
-      enabled: true,
-    };
-    saveSchedules({ ...schedules, [testId]: { ...sched, nextRunAt: computeNextRun(sched) } });
+    updateSchedules((all) => {
+      const sched = {
+        mode: preset.mode,
+        minutes: preset.minutes,
+        time: all[testId]?.time || preset.time,
+        enabled: true,
+      };
+      return { ...all, [testId]: { ...sched, nextRunAt: computeNextRun(sched) } };
+    });
   };
 
-  const setScheduleTime = (testId, time) => {
-    const sched = { ...(schedules[testId] || {}), mode: "daily", time, enabled: true };
-    saveSchedules({ ...schedules, [testId]: { ...sched, nextRunAt: computeNextRun(sched) } });
-  };
+  const setScheduleTime = (testId, time) =>
+    updateSchedules((all) => {
+      const sched = { ...(all[testId] || {}), mode: "daily", time, enabled: true };
+      return { ...all, [testId]: { ...sched, nextRunAt: computeNextRun(sched) } };
+    });
+
+  // Pushes an enabled schedule's next window on from now. A no-op for one
+  // turned off meanwhile, so a run finishing late cannot switch it back on.
+  const rearmSchedule = (testId) =>
+    updateSchedules((all) =>
+      all[testId]?.enabled ? { ...all, [testId]: { ...all[testId], nextRunAt: computeNextRun(all[testId]) } } : all,
+    );
 
   // Drive the countdown text once a minute without touching stored state.
   useEffect(() => {
@@ -5606,7 +5634,7 @@ export default function TestRunner() {
       const all = schedules[ALL_TESTS_ID];
       if (all?.enabled && all.nextRunAt && all.nextRunAt <= now && recorded.length) {
         runTests(recorded, "All tests", "Scheduled");
-        saveSchedules({ ...schedules, [ALL_TESTS_ID]: { ...all, nextRunAt: computeNextRun(all) } });
+        rearmSchedule(ALL_TESTS_ID);
         return;
       }
 
@@ -5640,10 +5668,7 @@ export default function TestRunner() {
   // that fired from this test's own schedule. A test swept up in a suite pass
   // hasn't consumed its own window, so pushing it back would silently starve it.
   const finishScheduledRun = (testId, queued) => {
-    const sched = schedules[testId];
-    if (!queued && sched?.enabled) {
-      saveSchedules({ ...schedules, [testId]: { ...sched, nextRunAt: computeNextRun(sched) } });
-    }
+    if (!queued) rearmSchedule(testId);
     setRecorder(null);
   };
 
