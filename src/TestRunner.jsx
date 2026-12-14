@@ -2411,27 +2411,16 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
   const [codeFile, setCodeFile] = useState(null);
   const openFile = generated && (generated.files.find((f) => f.path === codeFile) || generated.files[0]);
 
-  // What "headless" means depends on the engine, so the two cases are not the
-  // same question:
+  // The real browser is always launched headless. The pane below streams it and
+  // forwards clicks and keys, fitted to the full-window modal, so a headed
+  // launch only added a second OS window outside the app showing the same page.
   //
-  //    — there is no second process to hide; headless moves the app
-  //     frame offscreen. You cannot click a page you cannot see, so it can only
-  //     ever apply to replay.
-  //   remote  — the pane below already streams the real browser and forwards
-  //     clicks and keystrokes to it, so recording headless works exactly like
-  //     recording headed, minus the second OS window appearing over your work.
-  //
-  // Recording in the real browser is therefore always headless: the pane is the
-  // recording surface, and a second OS window opening over your work adds
-  // nothing it cannot already do. The headed/headless preference still governs
-  // replay, where watching a real window is the point.
-  const headlessRun = mode === "replay" ? !!headless : remote;
-
-  // Whether to collapse to the compact "running headless" panel. Replay only:
-  // a headless recording still needs its full UI on screen, because the pane is
-  // the thing you click. Same flag stops the pane's screenshot polling — during
-  // a recording that polling is the picture you are working from.
-  const headlessChrome = headlessRun && mode === "replay";
+  // The headed/headless preference is therefore about this UI, not the browser
+  // process: headless collapses a replay to the compact progress panel (and, in
+  // the  engine, parks the app frame offscreen). Replay only — a recording
+  // needs its full UI on screen, because the pane is the thing you click. The
+  // same flag stops the pane's screenshot polling.
+  const headlessChrome = mode === "replay" && !!headless;
   const sessionRef = useRef(null);
   sessionRef.current = session;
 
@@ -2554,7 +2543,7 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
     pendingTargetRef.current = null;
     const opening = mobile
       ? MobileSession.open({ app: target, udid: mobileUdid })
-      : RemoteSession.open({ url: target, headless: headlessRun, browser, device });
+      : RemoteSession.open({ url: target, headless: true, browser, device });
     opening
       .then(async (s) => {
         if (cancelled) {
@@ -2583,7 +2572,7 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
     // (device, app) is in for the same reason again: a device session is bound
     // to one device when it is created.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [driven, mobile, headlessRun, browser, device, mobileUdid, mobileApp, sessionNonce]);
+  }, [driven, mobile, browser, device, mobileUdid, mobileApp, sessionNonce]);
 
   // Recording and assert mode are server-side flags: a fresh document resets
   // anything held in the page, so the backend is the one place they can live.
