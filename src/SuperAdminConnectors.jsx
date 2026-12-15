@@ -247,7 +247,7 @@ export default function ConnectedApps() {
     return (
       <div className="space-y-4">
         <div className="flex items-center">
-          <div className="flex-1 text-base font-semibold text-gray-900 dark:text-gray-100">Add a connector</div>
+          <div className="flex-1 text-base font-semibold text-gray-900 dark:text-gray-100">Add an MCP server</div>
           <button type="button" className={btn} onClick={() => setView({ kind: "list" })}>
             Cancel
           </button>

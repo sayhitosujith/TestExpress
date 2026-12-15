@@ -96,7 +96,7 @@ const HELP_TOPICS = [
   ["Test Cases & Plans", "Write manual cases in folders, link them to recorded tests, and group them into plans to run."],
   ["Results", "Every run with its per-test breakdown, what is failing, and the Extent report."],
   ["CI/CD Pipelines", "Generate a pipeline or a browser schedule that runs your suites."],
-  ["Settings", "Theme, browser and run options; connectors and API tokens; your plan."],
+  ["Settings", "Theme, browser and run options; MCP servers and API tokens; your plan."],
 ];
 
 /** A "?" button that opens a short guide to the main areas, with a way to reach support. */

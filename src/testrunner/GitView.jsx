@@ -155,7 +155,7 @@ export default function GitView({ files, canConnect, onOpenConnectors, onCicd, c
           <div style={cardTitle}>No repository connected</div>
           <div style={{ fontSize: 13, color: "var(--tr-text-2)" }}>{repo.reason}</div>
           {canConnect && (
-            <button style={primaryButton} onClick={onOpenConnectors}>Open Connectors</button>
+            <button style={primaryButton} onClick={onOpenConnectors}>Open MCP servers</button>
           )}
         </div>
       ) : (

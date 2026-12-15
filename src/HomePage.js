@@ -1165,7 +1165,7 @@ function Welcome() {
       {connectors.length > 0 && (
         <section data-section="connectors" className="py-20 px-4 bg-white">
           <div className="max-w-6xl mx-auto">
-            <SectionHeading title="Connect the Tools You Already Use" tagline={`${connectors.length} connectors`}>
+            <SectionHeading title="Connect the Tools You Already Use" tagline={`${connectors.length} MCP servers`}>
               Bring your own AI, push cases to your test manager, file defects and send results where your team already works.
             </SectionHeading>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

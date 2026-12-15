@@ -13,7 +13,7 @@ const { ANTHROPIC_MODEL } = require('../ai/providers');
 
 const CLAUDE_SETUP = [
   'Create a key at https://console.anthropic.com/settings/keys (it starts with sk-ant-api).',
-  'Connect it as your own key in Settings → API tokens → Connectors → Anthropic Claude.',
+  'Connect it as your own key in Settings → API tokens → MCP servers → Anthropic Claude.',
   'A team owner\'s key is used by the whole team; a Super Admin can also set a default for everyone there,',
   'or set ANTHROPIC_API_KEY in src/Backend/.env (or on the host) and restart the backend.',
 ];
@@ -49,7 +49,7 @@ function sendGenerationError(res, err) {
   console.error('story generation failed:', err.message);
   const who = err.providerName || 'Claude API';
   if (err.status === 401 || err.status === 403) {
-    res.status(503).json({ error: `The ${who} key in use was rejected (check yours, your team's or the server's in Settings → Connectors)`, setup: SETUP });
+    res.status(503).json({ error: `The ${who} key in use was rejected (check yours, your team's or the server's in Settings → MCP servers)`, setup: SETUP });
     return;
   }
   res.status(err.status === 429 ? 429 : 502).json({ error: err.message });

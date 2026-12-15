@@ -12120,11 +12120,11 @@ function UserSettingsModal({
       Glyph: LockIcon,
       // Every credential in one place: the keys TestExpress uses to reach outside
       // services, and the tokens outside scripts use to reach TestExpress.
-      description: "Credentials in both directions. Connector keys live on the server, never in the browser.",
+      description: "Credentials in both directions. MCP server keys live on the server, never in the browser.",
       body: (
         <>
           <section style={S.setSection}>
-            <div style={S.setSectionLabel}>Connectors</div>
+            <div style={S.setSectionLabel}>MCP servers</div>
             <div style={S.setRowHint}>Outside services the runner can talk to.</div>
             <ConnectorsPanel canManage={isAdmin} />
           </section>

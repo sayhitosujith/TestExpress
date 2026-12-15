@@ -59,9 +59,9 @@ async function resolveAi(email) {
 }
 
 const SETUP = [
-  'A Super Admin connects an AI in Super Admin → Settings → Connectors (Anthropic Claude, OpenAI ChatGPT, Google Gemini, Groq or Amazon Bedrock)',
+  'A Super Admin connects an AI in Super Admin → Settings → MCP servers (Anthropic Claude, OpenAI ChatGPT, Google Gemini, Groq or Amazon Bedrock)',
   'and picks the default there. Gemini and Groq have free keys.',
-  'You can also add your own Claude key in Settings → API tokens → Connectors.',
+  'You can also add your own Claude key in Settings → API tokens → MCP servers.',
 ];
 
 /**

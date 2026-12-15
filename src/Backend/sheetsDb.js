@@ -41,7 +41,7 @@ const TABS = {
 const isConfigured = () => Boolean(serviceCredentials.sheets());
 
 // The client is rebuilt when the target or the key changes, which a Super Admin
-// can now do at runtime from Settings → Connectors; caching it forever would
+// can now do at runtime from Settings → MCP servers; caching it forever would
 // keep writing to the old sheet with the old key until a restart.
 let client = null;
 let clientFor = null;
@@ -49,7 +49,7 @@ function api() {
   const cfg = serviceCredentials.sheets();
   if (!cfg) {
     throw new Error(
-      'Google Sheets is not configured. Connect it in Settings → API tokens → Connectors, or set ' +
+      'Google Sheets is not configured. Connect it in Settings → API tokens → MCP servers, or set ' +
         'GOOGLE_SHEET_ID and GOOGLE_SERVICE_ACCOUNT_KEY_FILE (or _KEY) in src/Backend/.env.',
     );
   }

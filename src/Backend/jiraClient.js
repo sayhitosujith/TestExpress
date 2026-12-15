@@ -1,4 +1,4 @@
-// The Jira Cloud site a Super Admin connected in Settings → Connectors → Jira.
+// The Jira Cloud site a Super Admin connected in Settings → MCP servers → Jira.
 //
 // A narrow client for the two things the Jira test flow does: read one issue
 // to write a test from, and add one comment saying how that test did. Nothing
@@ -33,10 +33,10 @@ function issueKeyOf(raw) {
 async function credentials() {
   const c = await connectors.plainCredentials('jira');
   if (!c || !c.siteUrl || !c.email || !c.apiToken) {
-    throw httpError(409, 'Jira is not connected. A Super Admin can connect it in Settings → Connectors.');
+    throw httpError(409, 'Jira is not connected. A Super Admin can connect it in Settings → MCP servers.');
   }
   const bad = urlProblem(c.siteUrl);
-  if (bad) throw httpError(409, `The Jira connector's site address is not usable: ${bad}`);
+  if (bad) throw httpError(409, `The Jira site address is not usable: ${bad}`);
   return {
     site: jiraSite(c.siteUrl),
     auth: `Basic ${Buffer.from(`${c.email}:${c.apiToken}`).toString('base64')}`,
@@ -63,9 +63,9 @@ async function jira(creds, method, path, body) {
   const data = await res.json().catch(() => null);
   if (res.ok && data) return data;
   if (res.ok) {
-    throw httpError(502, 'Jira answered with a web page instead of data. Check the Jira connector\'s site address is the site root, e.g. https://your-team.atlassian.net.');
+    throw httpError(502, 'Jira answered with a web page instead of data. Check that the Jira site address in Settings → MCP servers is the site root, e.g. https://your-team.atlassian.net.');
   }
-  if (res.status === 401) throw httpError(502, 'Jira refused the stored credentials. Re-test the Jira connector.');
+  if (res.status === 401) throw httpError(502, 'Jira refused the stored credentials. Re-test Jira in Settings → MCP servers.');
   if (res.status === 404) throw httpError(404, 'No such issue, or the connected account cannot see it.');
   const said = (data && ((data.errorMessages || [])[0] || Object.values(data.errors || {})[0])) || res.statusText;
   throw httpError(502, `Jira answered ${res.status}: ${said}`);

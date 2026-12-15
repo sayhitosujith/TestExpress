@@ -173,7 +173,7 @@ const bedrock = {
   defaultModel: null,
   async ask(creds, { system, schema, prompt }) {
     if (!creds.model) {
-      throw Object.assign(new Error('Amazon Bedrock needs a Model ID: add one to the Bedrock connector in Super Admin → Settings → Connectors.'), { status: 400 });
+      throw Object.assign(new Error('Amazon Bedrock needs a Model ID: add one to Amazon Bedrock in Super Admin → Settings → MCP servers.'), { status: 400 });
     }
     // Encoded once here (a model id carries ":"); the signer encodes again, as AWS expects.
     const url = `https://bedrock-runtime.${creds.region}.amazonaws.com/model/${encodeURIComponent(creds.model)}/converse`;

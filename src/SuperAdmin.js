@@ -1188,7 +1188,7 @@ function UserSettingsModal({
     },
     {
       id: "connectors",
-      label: "Connectors",
+      label: "MCP servers",
       Glyph: GlobeAltIcon,
       description: "Outside services the app can talk to. Credentials live on the server, never in the browser.",
       body: (
@@ -1219,7 +1219,7 @@ function UserSettingsModal({
       id: "data",
       label: "Data",
       Glyph: TrashIcon,
-      description: "Clear every record except accounts, plans, connectors and app settings, on the server and in every browser.",
+      description: "Clear every record except accounts, plans, MCP servers and app settings, on the server and in every browser.",
       body: <DataResetTab />,
     },
   ];

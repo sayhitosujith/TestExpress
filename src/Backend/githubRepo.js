@@ -1,5 +1,5 @@
 // The repository behind Project → Git: the one a Super Admin connected in
-// Settings → Connectors → GitHub (a token and "owner/name").
+// Settings → MCP servers → GitHub (a token and "owner/name").
 //
 // A narrow client for the four things the page does (describe the repo, list
 // branches, list commits, push the generated test files) rather than a general
@@ -28,8 +28,8 @@ const httpError = (status, message) => Object.assign(new Error(message), { statu
  */
 async function credentials() {
   const c = await connectors.plainCredentials('github');
-  if (!c || !c.token) throw httpError(409, 'GitHub is not connected. A Super Admin can connect it in Settings → Connectors.');
-  if (!c.repo) throw httpError(409, 'The GitHub connector has no repository. Add "owner/name" to it in Settings → Connectors.');
+  if (!c || !c.token) throw httpError(409, 'GitHub is not connected. A Super Admin can connect it in Settings → MCP servers.');
+  if (!c.repo) throw httpError(409, 'GitHub has no repository set. Add "owner/name" to it in Settings → MCP servers.');
   return { token: c.token, repo: c.repo };
 }
 
@@ -59,7 +59,7 @@ async function gh(token, method, path, body) {
   if (res.status === 404) return null;
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
-  if (res.status === 401) throw httpError(502, 'GitHub refused the stored token. A Super Admin can replace it in Settings → Connectors.');
+  if (res.status === 401) throw httpError(502, 'GitHub refused the stored token. A Super Admin can replace it in Settings → MCP servers.');
   if (res.status === 403) throw httpError(502, `GitHub refused the request: ${(data && data.message) || 'the token lacks access'}.`);
   if (!res.ok) throw httpError(502, `GitHub answered with an error (HTTP ${res.status}): ${(data && data.message) || ''}`.trim());
   return data;
