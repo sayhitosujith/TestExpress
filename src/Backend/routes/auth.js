@@ -569,6 +569,19 @@ function profileRejection(changes) {
 }
 
 /**
+ * GET /api/auth/session: whether this browser's session still stands.
+ *
+ * The browser asks every so often while someone is signed in. Most screens
+ * work from data held in the browser and never call a protected endpoint, so
+ * without this a deleted account kept working until its next server call,
+ * which might never come. `authenticate` does all the checking; reaching the
+ * handler means the session is good.
+ */
+router.get('/session', requireConfig, authenticate, (req, res) => {
+  res.json({ ok: true });
+});
+
+/**
  * PATCH /api/auth/me: the signed-in user updates their own profile.
  *
  * Separate from /register, which is public and keyed by whatever the body

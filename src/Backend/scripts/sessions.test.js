@@ -312,6 +312,8 @@ const requestFor = (key) => ({
     const { res, passed } = await run(authenticate, requestFor('reg-gone'));
     assert(!passed, 'a deleted account must stop working immediately');
     assert.strictEqual(res.statusCode, 401);
+    // The code is what lets the browser explain the sign-out.
+    assert.strictEqual(res.body.code, 'account_deleted');
   });
 
   await test('a disabled account is refused even with a good token', async () => {
@@ -319,6 +321,7 @@ const requestFor = (key) => ({
     const { res, passed } = await run(authenticate, requestFor('reg-1'));
     assert(!passed, 'switching sign-in off must revoke a live session');
     assert.strictEqual(res.statusCode, 403);
+    assert.strictEqual(res.body.code, 'account_disabled');
   });
 
   await test('a valid token establishes the account from the database', async () => {

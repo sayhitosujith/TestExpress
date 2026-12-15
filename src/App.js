@@ -14,6 +14,7 @@ import { login as authenticate } from "./api/auth";
 // The signed-in user belongs to the context, not to a localStorage key this
 // page writes behind its back — see the note in handleLogin.
 import { useAuth } from "./context/AuthContext";
+import { clearSignOutNotice, readSignOutNotice } from "./signOutNotice";
 // Where a sign-in lands, defined once and shared with the router.
 import { landingAfterLogin } from "./routeAccess";
 // Sign in with Google. Google draws the button and collects the credentials —
@@ -78,7 +79,12 @@ function App() {
 
   const [emailError, setEmailError] = useState("");
   const [passwordError, setPasswordError] = useState("");
-  const [loginError, setLoginError] = useState("");
+  // Opens with the reason the last session was ended, when there is one -- a
+  // deleted account lands here with no other way to learn what happened.
+  // Read in the initialiser and cleared in an effect, so StrictMode's double
+  // render cannot consume it before it is shown.
+  const [loginError, setLoginError] = useState(readSignOutNotice);
+  useEffect(() => clearSignOutNotice(), []);
   const [loginSuccess, setLoginSuccess] = useState("");
   // Covers the request and the pause before the redirect, both: bcrypt at cost
   // 12 takes long enough to invite a second click, and a second sign-in landing

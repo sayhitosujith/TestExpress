@@ -176,3 +176,21 @@ export async function updateMyProfile(changes) {
     throw new Error(apiMessage(err, "Could not save your profile"));
   }
 }
+
+/**
+ * Asks the server whether this browser's session still stands.
+ *
+ * Resolves quietly either way. A refused session is acted on by the 401
+ * interceptor (see ./authToken.js), which signs out and explains why, so the
+ * caller has nothing to do. A network fault is not a refusal: being offline for
+ * a minute must not sign anybody out.
+ *
+ * @returns {Promise<void>}
+ */
+export async function checkSession() {
+  try {
+    await axios.get(`${API_BASE}/api/auth/session`);
+  } catch (err) {
+    // Handled by the interceptor, or not worth acting on.
+  }
+}

@@ -30,6 +30,7 @@ import AuthRoute from './AuthRoute';
 // Sends the session token on every request and reacts to it being refused.
 import { installAuthInterceptors } from './api/authToken';
 import { restoreStash } from './impersonation';
+import { rememberSignOutNotice } from './signOutNotice';
 import ImpersonationBanner from './ImpersonationBanner';
 // Publishes the Super Admin's theme colour to every route -- see the component.
 import ThemeColorRoot from './ThemeColorRoot';
@@ -72,7 +73,7 @@ axios.defaults.headers.common['bypass-tunnel-reminder'] = 'true';
 // Before any request, so every sync write carries this browser's wipe epoch.
 installDataWipeGuard();
 
-installAuthInterceptors(axios, () => {
+installAuthInterceptors(axios, (body) => {
   // A refused token during a "log in as" is the impersonation ending (its hour
   // is up, or the admin lost the role) -- go back to the admin's own session
   // rather than signing them out. If THAT token is stale too, the next 401
@@ -81,6 +82,10 @@ installAuthInterceptors(axios, () => {
     window.location.assign('/SuperAdmin');
     return;
   }
+  // Kept for the login page to show after the reload below. Only after the
+  // impersonation branch: an admin whose "log in as" target was deleted is put
+  // back in their own session, and has nothing to be told.
+  rememberSignOutNotice(body);
   try {
     localStorage.removeItem('user');
     localStorage.removeItem('loggedInUser');

@@ -14,7 +14,7 @@
 // which is the same exposure the session object already had, so this adds no
 // new class of problem while closing the one where there was no session at all.
 
-/** Where the token lives. Cleared by logout, and by a 401 from the server. */
+/** Where the token lives. Cleared by logout, and when the server ends the session. */
 export const TOKEN_KEY = "authToken";
 
 /**
@@ -59,13 +59,22 @@ export function setToken(token) {
 export const clearToken = () => setToken(null);
 
 /**
+ * Whether a refusal means the session is over. Every 401 does. A 403 normally
+ * means "not you", and signing out for it would turn a refused action into a
+ * baffling sign-out; the exception is an account an administrator has switched
+ * off, which the server marks with a code because the status alone cannot say.
+ */
+const endsSession = (response) =>
+  response.status === 401 ||
+  (response.status === 403 && (response.data || {}).code === "account_disabled");
+
+/**
  * Teaches an axios instance to send the token and to notice when it is refused.
  *
  * @param {import("axios").AxiosInstance} axios the instance to install on.
- * @param {() => void} onUnauthorized called when the server answers 401 —
- *   the session is over, so whatever is holding it should let go. Not called
- *   for 403: that means signed in as the wrong person, and throwing the session
- *   away would turn "you may not do this" into a confusing sign-out.
+ * @param {(body: object|undefined) => void} onUnauthorized called with the
+ *   response body when the session is over (see endsSession), so whatever is
+ *   holding it should let go, and the body says why.
  * @returns {() => void} removes both interceptors, for tests.
  */
 export function installAuthInterceptors(axios, onUnauthorized) {
@@ -80,9 +89,9 @@ export function installAuthInterceptors(axios, onUnauthorized) {
   const response = axios.interceptors.response.use(
     (res) => res,
     (err) => {
-      if (err.response && err.response.status === 401) {
+      if (err.response && endsSession(err.response)) {
         clearToken();
-        if (typeof onUnauthorized === "function") onUnauthorized();
+        if (typeof onUnauthorized === "function") onUnauthorized(err.response.data);
       }
       // Rethrown either way: the calling screen still has an error to report,
       // and swallowing it here would leave a spinner running forever.

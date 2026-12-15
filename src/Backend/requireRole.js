@@ -14,6 +14,15 @@ const { verify, tokenFrom } = require('./sessions');
 const { findByKey, findByEmail, roleMatches, isPrivilegedRole } = require('./accounts');
 
 /**
+ * The codes on a refused session that the browser explains, rather than
+ * matching on the sentence, which is the part most likely to be reworded.
+ * `account_disabled` stays a 403 (signing in again will not help), but unlike
+ * an ordinary 403 it does end the session -- see src/api/authToken.js.
+ */
+const ACCOUNT_DELETED = 'account_deleted';
+const ACCOUNT_DISABLED = 'account_disabled';
+
+/**
  * The account a verified session token speaks for, and the Super Admin behind
  * it when it is an impersonation.
  *
@@ -26,8 +35,20 @@ const { findByKey, findByEmail, roleMatches, isPrivilegedRole } = require('./acc
  */
 async function resolveSession(payload) {
   const account = await findByKey(payload.k);
-  if (!account) return { status: 401, error: 'That account no longer exists.' };
-  if (account.signInDisabled) return { status: 403, error: 'This account has been disabled.' };
+  if (!account) {
+    return {
+      status: 401,
+      code: ACCOUNT_DELETED,
+      error: 'Your account has been deleted by an administrator. Contact them if you think this is a mistake.',
+    };
+  }
+  if (account.signInDisabled) {
+    return {
+      status: 403,
+      code: ACCOUNT_DISABLED,
+      error: 'Your access has been switched off by an administrator. Contact them to have it switched back on.',
+    };
+  }
   if (!payload.act) return { account, actor: null };
 
   const actor = await findByKey(payload.act.k);
@@ -99,7 +120,7 @@ async function authenticate(req, res, next) {
   try {
     const session = await resolveSession(payload);
     if (session.error) {
-      res.status(session.status).json({ error: session.error });
+      res.status(session.status).json({ error: session.error, ...(session.code ? { code: session.code } : {}) });
       return;
     }
     req.account = session.account;

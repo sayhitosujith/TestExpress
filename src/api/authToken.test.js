@@ -24,10 +24,10 @@ const captureRequest = async (instance) => {
 };
 
 /** Makes the next request fail with one status, the way the server would. */
-const failWith = (instance, status) => {
+const failWith = (instance, status, data = { error: "nope" }) => {
   instance.defaults.adapter = async (config) => {
     const err = new Error(`Request failed with status code ${status}`);
-    err.response = { status, data: { error: "nope" }, headers: {}, config };
+    err.response = { status, data, headers: {}, config };
     err.config = config;
     throw err;
   };
@@ -115,6 +115,17 @@ describe("being refused", () => {
     await expect(instance.get("/api/admin/accounts")).rejects.toThrow();
     expect(getToken()).toBe("good.token");
     expect(unauthorized).not.toHaveBeenCalled();
+  });
+
+  test("a 403 for a switched-off account ends the session and says why", async () => {
+    // The one 403 that is about the session rather than the action: the
+    // account can no longer be used at all, so staying signed in is the lie.
+    setToken("good.token");
+    const body = { error: "Your access has been switched off.", code: "account_disabled" };
+    failWith(instance, 403, body);
+    await expect(instance.get("/api/auth/session")).rejects.toThrow();
+    expect(getToken()).toBeNull();
+    expect(unauthorized).toHaveBeenCalledWith(body);
   });
 
   test("other failures leave the session alone", async () => {

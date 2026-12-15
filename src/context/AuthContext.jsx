@@ -2,10 +2,21 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 // The session token lives beside the session, and dies with it. Kept in its own
 // module because the axios interceptors that send it need it too, and they run
 // before any component mounts.
-import { clearToken, setToken } from '../api/authToken';
+import { clearToken, getToken, setToken } from '../api/authToken';
+import { checkSession } from '../api/auth';
 import { clearStash, readStash, restoreStash, stashCurrentSession } from '../impersonation';
 
 const AuthContext = createContext();
+
+/**
+ * How often an open, signed-in tab asks whether its session still stands.
+ *
+ * A minute: a deleted or disabled account is out within about that long, and
+ * one small request a minute per open tab is nothing next to what the screens
+ * already send. Coming back to the tab checks at once, so a tab left open
+ * overnight does not show a minute of a session that ended hours ago.
+ */
+const SESSION_CHECK_MS = 60 * 1000;
 
 /**
  * Attach the account's profile picture to a session that has none.
@@ -210,6 +221,25 @@ export function AuthProvider({ children }) {
       return withSessionPhoto(next);
     });
   };
+
+  // Keyed on the email rather than the user object, which changes with every
+  // profile save and would restart the timer each time.
+  const signedInAs = user && user.email;
+  useEffect(() => {
+    if (!signedInAs) return undefined;
+    // A refused session is handled by the 401 interceptor (src/index.js),
+    // which signs out and tells the login page why, so nothing to do here
+    // with the answer.
+    const check = () => {
+      if (getToken() && document.visibilityState !== 'hidden') checkSession();
+    };
+    const timer = setInterval(check, SESSION_CHECK_MS);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [signedInAs]);
 
   useEffect(() => {
     const handleStorage = () => {
