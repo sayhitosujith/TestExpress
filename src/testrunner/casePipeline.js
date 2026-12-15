@@ -4,6 +4,8 @@
 // that already exist (its steps, its linked test, that test's runs), never
 // stored, so the strip cannot disagree with the table beside it.
 
+import { automationStale } from "./testCases";
+
 /** The stages, in order. */
 export const STAGES = [
   { id: "plan", label: "Plan", hint: "Steps with expected results, written or planned by AI" },
@@ -60,13 +62,18 @@ export function stagesOf(c, test, history, busy = null) {
   const healed = !!(test && test.steps.some((s) => s && s.aiHealedAt));
   const state = {
     plan: c.steps.length ? ["done", `${c.steps.length} steps`] : ["todo", "No steps yet"],
-    generate: test ? ["done", test.name] : c.steps.length ? ["todo", "Not automated"] : ["blocked", "Plan first"],
+    // Steps edited after the test was generated: Generate is to do again, and
+    // waits for a click rather than rewriting the test on its own, which would
+    // throw away heals and hand edits without anyone choosing to.
+    generate: test && automationStale(c) ? ["todo", "Steps changed: regenerate"] : test ? ["done", test.name] : c.steps.length ? ["todo", "Not automated"] : ["blocked", "Plan first"],
     execute: !test ? ["blocked", "Generate first"] : !latest ? ["todo", "Not run"] : [latest.status === "failed" ? "failed" : "done", latest.status === "failed" ? "Failed" : "Passed"],
     heal: failure && environmentFailure(failure.error) ? ["todo", "Not a test fault: run again"] : failure ? ["todo", `Step ${failure.index + 1} failed`] : healed ? ["done", "AI fix applied"] : ["blocked", "Nothing to heal"],
   };
+  // Named for what clicking it does now: rewriting the existing test, not making a first one.
+  const relabel = test && automationStale(c) ? { generate: "Re-Generate" } : {};
   return STAGES.map((s) => {
     const [st, note] = busy === s.id ? ["busy", "Working…"] : state[s.id];
-    return { ...s, state: st, note };
+    return { ...s, label: relabel[s.id] || s.label, state: st, note };
   });
 }
 

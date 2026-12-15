@@ -34,6 +34,7 @@ import {
   optionOf,
   parseCsv,
   stampLink,
+  stampStepChanges,
 } from "./testCases";
 import { getPeople } from "../api/corporate";
 import { CASES_KEY, loadCases, persistCases } from "./store";
@@ -67,7 +68,7 @@ const PAGE_SIZE = 10;
  * @param {(folderIds: string[]) => void} props.onDeleteFolders deletes folders in one write; their recorded tests become unfiled.
  * @param {(tests: object[], label: string) => void} props.onRun plays recorded tests back as one batch; each run lands in `runs`.
  * @param {(byId: Object<string, string>) => void} props.onSetStartUrls sets linked tests' start pages from their cases' URLs.
- * @param {(test: object, onSaved: (saved: object) => void) => void} props.onRecord opens the recorder on a new, empty test; onSaved is called with it once it is saved.
+ * @param {(test: object, onSaved: (saved: object) => void) => void} props.onRecord opens the recorder on `test` (a new, empty one, or a case's automated test to edit); onSaved is called with it once it is saved.
  * @param {(testId: string, steps: object[], note: string) => void} props.onUpdateSteps saves a test's steps (an accepted AI heal).
  * @param {boolean} props.runBusy true while a recording or another batch is running, when a new run cannot start.
  */
@@ -149,6 +150,8 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
 
   /** Writes the list through storage; answers whether it was saved. */
   const commit = (next, message) => {
+    // Every save comes through here, so this is where a steps edit is noticed.
+    next = stampStepChanges(cases, next, Date.now());
     const reason = persistCases(next);
     if (reason) {
       setNote({ ok: false, text: reason });
@@ -279,13 +282,28 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
       if (!saved) throw new Error("the planned steps could not be saved");
       return next;
     });
+  /**
+   * Rewrites the case's existing test from its current steps. Same id, suite
+   * and owner, so its run history and anything pointing at it stay attached;
+   * the link is re-stamped, which both clears "steps changed" and starts the
+   * case's run history afresh, since earlier runs were of the old steps.
+   */
+  const regenerateCase = (c, old, written) => {
+    const test = { ...written, id: old.id, suiteId: old.suiteId ?? written.suiteId ?? null };
+    const reason = onAddTests([test]);
+    if (reason) return reason;
+    const now = Date.now();
+    const next = loadCases().map(normalizeCase).map((x) => (x.id === c.id ? { ...x, linkedAt: now, updatedAt: now } : x));
+    return commit(next) ? null : "The test was rewritten, but the case could not be updated: browser storage is full.";
+  };
   const generateCase = (c) =>
     withStage(c, "generate", async () => {
-      const { test, summary } = await writeTestForCase(c);
-      const reason = automateCase(c, test);
+      const old = testOf(c);
+      const { test: written, summary } = await writeTestForCase(c);
+      const reason = old ? regenerateCase(c, old, written) : automateCase(c, written);
       if (reason) throw new Error(reason);
-      setNote({ ok: true, text: `✓ Generated ${summary} for ${c.key}` });
-      return test;
+      setNote({ ok: true, text: `✓ ${old ? "Regenerated" : "Generated"} ${summary} for ${c.key}` });
+      return old ? { ...written, id: old.id } : written;
     });
   /** Plays the case's test; `test` is passed when it was generated a moment ago and is not in props yet. */
   const executeCase = (c, test = testOf(c)) => {
@@ -305,20 +323,11 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
     else if (id === "execute") executeCase(c);
     else healCase(c);
   };
-  // Every remaining stage in order, stopping at the first that fails. Heal
-  // follows on its own when the run comes back failed (the effect below).
-  const runPipeline = async (c) => {
-    let cur = c;
-    if (!cur.steps.length) {
-      cur = await planCase(cur);
-      if (!cur) return;
-    }
-    let test = testOf(cur);
-    if (!test) {
-      test = await generateCase(cur);
-      if (!test) return;
-    }
-    executeCase(cur, test);
+  // Opens the case's automated test in the step editor. Saving there keeps
+  // you on Test Cases; the test keeps its id, so the case stays linked to it.
+  const editCase = (c) => {
+    const test = testOf(c);
+    if (test) onRecord(test, (saved) => setNote({ ok: true, text: `✓ Saved ${saved.name}` }));
   };
   // ---- Auto-heal: a failed Execute heals itself, within limits ----
   // Ask the healer; apply a safe fix (autoHealable) and re-run; keep it only if
@@ -806,7 +815,8 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                           <PipelineStrip
                             stages={stagesOf(c, testOf(c), history, stageBusy[c.id] || null)}
                             onStage={onStage(c)}
-                            onRunAll={() => runPipeline(c)}
+                            onEdit={() => editCase(c)}
+                            editBlocked={testOf(c) ? null : "Nothing to edit yet: Generate or record the automated test first."}
                             disabled={runBusy}
                           />
                         </td>

@@ -113,9 +113,40 @@ export function normalizeCase(raw) {
       : [],
     createdAt: Number(c.createdAt) || 0,
     updatedAt: Number(c.updatedAt) || 0,
+    // When the steps last changed (0 until they first do). Kept apart from
+    // updatedAt, which a priority or status edit also moves: only a change to
+    // the steps makes the test generated from them out of date.
+    stepsAt: Number(c.stepsAt) || 0,
     createdBy: c.createdBy ? String(c.createdBy) : null,
   };
 }
+
+const stepsKey = (c) => JSON.stringify(normalizeCase(c).steps);
+
+/**
+ * `next` with stepsAt set to `now` on every case whose steps differ from the
+ * same case in `prev`. Applied where cases are saved, so every way of editing
+ * steps (the dialog, Plan with AI, an import) is caught in one place.
+ *
+ * @param {object[]} prev the cases before the change.
+ * @param {object[]} next the cases about to be saved.
+ * @param {number} now
+ * @returns {object[]}
+ */
+export function stampStepChanges(prev, next, now) {
+  const before = new Map((prev || []).map((c) => [c.id, stepsKey(c)]));
+  return next.map((c) => (before.has(c.id) && before.get(c.id) !== stepsKey(c) ? { ...c, stepsAt: now } : c));
+}
+
+/**
+ * Whether the case's steps changed after its automated test was generated or
+ * linked, so the test no longer does what the case says. Never true for a
+ * case without steps edits since this was tracked (stepsAt 0).
+ *
+ * @param {object} c a normalised case.
+ * @returns {boolean}
+ */
+export const automationStale = (c) => !!c.linkedTestId && c.stepsAt > c.linkedAt;
 
 /**
  * The next free TC number. Numbers are never reused: a deleted TC-12 stays

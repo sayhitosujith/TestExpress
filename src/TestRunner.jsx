@@ -5911,9 +5911,13 @@ export default function TestRunner() {
     setNotice(persistRecorded(next));
     setRecorded(next);
   };
+  // A test whose id is already filed replaces it in place (a case regenerated
+  // from edited steps) and keeps its owner, position and runs; any other is added.
   const addGeneratedTests = (tests) => {
-    const owned = tests.map((t) => ({ ...t, owner: ownerFrom(user) }));
-    const next = [...loadRecorded(), ...owned];
+    const current = loadRecorded();
+    const byId = new Map(current.map((t) => [t.id, t]));
+    const incoming = new Map(tests.map((t) => [t.id, { ...t, owner: ownerOf(byId.get(t.id)) || ownerFrom(user) }]));
+    const next = [...current.map((t) => incoming.get(t.id) || t), ...[...incoming.values()].filter((t) => !byId.has(t.id))];
     const reason = persistRecorded(next);
     if (reason) return reason;
     setRecorded(next);

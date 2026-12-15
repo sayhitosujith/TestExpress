@@ -14,10 +14,11 @@ const MARK = { done: "✓", failed: "✕", todo: "○", busy: "…", blocked: "�
  * @param {object} props
  * @param {{id: string, label: string, hint: string, state: string, note: string}[]} props.stages from stagesOf.
  * @param {(id: string) => void} props.onStage runs one stage.
- * @param {(() => void)|null} [props.onRunAll] runs every remaining stage; omitted to hide the button.
+ * @param {(() => void)|null} [props.onEdit] opens the automated test in the step editor; omitted to hide the button.
+ * @param {string|null} [props.editBlocked] why Edit is unavailable (no automated test yet), shown as its tooltip.
  * @param {boolean} [props.disabled] while something else is running.
  */
-export default function PipelineStrip({ stages, onStage, onRunAll = null, disabled = false }) {
+export default function PipelineStrip({ stages, onStage, onEdit = null, editBlocked = null, disabled = false }) {
   const anyBusy = stages.some((s) => s.state === "busy");
   return (
     // One line: wrapped, the chevrons dangle at line starts and the order stops reading as a sequence.
@@ -56,15 +57,15 @@ export default function PipelineStrip({ stages, onStage, onRunAll = null, disabl
           </span>
         );
       })}
-      {onRunAll && (
+      {onEdit && (
         <button
           type="button"
-          disabled={disabled || anyBusy}
-          onClick={onRunAll}
-          title="Run every remaining stage in order: plan steps, generate the test, run it, and propose a heal if it fails"
-          style={{ marginLeft: 6, padding: "1px 8px", borderRadius: 6, fontSize: 10.5, fontWeight: 700, fontFamily: "inherit", color: "var(--tr-accent)", background: "transparent", border: "1px dashed var(--tr-accent-line)", cursor: disabled || anyBusy ? "not-allowed" : "pointer", opacity: disabled || anyBusy ? 0.5 : 1 }}
+          disabled={disabled || anyBusy || !!editBlocked}
+          onClick={onEdit}
+          title={editBlocked || "Edit the automated test: rename, reorder, delete or retype its steps"}
+          style={{ marginLeft: 6, padding: "1px 8px", borderRadius: 6, fontSize: 10.5, fontWeight: 700, fontFamily: "inherit", color: "var(--tr-accent)", background: "transparent", border: "1px dashed var(--tr-accent-line)", cursor: disabled || anyBusy || editBlocked ? "not-allowed" : "pointer", opacity: disabled || anyBusy || editBlocked ? 0.5 : 1 }}
         >
-          ⟳ Pipeline
+          ✎ Edit
         </button>
       )}
     </div>
