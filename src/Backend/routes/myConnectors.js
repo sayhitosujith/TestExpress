@@ -1,5 +1,5 @@
 // /api/my-connectors: an account's own Claude and Qase keys, from Settings →
-// API tokens → Connectors.
+// MCP servers.
 //
 // Any signed-in account, on any plan: bringing your own key costs the server
 // nothing. A team owner's key is the "company key" every member of the team

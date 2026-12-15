@@ -25,7 +25,7 @@ function checkQase(req, res, next) {
     error: 'Qase not configured',
     setup: [
       'In Qase, open your avatar -> API tokens and create a token.',
-      'Connect it as your own token in Settings → API tokens → MCP servers → Qase',
+      'Connect it as your own token in Settings → MCP servers → Qase',
       '(a team owner\'s token is used by the whole team, and a Super Admin can set a default for everyone),',
       'or set QASE_API_TOKEN in src/Backend/.env and restart the backend.',
     ],

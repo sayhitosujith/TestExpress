@@ -13,7 +13,7 @@ const { ANTHROPIC_MODEL } = require('../ai/providers');
 
 const CLAUDE_SETUP = [
   'Create a key at https://console.anthropic.com/settings/keys (it starts with sk-ant-api).',
-  'Connect it as your own key in Settings → API tokens → MCP servers → Anthropic Claude.',
+  'Connect it as your own key in Settings → MCP servers → Anthropic Claude.',
   'A team owner\'s key is used by the whole team; a Super Admin can also set a default for everyone there,',
   'or set ANTHROPIC_API_KEY in src/Backend/.env (or on the host) and restart the backend.',
 ];

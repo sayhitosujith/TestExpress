@@ -12116,7 +12116,7 @@ function UserSettingsModal({
     },
     {
       id: "tokens",
-      label: "API tokens",
+      label: "MCP servers",
       Glyph: LockIcon,
       // Every credential in one place: the keys TestExpress uses to reach outside
       // services, and the tokens outside scripts use to reach TestExpress.
