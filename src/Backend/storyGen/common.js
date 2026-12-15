@@ -46,11 +46,12 @@ const ELEMENT_PROPS = {
  *
  * @param {object} stepProps the step object's properties; all become required,
  *   because strict structured output needs every field present.
+ * @param {object} [extraProps] test-level fields one generator adds; required too.
  */
-function testSchema(stepProps) {
+function testSchema(stepProps, extraProps = {}) {
   return {
     type: 'object',
-    properties: Object.assign({}, META_PROPS, {
+    properties: Object.assign({}, META_PROPS, extraProps, {
       steps: {
         type: 'array',
         items: {
@@ -61,7 +62,7 @@ function testSchema(stepProps) {
         },
       },
     }),
-    required: ['name', 'tags', 'coverageNotes', 'steps'],
+    required: ['name', 'tags', 'coverageNotes', 'steps'].concat(Object.keys(extraProps)),
     additionalProperties: false,
   };
 }

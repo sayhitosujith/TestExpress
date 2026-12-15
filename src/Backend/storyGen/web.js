@@ -18,6 +18,13 @@ const SCHEMA = testSchema(
     ELEMENT_PROPS,
     { url: { type: 'string', description: 'For navigate: the path or URL. Otherwise "".' } },
   ),
+  {
+    startPageFit: {
+      type: 'string',
+      description:
+        '"" when the start page has what the story needs. Otherwise one sentence: what is missing there and which page has it, e.g. "There is no sign-in form here; it is at /login, behind the Sign in link."',
+    },
+  },
 );
 
 const SYSTEM = `You turn a user story into ONE automated UI test for TestExpress, a record-and-replay tool. Your steps are replayed in a real browser and exported as Playwright page objects, so every step must be executable as written.
@@ -26,6 +33,7 @@ The test already starts on the start page. Do not add a navigate step to open it
 
 Elements:
 - When a page inventory is given, every step on that page must use elementRef with a ref from it. Never invent a ref, and never write a selector for an element that is in the inventory.
+- The inventory is everything the start page offers. If an element the story needs is not in it, it is not on the start page: never write a selector for it on the start page. Reach the page that has it through an inventory element (e.g. click the "Sign in" link), then continue with page set to that page's path. If no inventory element leads there, say so in startPageFit and return no steps.
 - Only for elements the inventory cannot contain (pages reached later in the flow), or when no inventory is given, set elementRef to "" and write a CSS selector. Prefer [data-testid], #id, [name], [aria-label], [placeholder], in that order. Plain CSS only: no :has-text, no text=, no XPath.
 
 Steps:
@@ -90,17 +98,76 @@ function toSteps(raw, inventory, startPath) {
   });
 }
 
+/** A page path in one spelling: "https://x.com/" and "/" and "" are all "/". */
+function samePath(p) {
+  let path = String(p || '');
+  try {
+    if (/^https?:\/\//i.test(path)) path = new URL(path).pathname;
+  } catch {
+    /* not a URL: compare as written */
+  }
+  path = path.split(/[?#]/)[0].replace(/\/+$/, '');
+  return path || '/';
+}
+
+/**
+ * Element steps the model placed on the start page without taking them from
+ * its inventory: selectors for things the page was seen not to have. Empty
+ * when there is no inventory, since then every step is a declared guess.
+ *
+ * @param {object[]} steps mapped steps (see toSteps).
+ * @param {object|null} inventory the start page's inventory.
+ * @param {string[]} startPaths every spelling of the start page's path.
+ */
+function guessesOnStartPage(steps, inventory, startPaths) {
+  if (!inventory || !inventory.elements.length) return [];
+  const start = new Set(startPaths.filter(Boolean).map(samePath));
+  return steps.filter((s) => s.unverified && start.has(samePath(s.pagePath)));
+}
+
+/**
+ * Raised instead of returning a test whose first steps would fail: the start
+ * page was read, and what the story needs is not on it. The route answers 422
+ * with the message, which says what is missing and where to start instead.
+ */
+class StartPageMismatch extends Error {
+  constructor(message) {
+    super(message);
+    this.code = 'start-page-mismatch';
+    this.status = 422;
+  }
+}
+
+/** The refusal's text: the page, what it lacks, and where to start instead. */
+function mismatchMessage(pageUrl, inventory, missing, advice) {
+  const page = `${pageUrl}${inventory.title ? ` ("${inventory.title}")` : ''}`;
+  const names = [...new Set(missing)];
+  const lacks = names.length ? `has no ${names.join(', ')}` : 'does not have what this story needs';
+  const where = advice || `Use the page that has ${names.length > 1 ? 'them' : 'it'} as the start page.`;
+  return `The start page ${page} ${lacks}. ${where} Nothing was generated, so no step guesses at a selector the page does not have.`;
+}
+
 /**
  * Generates one web test from a story.
  *
- * @param {{story: string, startUrl: string, startPath: string, inventory: object|null}} input
+ * Refuses (StartPageMismatch) when the start page was read and the story's
+ * elements are not on it: a test that guesses selectors for a form the page
+ * does not have fails at step 1 every time, and reads as the app's fault.
+ *
+ * @param {{story: string, startUrl: string, startPath: string, inventory: object|null, pageUrl?: string}} input
  *   `startUrl` is what the model is told; `startPath` the portable form steps
- *   are filed under.
+ *   are filed under; `pageUrl` where the crawl actually landed.
  */
-async function generateWebTest({ story, startUrl, startPath, inventory }) {
+async function generateWebTest({ story, startUrl, startPath, inventory, pageUrl }) {
   if (!story || !story.trim()) throw new Error('story is required');
   const { data, usage } = await askForJson({ system: SYSTEM, schema: SCHEMA, prompt: buildPrompt({ story, startUrl, inventory }) });
-  return finish(data, toSteps(data.steps, inventory, startPath), usage);
+  const mapped = toSteps(data.steps, inventory, startPath);
+  const guesses = guessesOnStartPage(mapped.steps, inventory, [startPath, startUrl, pageUrl, inventory && inventory.path]);
+  const advice = String(data.startPageFit || '').trim();
+  if (inventory && (guesses.length || (advice && !mapped.steps.length))) {
+    throw new StartPageMismatch(mismatchMessage(pageUrl || startUrl, inventory, guesses.map((s) => s.label), advice));
+  }
+  return finish(data, mapped, usage);
 }
 
-module.exports = { generateWebTest, toSteps, describeInventory, ELEMENT_ACTIONS };
+module.exports = { generateWebTest, toSteps, describeInventory, guessesOnStartPage, mismatchMessage, StartPageMismatch, ELEMENT_ACTIONS };

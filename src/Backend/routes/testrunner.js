@@ -833,6 +833,7 @@ router.post('/story', authenticate, requirePlan('record'), requireAi, async (req
       startUrl: target || startPath || '/',
       startPath: startPath || (crawl.inventory && crawl.inventory.path) || '/',
       inventory: crawl.inventory,
+      pageUrl: crawl.pageUrl,
     });
     res.json({
       ...result,
@@ -841,6 +842,9 @@ router.post('/story', authenticate, requirePlan('record'), requireAi, async (req
       inventorySize: crawl.inventory ? crawl.inventory.elements.length : 0,
     });
   } catch (err) {
+    // Not a failure of the AI: the story and the start page do not match, and
+    // the message says which page to start from instead.
+    if (err.code === 'start-page-mismatch') return res.status(422).json({ error: err.message, code: err.code });
     sendGenerationError(res, err);
   }
 });
