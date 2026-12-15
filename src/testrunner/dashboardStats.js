@@ -346,3 +346,21 @@ export function recentExecutions(runs, tests, activeBatchId, limit = 5) {
       };
     });
 }
+
+/**
+ * Each test's latest execution only: rows from recentExecutions, newest
+ * first, keeping a row only while it holds a test not already shown. A failed
+ * run followed by its re-run (an auto-heal, say) is then one row, the re-run,
+ * and a batch row stays as long as it is the latest for any of its tests.
+ *
+ * @param {object[]} executions recentExecutions' rows, newest first.
+ * @returns {object[]}
+ */
+export function latestPerTest(executions) {
+  const seen = new Set();
+  return (executions || []).filter((row) => {
+    const fresh = row.testIds.filter((id) => !seen.has(id));
+    row.testIds.forEach((id) => seen.add(id));
+    return fresh.length > 0;
+  });
+}

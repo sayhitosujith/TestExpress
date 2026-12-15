@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import {
+  latestPerTest,
   lifecycleStats,
   recentExecutions,
   suitePassRates,
@@ -378,7 +379,7 @@ const STATUS_STYLE = {
   running: { label: "● Running", color: "var(--tr-info)" },
 };
 
-/** The last few executions, a batch per row, as a table. */
+/** Each test's latest execution, a batch per row, as a table. */
 function RecentExecutions({ rows, now, onViewAll }) {
   const th = { ...muted, textAlign: "left", fontWeight: 600, padding: "6px 8px", textTransform: "uppercase", letterSpacing: 0.3 };
   const td = { fontSize: 12, color: "var(--tr-text-2)", padding: "8px", borderTop: "1px solid var(--tr-border)", whiteSpace: "nowrap" };
@@ -388,7 +389,7 @@ function RecentExecutions({ rows, now, onViewAll }) {
         <div style={cardTitle}>Recent Executions</div>
         <button type="button" style={linkBtn} onClick={onViewAll}>View all →</button>
       </div>
-      <div style={{ ...muted, marginBottom: 8 }}>Last {RECENT_LIMIT} executions with per-run breakdown</div>
+      <div style={{ ...muted, marginBottom: 8 }}>Latest run of each test · full history under View all</div>
       {!rows.length ? (
         <div style={muted}>Nothing has run yet.</div>
       ) : (
@@ -454,7 +455,9 @@ export default function Dashboard({ tests, runs, suiteNameOf, projectCount, suit
     [runs, tests, activeBatchId],
   );
   const trend = useMemo(() => [...executions].reverse(), [executions]);
-  const recent = executions.slice(0, RECENT_LIMIT);
+  // The trend is history by design; the table answers "where does each test
+  // stand now", so it keeps only each test's latest run.
+  const recent = latestPerTest(executions).slice(0, RECENT_LIMIT);
   const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
   const openAll = () => onOpenResults();

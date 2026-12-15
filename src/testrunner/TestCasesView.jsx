@@ -72,12 +72,13 @@ const PAGE_SIZE = 10;
  * @param {(folderId: string, name: string) => void} props.onRenameFolder renames a folder (its suite).
  * @param {(folderIds: string[]) => void} props.onDeleteFolders deletes folders in one write; their recorded tests become unfiled.
  * @param {(tests: object[], label: string) => void} props.onRun plays recorded tests back as one batch; each run lands in `runs`.
+ * @param {(testIds: string[]) => void} props.onDeleteTests deletes recorded tests with their run history.
  * @param {(byId: Object<string, string>) => void} props.onSetStartUrls sets linked tests' start pages from their cases' URLs.
  * @param {(test: object, onSaved: (saved: object) => void) => void} props.onRecord opens the recorder on `test` (a new, empty one, or a case's automated test to edit); onSaved is called with it once it is saved.
  * @param {(testId: string, steps: object[], note: string) => void} props.onUpdateSteps saves a test's steps (an accepted AI heal).
  * @param {boolean} props.runBusy true while a recording or another batch is running, when a new run cannot start.
  */
-export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolders, onAddTests, onRun, onRecord, onSetStartUrls, onUpdateSteps, runBusy }) {
+export default function TestCasesView({ tests, runs, folders, projects, userEmail, describeStep, onOpenTest, onQaseFolders, onCreateFolder, onRenameFolder, onDeleteFolders, onAddTests, onRun, onRecord, onSetStartUrls, onUpdateSteps, onDeleteTests, runBusy }) {
   const [cases, setCases] = useState(() => loadCases().map(normalizeCase));
   const [filters, setFilters] = useState({});
   const [selected, setSelected] = useState(() => new Set());
@@ -444,11 +445,31 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
     if (commit(next, `✓ Added ${plural(added.length, "planned case")}, In Review.`)) setPlanning(false);
   };
 
+  // Deleting a case leaves its automated test behind unless asked otherwise,
+  // and that test still counts on the Automation Dashboard and in Test
+  // Explorer. So a test no remaining case uses is offered for deletion too;
+  // a test another case still links to is never touched.
   const remove = (ids) => {
     if (!ids.length) return;
     if (!window.confirm(ids.length === 1 ? "Delete this test case?" : `Delete ${ids.length} test cases?`)) return;
     const gone = new Set(ids);
-    if (commit(cases.filter((c) => !gone.has(c.id)), `Deleted ${plural(ids.length, "test case")}.`)) setSelected(new Set());
+    const kept = cases.filter((c) => !gone.has(c.id));
+    const stillLinked = new Set(kept.map((c) => c.linkedTestId).filter(Boolean));
+    const orphans = [...new Set(cases.filter((c) => gone.has(c.id)).map((c) => c.linkedTestId))]
+      .filter((id) => id && !stillLinked.has(id))
+      .map((id) => (tests || []).find((t) => t.id === id))
+      .filter(Boolean);
+    const dropTests =
+      orphans.length > 0 &&
+      window.confirm(
+        `Also delete ${orphans.length === 1 ? "its automated test" : `their ${orphans.length} automated tests`} and run history?\n\n` +
+          orphans.map((t) => `• ${t.name}`).join("\n") +
+          "\n\nOK deletes them. Cancel keeps them in Test Explorer, where they still count on the Automation Dashboard.",
+      );
+    const message = `Deleted ${plural(ids.length, "test case")}${dropTests ? ` and ${plural(orphans.length, "automated test")}` : ""}.`;
+    if (!commit(kept, message)) return;
+    setSelected(new Set());
+    if (dropTests) onDeleteTests(orphans.map((t) => t.id));
   };
 
   const bulkSet = (field, value) => {
@@ -496,6 +517,27 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
       r.cases,
       `Imported from ${via} ${project.code}: ${parts.join(", ")} across ${plural(folderOf.size, "folder")}.` + (truncated ? ` Only the first ${qaseCases.length} of ${total} were fetched.` : ""),
     );
+  };
+
+  // Automated tests no case links to: left behind by cases deleted before
+  // deleting offered to take their tests too, or recorded without a case. They
+  // still count on the Automation Dashboard. Listed for confirmation rather
+  // than removed outright, because a recording made without a case may be
+  // wanted.
+  const unusedTests = (tests || []).filter((t) => !cases.some((c) => c.linkedTestId === t.id));
+  const removeUnusedTests = () => {
+    if (!unusedTests.length) {
+      setNote({ ok: true, text: "Every automated test is linked to a test case. Nothing to remove." });
+      return;
+    }
+    const ok = window.confirm(
+      `Delete ${plural(unusedTests.length, "automated test")} that no test case uses, with their run history?\n\n` +
+        unusedTests.map((t) => `• ${t.name}`).join("\n") +
+        "\n\nThis cannot be undone.",
+    );
+    if (!ok) return;
+    onDeleteTests(unusedTests.map((t) => t.id));
+    setNote({ ok: true, text: `Deleted ${plural(unusedTests.length, "automated test")} no case used.` });
   };
 
   const fromRecordings = () => {
@@ -606,6 +648,9 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
               </button>
               <button type="button" role="menuitem" style={menuItem} onClick={fromRecordings}>
                 Add cases for recorded tests
+              </button>
+              <button type="button" role="menuitem" style={{ ...menuItem, color: "var(--tr-rec)" }} onClick={removeUnusedTests}>
+                Remove automated tests no case uses{unusedTests.length ? ` (${unusedTests.length})` : ""}…
               </button>
             </div>
           )}

@@ -7082,6 +7082,7 @@ export default function TestRunner() {
               onRecord={(test, onSaved) => setRecorder({ mode: "record", test, onSaved })}
               onSetStartUrls={setTestStartUrls}
               onUpdateSteps={updateTestSteps}
+              onDeleteTests={deleteRecordedTests}
               runBusy={!!recorder || queue.length > 0}
             />
           ) : view === "plans" ? (
