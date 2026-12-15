@@ -580,7 +580,7 @@ function Welcome() {
   // k6 is a downloaded binary (see the Dockerfile's K6_VERSION build arg), not
   // an npm dependency, so versionOf can't read it -- this constant is the one
   // other place that number has to be kept in step by hand.
-  const K6_VERSION = "v2.0.0";
+  const K6_VERSION = "v2.4.0";
 
   // Named because they are what the product is genuinely built on, and each is
   // visible in the UI. No logos: hotlinking third-party marks from image search

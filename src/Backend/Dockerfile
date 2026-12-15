@@ -17,9 +17,9 @@ ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
 # binary, so it is fetched straight from its GitHub release rather than through
 # an apt repository and its signing key. dpkg names the architecture the same
 # way k6 names its release archives (amd64, arm64). Installed to
-# /usr/local/bin, the first place k6.js looks. Keep K6_VERSION in step with
+# /usr/local/bin, where k6.js finds it. Keep K6_VERSION in step with
 # HomePage.js.
-ARG K6_VERSION=2.0.0
+ARG K6_VERSION=2.4.0
 RUN apt-get update \
   && apt-get install -y --no-install-recommends wget \
   && ARCH="$(dpkg --print-architecture)" \
