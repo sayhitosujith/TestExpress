@@ -143,6 +143,29 @@ const sessions = new Map();
 // answered "give me a headed browser" with whichever one already existed.
 /** @type {Map<string, import('playwright').Browser>} */
 const browsers = new Map();
+// How many callers are using a pooled browser without being a registered
+// session: one still being opened (it joins `sessions` only at the end) or a
+// crawl's scratch page. destroySession must not close the pool under them —
+// closing the last session while the next was opening, as an engine switch
+// does, otherwise killed the new one with "Target page, context or browser has
+// been closed".
+let borrowers = 0;
+
+/**
+ * Runs `fn` while holding the browser pool open.
+ *
+ * @template T
+ * @param {() => Promise<T>} fn work that uses a pooled browser.
+ * @returns {Promise<T>}
+ */
+async function holdingBrowsers(fn) {
+  borrowers++;
+  try {
+    return await fn();
+  } finally {
+    borrowers--;
+  }
+}
 
 async function getBrowser(type, headless) {
   const pw = getPlaywright();
@@ -254,7 +277,17 @@ function stepUrl(s, payload) {
   return payload.href || payload.path;
 }
 
-async function createSession({ url, headless, browser, device, ownerEmail }) {
+/**
+ * Opens a recording/replay session in a pooled browser.
+ *
+ * @param {object} opts see openSession.
+ * @returns {Promise<object>} the registered session.
+ */
+function createSession(opts) {
+  return holdingBrowsers(() => openSession(opts));
+}
+
+async function openSession({ url, headless, browser, device, ownerEmail }) {
   const target = resolveUrl(url || '/', 'http://localhost:3000/');
   const type = browserId(browser);
   const dev = deviceById(device);
@@ -361,7 +394,7 @@ async function destroySession(id) {
   // Last one out closes up: an idle machine should be running no browsers at
   // all, and with three engines poolable that is now up to six processes rather
   // than one.
-  if (sessions.size === 0) {
+  if (sessions.size === 0 && borrowers === 0) {
     const open = [...browsers.values()];
     browsers.clear();
     await Promise.all(open.map((b) => b.close().catch(() => {})));
@@ -763,7 +796,11 @@ async function crawlStartPage(url) {
  *   pass on (why it stopped early).
  * @returns {Promise<{inventory: object|null, note: string|null, pageUrl: string}>}
  */
-async function withScratchPage(url, act) {
+function withScratchPage(url, act) {
+  return holdingBrowsers(() => scratchPage(url, act));
+}
+
+async function scratchPage(url, act) {
   let context = null;
   try {
     const br = await getBrowser(DEFAULT_BROWSER, true);

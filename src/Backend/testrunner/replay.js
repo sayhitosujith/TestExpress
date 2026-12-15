@@ -24,6 +24,13 @@ const apiStep = require('../../testrunner/apiStep');
 
 const DEFAULT_TIMEOUT = 5000;
 const ASSERT_TIMEOUT = 10000;
+// Floor for acting on an element once it has been found. Finding and acting
+// are separate waits: a heavy third-party page can have the element in the DOM
+// within the lookup budget yet still be laying out (fonts, late scripts,
+// animated headers) for seconds after, and on a small server instance the
+// 5-second implicit wait expires on an element that was about to be clickable.
+// A missing element still fails on the shorter lookup budget.
+const ACTION_TIMEOUT = 15000;
 // Same deliberate post-action pauses as the  engine, so step timings and
 // "did the save land?" behaviour match between engines.
 const SAVE_HOLD_MS = 30_000;
@@ -84,21 +91,35 @@ function candidates(page, st) {
     // Reaching this far means every recorded selector is already dead, so a
     // match here is a rescue and is reported and repaired as one — not left to
     // quietly carry the step until the copy changes too.
+    //
+    // Visible matches only. A rescue goes by text alone, and the same words
+    // often sit in a collapsed menu, a mobile header or a modal template
+    // before the one on screen ("Sign in" on linkedin.com is the first of
+    // several): taking the first regardless picks a hidden copy, and the step
+    // then times out waiting for it to appear.
     if (st.tag && st.tag !== '*') {
       try {
         out.push({
           how: `<${st.tag}> containing "${text}"`,
           heal: VIA_TEXT,
-          loc: page.locator(st.tag, { hasText: text }).first(),
+          loc: page.locator(st.tag, { hasText: text }).filter({ visible: true }).first(),
         });
       } catch {
         /* invalid tag — skip */
       }
     }
+    // Exact before partial: a short label is contained in many others ("Me"
+    // in "Home" and "Messaging"), and a partial match would take whichever
+    // comes first on the page rather than the element that says just that.
+    out.push({
+      how: `text "${text}" (exact)`,
+      heal: VIA_TEXT,
+      loc: page.getByText(text, { exact: true }).filter({ visible: true }).first(),
+    });
     out.push({
       how: `text "${text}"`,
       heal: VIA_TEXT,
-      loc: page.getByText(text, { exact: false }).first(),
+      loc: page.getByText(text, { exact: false }).filter({ visible: true }).first(),
     });
   }
   return out;
@@ -354,6 +375,7 @@ async function apiRequestStep(page, st, session, timeout) {
 
 async function runStep(page, st, session, onHold) {
   const timeout = session.implicit || DEFAULT_TIMEOUT;
+  const act = Math.max(ACTION_TIMEOUT, timeout);
   // Where a rescued lookup leaves its repair, read once at the end of the
   // step. Healing is the client's preference rather than this engine's
   // policy, so it arrives with the run; an older client that says nothing
@@ -428,7 +450,7 @@ async function runStep(page, st, session, onHold) {
       // visually hidden behind a styled label, so a visibility check would
       // reject a perfectly working target.
       const loc = await requireMatch(page, st, timeout, heal);
-      await loc.setInputFiles(fileArg(st), { timeout });
+      await loc.setInputFiles(fileArg(st), { timeout: act });
       break;
     }
     case 'fill': {
@@ -440,32 +462,32 @@ async function runStep(page, st, session, onHold) {
         .catch(() => false);
       if (isFile) {
         const name = String(st.value || '').split(/[\\/]/).pop();
-        await loc.setInputFiles(fileArg({ name }), { timeout });
+        await loc.setInputFiles(fileArg({ name }), { timeout: act });
       } else {
-        await loc.fill(String(st.value ?? ''), { timeout });
+        await loc.fill(String(st.value ?? ''), { timeout: act });
       }
       break;
     }
     case 'select': {
       const loc = await requireMatch(page, st, timeout, heal);
-      await loc.selectOption(String(st.value ?? ''), { timeout });
+      await loc.selectOption(String(st.value ?? ''), { timeout: act });
       break;
     }
     case 'check': {
       const loc = await requireMatch(page, st, timeout, heal);
-      await loc.setChecked(!!st.value, { timeout });
+      await loc.setChecked(!!st.value, { timeout: act });
       break;
     }
     case 'click': {
       const loc = await requireMatch(page, st, timeout, heal);
-      await loc.click({ timeout });
+      await loc.click({ timeout: act });
       break;
     }
     // A real pointer move, so unlike the  engine this also makes the CSS
     // :hover pseudo-class match — a menu that opens in pure CSS opens here.
     case 'hover': {
       const loc = await requireMatch(page, st, timeout, heal);
-      await loc.hover({ timeout });
+      await loc.hover({ timeout: act });
       break;
     }
     default:
