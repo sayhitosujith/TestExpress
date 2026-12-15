@@ -1,8 +1,6 @@
-import axios from "axios";
 import { apiMessage } from "./apiError";
+import { postAiJob } from "./aiJob";
 import { generateMobileStory } from "../trMobile";
-
-const API_BASE = process.env.REACT_APP_API_URL || "";
 
 /**
  * Where a test's start page is, in the two forms the generator needs.
@@ -57,8 +55,8 @@ export async function generateTestFromStory(kind, input) {
   // tester's own computer rather than this site's server (see trMobile).
   if (kind === "mobile") return generateMobileStory(input);
   try {
-    const { data } = await axios.post(`${API_BASE}${ENDPOINT[kind]}`, input);
-    return data;
+    // A background job: writing a test can outlast the proxy's request limit.
+    return await postAiJob(ENDPOINT[kind], input);
   } catch (err) {
     throw new Error(apiMessage(err, "Could not generate the test"));
   }

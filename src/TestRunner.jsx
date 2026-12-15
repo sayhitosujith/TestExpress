@@ -1847,7 +1847,7 @@ const REC = {
  * @param {string} err the driver's own message.
  * @returns {import('react').ReactNode} the hint to show beneath it.
  */
-function frameHint(err) {
+function frameHint(err, device) {
   const msg = String(err || "");
   if (/instrumentation|uiautomator2|not running \(probably crashed\)/i.test(msg)) {
     return (
@@ -1860,6 +1860,14 @@ function frameHint(err) {
   }
   if (/session (not found|does not exist)|terminated|deleted/i.test(msg)) {
     return "The session has already been closed — reopen the recorder to start another.";
+  }
+  // The browser engine has no cable to check: its usual cause is a heavy page
+  // keeping a busy server from taking the picture in time. The run is not
+  // affected; only the view is behind.
+  if (!device) {
+    return /timeout|exceeded/i.test(msg)
+      ? "The server took too long to take a picture of this page — usual for heavy sites on a busy server. The run carries on; the view comes back when the server catches up."
+      : "The backend browser could not send a picture of the page. The run carries on; if the view does not come back, close and reopen the recorder.";
   }
   return (
     <>
@@ -1894,6 +1902,7 @@ function RemotePane({
   viewport,
   keyInput = keyInputFor,
   waitingLabel = "waiting for the first frame from the real browser…",
+  device = false,
 }) {
   const [nonce, setNonce] = useState(1);
   const [ready, setReady] = useState(false);
@@ -1995,8 +2004,12 @@ function RemotePane({
             const next = n + 1;
             if (next === FRAME_FAIL_LIMIT) {
               fetch(session.screenshotUrl(`why${Date.now()}`))
-                .then((r) => (r.ok ? null : r.json().catch(() => null)))
-                .then((body) => setFrameErr((body && body.error) || "the frame request failed"))
+                // A frame that loads on this second try means the failures
+                // were passing (a navigation, a busy moment): nothing to report.
+                .then((r) => (r.ok ? { ok: true } : r.json().catch(() => null)))
+                .then((body) => {
+                  if (!(body && body.ok)) setFrameErr((body && body.error) || "the frame request failed");
+                })
                 .catch(() => setFrameErr("the backend is unreachable"));
             }
             return next;
@@ -2077,7 +2090,7 @@ function RemotePane({
               <span style={{ fontWeight: 800, fontSize: 13 }}>⚠ Lost the live view</span>
               <span style={{ whiteSpace: "pre-wrap", maxWidth: 460, lineHeight: 1.6 }}>{frameErr}</span>
               <span style={{ opacity: 0.75, maxWidth: 460, lineHeight: 1.6 }}>
-                {frameHint(frameErr)}
+                {frameHint(frameErr, device)}
               </span>
               <span style={{ opacity: 0.55 }}>still retrying, {frameFails} failed frames</span>
             </>
@@ -4310,6 +4323,7 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
                 // fixed. Getting this wrong sends every tap to the wrong place.
                 viewport={mobile ? session.viewport : undefined}
                 keyInput={mobile ? mobileKeyInputFor : keyInputFor}
+                device={mobile}
                 waitingLabel={
                   mobile
                     ? "waiting for the first frame from the device…"

@@ -1,17 +1,14 @@
-import axios from "axios";
 import { apiMessage } from "./apiError";
+import { postAiJob } from "./aiJob";
 
-const API_BASE = process.env.REACT_APP_API_URL || "";
-
-// An agent call replays a browser and waits on an AI; past this the dialog
-// says it gave up instead of showing "Working…" forever.
-const AGENT_TIMEOUT_MS = 150000;
-
-/** POSTs to an agent route, turning any failure into an Error with the server's reason. */
+/**
+ * Runs an agent route as a background job (an agent replays a browser and
+ * waits on an AI, which can outlast the proxy's request limit), turning any
+ * failure into an Error with the server's reason.
+ */
 async function post(path, body, fallback) {
   try {
-    const { data } = await axios.post(`${API_BASE}${path}`, body, { timeout: AGENT_TIMEOUT_MS });
-    return data;
+    return await postAiJob(path, body);
   } catch (err) {
     throw new Error(apiMessage(err, fallback));
   }

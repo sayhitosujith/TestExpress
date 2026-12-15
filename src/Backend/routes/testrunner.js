@@ -28,6 +28,7 @@ const { resolveAi } = require('../ai/choice');
 const { authenticate, identify } = require('../requireRole');
 const { isPrivilegedRole } = require('../accounts');
 const { requirePlan } = require('../requirePlan');
+const { asyncJob, jobStatus } = require('../testrunner/aiJobs');
 
 const router = express.Router();
 
@@ -697,7 +698,10 @@ router.get('/session/:id/screenshot', async (req, res) => {
   const s = get(req, res);
   if (!s) return;
   try {
-    const buf = await s.page.screenshot({ type: 'jpeg', quality: 60, timeout: 5000 });
+    // 10s rather than 5: Playwright waits for web fonts before capturing, and
+    // a heavy third-party page (LinkedIn) on a small server instance regularly
+    // took longer than 5s, which emptied the live view mid-run.
+    const buf = await s.page.screenshot({ type: 'jpeg', quality: 60, timeout: 10000 });
     res.set('Content-Type', 'image/jpeg');
     res.set('Cache-Control', 'no-store');
     res.send(buf);
@@ -836,7 +840,7 @@ async function scratchPage(url, act) {
 // `startUrl` is absolute, for the crawl; `startPath` is the portable form the
 // steps are filed under (a path on the app's own origin), chosen by the browser
 // because only it knows which origin is its own.
-router.post('/story', authenticate, requirePlan('record'), requireAi, async (req, res) => {
+router.post('/story', authenticate, requirePlan('record'), requireAi, asyncJob(async (req, res) => {
   const { story, startUrl, startPath } = req.body || {};
   if (!story || !String(story).trim()) {
     res.status(400).json({ error: 'Describe the user story first.' });
@@ -884,7 +888,7 @@ router.post('/story', authenticate, requirePlan('record'), requireAi, async (req
     if (err.code === 'start-page-mismatch') return res.status(422).json({ error: err.message, code: err.code });
     sendGenerationError(res, err);
   }
-});
+}));
 
 // How long fetching an OpenAPI document may take before the story is written
 // without it.
@@ -922,7 +926,7 @@ async function loadSpec({ specText, specUrl }) {
 // The API flavour of the route above. On the same plan gate as API steps
 // themselves: generating a test of a kind the plan cannot run would be selling
 // something the Studio then refuses to play.
-router.post('/story/api', authenticate, requirePlan('apitesting'), requireAi, async (req, res) => {
+router.post('/story/api', authenticate, requirePlan('apitesting'), requireAi, asyncJob(async (req, res) => {
   const { story, baseUrl, specUrl, specText } = req.body || {};
   if (!story || !String(story).trim()) {
     res.status(400).json({ error: 'Describe the user story first.' });
@@ -943,7 +947,7 @@ router.post('/story/api', authenticate, requirePlan('apitesting'), requireAi, as
   } catch (err) {
     sendGenerationError(res, err);
   }
-});
+}));
 
 // ---- planner and healer --------------------------------------------------
 
@@ -973,7 +977,7 @@ async function groundOn(url, act) {
 //
 // Same gate as /story, for the same reason: it spends the AI key. Answers
 // draft cases; the browser files the ones the person keeps.
-router.post('/plan', authenticate, requirePlan('record'), requireAi, async (req, res) => {
+router.post('/plan', authenticate, requirePlan('record'), requireAi, asyncJob(async (req, res) => {
   const { story, url, single } = req.body || {};
   let target;
   try {
@@ -993,7 +997,7 @@ router.post('/plan', authenticate, requirePlan('record'), requireAi, async (req,
   } catch (err) {
     sendGenerationError(res, err);
   }
-});
+}));
 
 // The most steps the healer replays to reach the broken one: the generator's cap.
 const MAX_HEAL_STEPS = 40;
@@ -1003,7 +1007,7 @@ const MAX_HEAL_STEPS = 40;
 // Replays steps 0..index-1 in a scratch browser (rule-based self-healing on,
 // as in a run), reads the page where step `index` failed, and asks the AI for
 // a fix. Nothing is changed here: the answer is a proposal the person accepts.
-router.post('/heal', authenticate, requirePlan('record'), requireAi, async (req, res) => {
+router.post('/heal', authenticate, requirePlan('record'), requireAi, asyncJob(async (req, res) => {
   const { steps, index, error, startUrl } = req.body || {};
   const i = Number(index);
   if (!Array.isArray(steps) || !steps.length || steps.length > MAX_HEAL_STEPS || !Number.isInteger(i) || i < 0 || i >= steps.length) {
@@ -1039,7 +1043,10 @@ router.post('/heal', authenticate, requirePlan('record'), requireAi, async (req,
   } catch (err) {
     sendGenerationError(res, err);
   }
-});
+}));
+
+// GET /api/testrunner/jobs/:id: the outcome of a background AI job (see aiJobs).
+router.get('/jobs/:id', authenticate, jobStatus);
 
 module.exports = router;
 module.exports.viewport = VIEWPORT;
