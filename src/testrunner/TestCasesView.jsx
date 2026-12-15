@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { FiEdit2, FiEye, FiTrash2 } from "react-icons/fi";
 import { startPageOf } from "../api/storyTest";
 import AutomateDialog from "./AutomateDialog";
 import HealDialog from "./HealDialog";
@@ -845,13 +846,13 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                         <td style={{ ...td, whiteSpace: "nowrap" }}>
                           <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
                           <button type="button" style={iconBtn} title="View" aria-label={`View ${c.key}`} onClick={() => setDialog({ id: c.id, mode: "view" })}>
-                            👁
+                            <FiEye size={15} aria-hidden="true" />
                           </button>
                           <button type="button" style={iconBtn} title="Edit" aria-label={`Edit ${c.key}`} onClick={() => setDialog({ id: c.id, mode: "edit" })}>
-                            ✎
+                            <FiEdit2 size={15} aria-hidden="true" />
                           </button>
                           <button type="button" style={{ ...iconBtn, color: "var(--tr-rec)" }} title="Delete" aria-label={`Delete ${c.key}`} onClick={() => remove([c.id])}>
-                            🗑
+                            <FiTrash2 size={15} aria-hidden="true" />
                           </button>
                           {(() => {
                             const run = runOf(c);
@@ -1020,13 +1021,20 @@ const automateBtn = {
   borderColor: "var(--tr-accent-line)",
   whiteSpace: "nowrap",
 };
+// Line icons in equal squares, centred: emoji glyphs drew at different sizes
+// and in the system's own colours, so the row's actions never lined up.
 const iconBtn = {
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  width: 28,
+  height: 28,
+  padding: 0,
   background: "none",
   border: "none",
+  borderRadius: 6,
   cursor: "pointer",
-  padding: "2px 6px",
-  fontSize: 13,
-  color: "var(--tr-dim)",
+  color: "var(--tr-text-2)",
 };
 const menuStyle = {
   position: "absolute",
