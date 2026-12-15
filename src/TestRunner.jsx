@@ -119,6 +119,7 @@ import PerformanceModal from "./testrunner/PerformanceModal";
 import Dashboard from "./testrunner/Dashboard.jsx";
 import EngineUpdatesNotice from "./testrunner/EngineUpdatesNotice.jsx";
 import EngineLogo from "./EngineLogo";
+import { kindEngine, runEngine } from "./testrunner/engines";
 import SideNav from "./testrunner/SideNav.jsx";
 import TestCasesView from "./testrunner/TestCasesView.jsx";
 import TestPlansView from "./testrunner/TestPlansView.jsx";
@@ -5020,6 +5021,9 @@ export default function TestRunner() {
   const [dataOpen, setDataOpen] = useState(false); // the test data editor
   const [cicdOpen, setCicdOpen] = useState(false); // the CI pipeline generator
   const [perfOpen, setPerfOpen] = useState(false); // the performance-testing panel (k6)
+  // The engines in Settings → Skills and their versions: New Test shows which
+  // one each kind of test runs on, and every run records the one it used.
+  const engines = useLoaded(getEngines);
 
   // How many tests are red as of their last run. On the Reports button itself,
   // because a badge you have to open a modal to see is a badge that tells you
@@ -6056,7 +6060,13 @@ export default function TestRunner() {
   const recordRun = (testId, rawReport, shots) => {
     // Only a run the suite queue launched belongs to the batch; a test opened
     // and played by hand mid-way is its own execution.
-    const report = recorder && recorder.queued && batch ? { ...rawReport, batch } : rawReport;
+    const queued = recorder && recorder.queued && batch ? { ...rawReport, batch } : rawReport;
+    // Which engine and version played it, so a run that starts failing after an
+    // engine update can be traced to that update. Taken now, at save time: the
+    // installed version is a fact about this moment, not about the test.
+    const test = recorded.find((t) => t.id === testId);
+    const engine = runEngine({ mobile: !!test && isMobileTest(test), browser: queued.browser }, engines.data);
+    const report = engine ? { ...queued, engine } : queued;
     setRuns((prev) => {
       // Newest first, oldest evicted. Prepending rather than appending keeps
       // "the last run" at a fixed index no matter how deep the history is.
@@ -7257,12 +7267,17 @@ export default function TestRunner() {
         <NewTestDialog
           mobileBlocked={refusal("android")}
           apiBlocked={refusal("apitesting")}
+          loadBlocked={refusal("performance")}
+          engines={engines.data}
           suitePath={suitePathOf(newTest.suiteId)}
           projectUrl={projectUrlOf(newTest.suiteId)}
           initialHow={newTest.how}
           onCancel={() => setNewTest(null)}
           onStart={({ engine, app, udid, apiOnly }) => {
             setNewTest(null);
+            // A load test is a k6 run against URLs, not a recording, so it
+            // opens the load test form rather than the recorder.
+            if (engine === "load") return setPerfOpen(true);
             setRecorder({
               mode: "record",
               test: null,
@@ -7439,7 +7454,7 @@ export default function TestRunner() {
 // inside NewTestDialog: a component defined in a render body is a new type on
 // every render, so React unmounts and remounts it each time — which throws away
 // keyboard focus the moment the async device probe resolves.
-function KindRadio({ value, title, blurb, kind, onPick, blocked }) {
+function KindRadio({ value, title, blurb, engine, kind, onPick, blocked }) {
   const on = kind === value;
   return (
     <button
@@ -7481,6 +7496,10 @@ function KindRadio({ value, title, blurb, kind, onPick, blocked }) {
         {title}
       </span>
       <span style={{ fontSize: 11.5, color: "var(--tr-soft)", lineHeight: 1.5, fontWeight: 500 }}>{blurb}</span>
+      {/* Which Skills engine this kind runs on, and its version. */}
+      {engine && (
+        <span style={{ fontSize: 11, color: blocked ? "var(--tr-rec)" : "var(--tr-dim)", fontWeight: 600 }}>⚙ {engine}</span>
+      )}
     </button>
   );
 }
@@ -8281,7 +8300,7 @@ function StoryTestPanel({ kind, defaultStart, projectName, mobileTarget, onBusy,
   );
 }
 
-function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCancel, onStart, onGenerated, initialHow }) {
+function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, loadBlocked, engines, onCancel, onStart, onGenerated, initialHow }) {
   const [kind, setKind] = useState("web");
   // How the test is created, a separate question from what it tests: record it
   // by hand, or describe it and have it written. Kept per dialog, not per kind,
@@ -8429,11 +8448,22 @@ function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCan
 
   // Order the kinds cycle through and are focused in — matches the radios'
   // visual order below.
-  const KIND_ORDER = ["web", "api", "mobile"];
-  const kindBlocked = { web: null, api: apiBlocked, mobile: mobileBlocked };
-  const fromStory = how === "story";
+  const KIND_ORDER = ["web", "api", "mobile", "load"];
+  // A kind is blocked by the plan first, then by its engine being missing from
+  // the server (Settings → Skills); the plan's reason says how to get it.
+  const engineOf = Object.fromEntries(KIND_ORDER.map((k) => [k, kindEngine(k, engines)]));
+  const kindBlocked = {
+    web: null,
+    api: apiBlocked,
+    mobile: mobileBlocked || engineOf.mobile.blocked,
+    load: loadBlocked || engineOf.load.blocked,
+  };
+  // A load test is configured, not recorded or written from a story.
+  const isLoad = kind === "load";
+  const fromStory = how === "story" && !isLoad;
 
   const start = () => {
+    if (isLoad) return onStart({ engine: "load" });
     if (kind === "mobile") return onStart({ engine: "mobile", app: pkg, udid });
     // An API-only test still runs through the web (iframe) engine — it wants
     // the same-origin session cookie a prior UI sign-in step left behind, not
@@ -8474,9 +8504,15 @@ function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCan
               e.preventDefault();
               const dir = e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 1;
               const at = KIND_ORDER.indexOf(kind);
-              let next = KIND_ORDER[(at + dir + KIND_ORDER.length) % KIND_ORDER.length];
-              if (kindBlocked[next]) {
-                next = KIND_ORDER[(KIND_ORDER.indexOf(next) + dir + KIND_ORDER.length) % KIND_ORDER.length];
+              // Steps past every blocked kind, not just one: Mobile and Load
+              // sit side by side and can both be blocked.
+              let next = kind;
+              for (let i = 1; i < KIND_ORDER.length; i++) {
+                const candidate = KIND_ORDER[(at + dir * i + KIND_ORDER.length * i) % KIND_ORDER.length];
+                if (!kindBlocked[candidate]) {
+                  next = candidate;
+                  break;
+                }
               }
               setKind(next);
               const radios = e.currentTarget.querySelectorAll('[role="radio"]');
@@ -8489,6 +8525,7 @@ function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCan
               value="web"
               title="🌐 Web app"
               blurb="Record in this browser, or drive a real Chromium, Firefox or WebKit on the backend."
+              engine={engineOf.web.line}
               kind={kind}
               onPick={setKind}
             />
@@ -8500,6 +8537,7 @@ function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCan
                 "Test REST endpoints directly — method, headers, body, checks and extracted values. No UI steps required."
               }
               blocked={apiBlocked}
+              engine={engineOf.api.line}
               kind={kind}
               onPick={setKind}
             />
@@ -8507,15 +8545,29 @@ function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCan
               value="mobile"
               title="📱 Mobile app"
               blurb={
-                mobileBlocked ||
+                kindBlocked.mobile ||
                 "Record against a native Android or iOS app on a connected device or emulator, through Mobilewright. iOS needs a Mac."
               }
-              blocked={mobileBlocked}
+              blocked={kindBlocked.mobile}
+              engine={engineOf.mobile.line}
+              kind={kind}
+              onPick={setKind}
+            />
+            <KindRadio
+              value="load"
+              title="📈 Load test"
+              blurb={
+                kindBlocked.load ||
+                "Put URLs under load with virtual users, ramp-up and iterations, and get response times, error rates and throughput per URL."
+              }
+              blocked={kindBlocked.load}
+              engine={engineOf.load.line}
               kind={kind}
               onPick={setKind}
             />
           </div>
 
+          {!isLoad && (
           <div>
             <div style={REC.tagBarLabel}>HOW</div>
             <div role="radiogroup" aria-label="How to create the test" style={{ ...REC.pace, marginTop: 6 }}>
@@ -8537,6 +8589,7 @@ function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCan
               ))}
             </div>
           </div>
+          )}
 
 
           {kind === "mobile" && (
@@ -8756,13 +8809,21 @@ function NewTestDialog({ suitePath, projectUrl, mobileBlocked, apiBlocked, onCan
               onClick={start}
               title={
                 canStart
-                  ? "Open the recorder"
+                  ? isLoad
+                    ? "Open the load test form"
+                    : "Open the recorder"
                   : kind === "mobile"
                     ? "Choose a device and an app first"
                     : ""
               }
             >
-              <span style={S.recDotSm} /> Start recording
+              {isLoad ? (
+                "Set up load test"
+              ) : (
+                <>
+                  <span style={S.recDotSm} /> Start recording
+                </>
+              )}
             </button>
           </div>
           )}

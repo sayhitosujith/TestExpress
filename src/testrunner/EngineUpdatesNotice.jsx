@@ -28,8 +28,10 @@ export default function EngineUpdatesNotice() {
         fontSize: 13,
       }}
     >
-      <strong>{pending.length === 1 ? "Engine update available:" : "Engine updates available:"}</strong>
-      <span>{describeUpdates(pending)}.</span>
+      {/* Real spaces between the parts, not just the flex gap: the gap is
+          invisible to a screen reader, which would read "available:k6". */}
+      <strong>{pending.length === 1 ? "Engine update available:" : "Engine updates available:"}</strong>{" "}
+      <span>{describeUpdates(pending)}.</span>{" "}
       <span style={{ color: "var(--tr-dim)" }}>A Super Admin installs updates from Super Admin → Settings → Skills.</span>
     </div>
   );

@@ -228,6 +228,7 @@ function RunTags({ run }) {
     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
       {isLocal(run) ? tag("▷ Local", undefined, "Played in this browser") : tag("☁ Remote", undefined, "Played by Playwright on the backend")}
       {run.browsers.filter((b) => b !== LOCAL).map((b) => tag(engineName(b), "var(--tr-info)"))}
+      {run.engines.map((e) => tag(`⚙ ${e}`, undefined, "The Skills engine and version that ran it"))}
       {run.source && tag(run.source === "Scheduled" ? "⏲ Scheduled" : run.source, run.source === "Scheduled" ? "var(--tr-warn)" : undefined)}
       {run.healed > 0 && tag(`✦ Healed ${run.healed}`, "var(--tr-nav)", "Locators repaired during this run")}
     </div>

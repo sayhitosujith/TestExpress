@@ -171,8 +171,10 @@ function useEngineUpdate() {
 function EngineRow({ engine: e, update, onUpdate }) {
   const u = e.update;
   const job = update.job && update.job.id === e.id ? update.job : null;
+  // A named group, so assistive tech (and tests) can tell which engine an
+  // Update button or progress line belongs to.
   return (
-    <div>
+    <div role="group" aria-label={e.name}>
       <GroupRow name={<><EngineLogo id={e.id} />{e.name}</>} hint={engineHint(e)}>
         {e.version ? <span className={value}>v{e.version}</span> : <Pill ok={false}>Not installed</Pill>}
       </GroupRow>

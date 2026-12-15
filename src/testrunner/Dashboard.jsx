@@ -6,6 +6,7 @@ import {
   verdictStats,
 } from "./dashboardStats";
 import { card, cardTitle, fmtDuration, linkBtn, muted, pct } from "./viewKit";
+import { executionEngines } from "./engines";
 
 /**
  * The Test Runner's landing view: the workspace at a glance before you pick a
@@ -395,7 +396,7 @@ function RecentExecutions({ rows, now, onViewAll }) {
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
               <tr>
-                {["Run", "Passed", "Failed", "Skipped", "Total", "Pass rate", "Duration", "When", "Source", "Status"].map((h) => (
+                {["Run", "Passed", "Failed", "Skipped", "Total", "Pass rate", "Duration", "When", "Engine", "Source", "Status"].map((h) => (
                   <th key={h} style={th}>{h}</th>
                 ))}
               </tr>
@@ -413,6 +414,7 @@ function RecentExecutions({ rows, now, onViewAll }) {
                     <td style={td}>{pct(r.passed, r.passed + r.failed)}%</td>
                     <td style={td}>{fmtDuration(r.durationMs)}</td>
                     <td style={td} title={new Date(r.startedAt).toLocaleString()}>{fmtAgo(r.startedAt, now)}</td>
+                    <td style={td}>{executionEngines(r)}</td>
                     <td style={td}>{r.source}</td>
                     <td style={{ ...td, color: st.color, fontWeight: 700 }}>{st.label}</td>
                   </tr>

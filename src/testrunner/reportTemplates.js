@@ -9,6 +9,7 @@
 // screen it summarises.
 import { coverage, defectsOf, lifecycleStats, recentExecutions, suitePassRates, verdictStats } from "./dashboardStats";
 import { ago, fmtDuration, pct } from "./viewKit";
+import { executionEngines } from "./engines";
 
 const rate = (r) => (r == null ? "—" : `${Math.round(r * 100)}%`);
 const when = (ts) => (ts ? new Date(ts).toLocaleString() : "—");
@@ -135,12 +136,14 @@ export const REPORT_TEMPLATES = [
           { key: "source", label: "Source" },
           { key: "started", label: "Started" },
           { key: "duration", label: "Duration" },
+          { key: "engine", label: "Engine" },
           { key: "passed", label: "Passed" },
           { key: "failed", label: "Failed" },
           { key: "status", label: "Status" },
         ],
         rows: recentExecutions(runs, tests, null, 50).map((e) => ({
           ...e,
+          engine: executionEngines(e),
           started: when(e.startedAt),
           duration: fmtDuration(e.durationMs),
         })),

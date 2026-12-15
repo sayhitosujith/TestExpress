@@ -1,5 +1,6 @@
 import { automationOf } from "./testCases";
 import { currentResults } from "./planModel";
+import { runEngineLabel } from "./engines";
 // The figures the Test Runner dashboard shows, derived from the recorded tests
 // and their run history.
 //
@@ -285,9 +286,12 @@ export function planProgress(plan, tests, cases, runs, tagsOf) {
  * @returns {{id: string, label: string, source: string, startedAt: number,
  *   durationMs: number, passed: number, failed: number, skipped: number,
  *   total: number, status: "running"|"failed"|"stopped"|"passed",
- *   testIds: string[], browsers: string[], healed: number}[]} newest first.
- *   `testIds` are the tests that reported; `browsers` the engines they ran on
- *   ("" for in-page); `healed` the locators repaired along the way.
+ *   testIds: string[], browsers: string[], engines: string[], healed: number}[]}
+ *   newest first. `testIds` are the tests that reported; `browsers` the
+ *   browsers they ran in ("" for in-page); `engines` the Skills engines and
+ *   versions that drove them, e.g. "Playwright 1.66.0" (none for in-page runs,
+ *   or runs saved before engines were recorded); `healed` the locators
+ *   repaired along the way.
  */
 export function recentExecutions(runs, tests, activeBatchId, limit = 5) {
   const nameOf = new Map((tests || []).map((t) => [t.id, t.name]));
@@ -310,6 +314,7 @@ export function recentExecutions(runs, tests, activeBatchId, limit = 5) {
           failed: 0,
           testIds: [],
           browsers: [],
+          engines: [],
           healed: 0,
         };
       row.startedAt = Math.min(row.startedAt, r.startedAt || 0);
@@ -319,6 +324,8 @@ export function recentExecutions(runs, tests, activeBatchId, limit = 5) {
       row.testIds.push(testId);
       const engine = r.browser || "";
       if (!row.browsers.includes(engine)) row.browsers.push(engine);
+      const driver = runEngineLabel(r);
+      if (driver && !row.engines.includes(driver)) row.engines.push(driver);
       row.healed += r.healed || 0;
       rows.set(key, row);
     }),
