@@ -556,6 +556,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <style>{RESPONSIVE_CSS}</style>
       {/* Header: title, counts, actions. */}
       <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <div>
@@ -642,9 +643,9 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
         </div>
       )}
 
-      <div style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
+      <div className="tc-layout" style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
         {/* Folders. */}
-        <nav aria-label="Folders" style={{ ...card, padding: 8, width: 230, flexShrink: 0 }}>
+        <nav aria-label="Folders" className="tc-folders" style={{ ...card, padding: 8, width: 230, flexShrink: 0 }}>
           <div style={{ display: "flex", alignItems: "center", padding: "6px 8px" }}>
             <span style={{ ...muted, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.4, flex: 1 }}>Folders</span>
             {folders.length > 0 && (
@@ -800,8 +801,8 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
               No test cases yet. Create one with <b>New Test Case</b>, import a CSV, or use <b>Import / Export → Add cases for recorded tests</b>.
             </EmptyNote>
           ) : (
-            <div style={{ ...card, padding: 0, overflowX: "auto" }}>
-              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <div className="tc-tablecard" style={{ ...card, padding: 0, overflowX: "auto" }}>
+              <table className="tc-table" style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead>
                   <tr>
                     <th style={{ ...th, width: 28 }}>
@@ -813,7 +814,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                       />
                     </th>
                     {["Test case", "Priority", "Type", "Status", "Automation", "Review", "Executions", ""].map((h) => (
-                      <th key={h} style={th}>
+                      <th key={h} style={th} className={COLUMN_CLASS[h]}>
                         {h}
                       </th>
                     ))}
@@ -826,10 +827,10 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                     const pill = (list, v) => <Pill color={optionOf(list, v).color}>{optionOf(list, v).label}</Pill>;
                     return (
                       <tr key={c.id} style={selected.has(c.id) ? { background: "var(--tr-accent-bg)" } : undefined}>
-                        <td style={td}>
+                        <td style={td} className="tc-check">
                           <input type="checkbox" aria-label={`Select ${c.key}`} checked={selected.has(c.id)} onChange={() => toggle(c.id)} />
                         </td>
-                        <td style={{ ...td, minWidth: 340 }}>
+                        <td style={{ ...td, minWidth: 340 }} className="tc-title">
                           <button type="button" onClick={() => setDialog({ id: c.id, mode: "view" })} style={titleBtn}>
                             {c.title}
                           </button>
@@ -839,6 +840,13 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                             {plural(c.steps.length, "step")}
                             {c.assignee && ` · ${personName(c.assignee)}`}
                           </div>
+                          {/* The four columns that fold away on a narrower table, shown here instead. */}
+                          <div className="tc-inline-meta">
+                            {pill(PRIORITIES, c.priority)}
+                            {pill(TYPES, c.type)}
+                            {pill(STATUSES, c.status)}
+                            {pill(REVIEWS, c.review)}
+                          </div>
                           <PipelineStrip
                             stages={stagesOf(c, testOf(c), history, stageBusy[c.id] || null)}
                             onStage={onStage(c)}
@@ -847,14 +855,14 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                             disabled={runBusy}
                           />
                         </td>
-                        <td style={td}>{pill(PRIORITIES, c.priority)}</td>
-                        <td style={td}>{pill(TYPES, c.type)}</td>
-                        <td style={td}>{pill(STATUSES, c.status)}</td>
-                        <td style={td}>
+                        <td style={td} className="tc-meta">{pill(PRIORITIES, c.priority)}</td>
+                        <td style={td} className="tc-meta">{pill(TYPES, c.type)}</td>
+                        <td style={td} className="tc-meta">{pill(STATUSES, c.status)}</td>
+                        <td style={td} className="tc-auto">
                           <Pill color={automation.color}>{automation.label}</Pill>
                         </td>
-                        <td style={td}>{pill(REVIEWS, c.review)}</td>
-                        <td style={{ ...td, whiteSpace: "nowrap" }}>
+                        <td style={td} className="tc-meta">{pill(REVIEWS, c.review)}</td>
+                        <td style={{ ...td, whiteSpace: "nowrap" }} className="tc-exec">
                           {history.length ? (
                             <button
                               type="button"
@@ -869,8 +877,8 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                             <span style={{ ...muted, fontStyle: "italic" }}>No runs</span>
                           )}
                         </td>
-                        <td style={{ ...td, whiteSpace: "nowrap" }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+                        <td style={{ ...td, whiteSpace: "nowrap" }} className="tc-actions">
+                          <div style={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap", rowGap: 16 }}>
                           <button type="button" style={iconBtn} title="View" aria-label={`View ${c.key}`} onClick={() => setDialog({ id: c.id, mode: "view" })}>
                             <FiEye size={15} aria-hidden="true" />
                           </button>
@@ -1049,6 +1057,42 @@ const betaFloat = { position: "relative", display: "inline-flex", marginLeft: 6 
 const betaOver = { position: "absolute", bottom: "100%", left: "50%", transform: "translateX(-50%)", marginBottom: 2 };
 // Run in a fixed green, like the Automated pill: --tr-pass follows the theme colour.
 const runBtn = { ...button, padding: "2px 9px", fontSize: 11.5, fontWeight: 700, color: "#16a34a", borderColor: "color-mix(in srgb, #16a34a 45%, transparent)", whiteSpace: "nowrap" };
+// Columns by header, for the stylesheet below.
+const COLUMN_CLASS = { Priority: "tc-meta", Type: "tc-meta", Status: "tc-meta", Review: "tc-meta", Automation: "tc-auto", Executions: "tc-exec", "": "tc-actions" };
+
+// The layout adapts to the width the table actually gets, not the window's:
+// the app's sidebar takes a varying share, so a viewport breakpoint would fire
+// at the wrong point. Container queries measure the card itself.
+//  - Below 1250px the four descriptive columns fold into pills under the
+//    title, so the row's actions are never scrolled out of sight.
+//  - Below 720px each case is a stacked card: title, then status, runs and
+//    actions on one wrapping line.
+// !important only where an inline style has to give way.
+const RESPONSIVE_CSS = `
+  .tc-tablecard { container: tctable / inline-size; }
+  .tc-inline-meta { display: none; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  @container tctable (max-width: 1249px) {
+    .tc-table .tc-meta { display: none; }
+    .tc-inline-meta { display: flex; }
+    .tc-table .tc-title { min-width: 260px !important; }
+  }
+  @container tctable (max-width: 719px) {
+    .tc-table thead { display: none; }
+    .tc-table, .tc-table tbody { display: block; }
+    .tc-table tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; position: relative;
+                   padding: 10px 12px 10px 40px; border-bottom: 1px solid var(--tr-border); }
+    .tc-table td { display: block; border: 0 !important; padding: 0 !important; }
+    .tc-table .tc-check { position: absolute; left: 12px; top: 12px; }
+    .tc-table .tc-title { flex: 1 1 100%; min-width: 0 !important; }
+    .tc-table .tc-actions { margin-left: auto; }
+  }
+  /* A full-width folder list once it no longer sits beside the table. */
+  .tc-layout { container: tclayout / inline-size; }
+  @container tclayout (max-width: 860px) {
+    .tc-folders { width: 100% !important; }
+  }
+`;
+
 const reportBtn = { ...runBtn, marginLeft: 6, display: "inline-flex", alignItems: "center", gap: 4, color: "var(--tr-accent)", borderColor: "var(--tr-accent-line)" };
 const recordBtn = { ...runBtn, color: "var(--tr-rec)", borderColor: "color-mix(in srgb, var(--tr-rec) 45%, transparent)" };
 
