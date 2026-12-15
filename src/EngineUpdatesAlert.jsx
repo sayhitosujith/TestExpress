@@ -18,7 +18,7 @@ export default function EngineUpdatesAlert({ onReview }) {
   const pending = (engines.data || []).filter((e) => e.update);
   if (!pending.length) return null;
 
-  const installed = (e) => job.data && job.data.id === e.id && job.data.state === "done";
+  const installed = (e) => job.data && job.data.id === e.id && job.data.state === "done" && job.data.restartRequired;
   const waitingRestart = pending.filter(installed);
   const available = pending.filter((e) => !installed(e));
 

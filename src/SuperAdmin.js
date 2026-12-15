@@ -1184,7 +1184,7 @@ function UserSettingsModal({
       id: "skills",
       label: "Skills",
       Glyph: BeakerIcon,
-      description: "The automation engines that drive browsers and devices, and the versions installed on the server.",
+      description: "The engines that run your tests in browsers, on devices and under load, and the versions installed on the server.",
       body: <SkillsTab />,
     },
     {

@@ -118,6 +118,7 @@ import { jiraFiles, singleRunReport } from "./testrunner/jiraArtifacts";
 import PerformanceModal from "./testrunner/PerformanceModal";
 import Dashboard from "./testrunner/Dashboard.jsx";
 import EngineUpdatesNotice from "./testrunner/EngineUpdatesNotice.jsx";
+import EngineLogo from "./EngineLogo";
 import SideNav from "./testrunner/SideNav.jsx";
 import TestCasesView from "./testrunner/TestCasesView.jsx";
 import TestPlansView from "./testrunner/TestPlansView.jsx";
@@ -10744,7 +10745,7 @@ function EngineRow({ engine: e }) {
   const u = e.update;
   return (
     <SettingRow
-      name={e.name}
+      name={<><EngineLogo id={e.id} />{e.name}</>}
       hint={
         <>
           {engineHint(e)}
@@ -12075,7 +12076,7 @@ function UserSettingsModal({
       id: "skills",
       label: "Skills",
       Glyph: BeakerIcon,
-      description: "The automation engines that drive browsers and devices, and the versions installed on the server.",
+      description: "The engines that run your tests in browsers, on devices and under load, and the versions installed on the server.",
       body: <EnginesPanel />,
     },
     {

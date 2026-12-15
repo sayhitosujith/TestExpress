@@ -31,7 +31,15 @@ const { parseCsv } = require('./loadPlan');
 // ---- discovery --------------------------------------------------------
 
 /**
- * Locate a k6 binary: K6_PATH, then the usual install locations, then PATH.
+ * Where Settings → Skills installs k6 (testrunner/k6Install.js): a folder the
+ * backend owns, so updating needs no admin rights and leaves any system-wide
+ * k6 alone.
+ */
+const MANAGED_K6 = path.join(__dirname, '..', '.engines', 'k6', process.platform === 'win32' ? 'k6.exe' : 'k6');
+
+/**
+ * Locate a k6 binary: K6_PATH, then the copy Skills installed, then the usual
+ * install locations, then PATH.
  *
  * k6 is one static Go binary with no runtime to find, so a path that exists
  * is a path that runs.
@@ -41,6 +49,7 @@ const { parseCsv } = require('./loadPlan');
 function findK6() {
   const candidates = [
     process.env.K6_PATH,
+    MANAGED_K6,
     '/usr/local/bin/k6',
     '/usr/bin/k6',
     'C:\\Program Files\\k6\\k6.exe',
@@ -251,4 +260,4 @@ async function run({ pre, dir, plan, timeoutMs, onLog, onSpawn }) {
   return { ...ended, summary: readSummary(dir, plan), reportDir: reported ? reportDir : null };
 }
 
-module.exports = { label: 'k6', preflight, run, readSummary };
+module.exports = { label: 'k6', preflight, run, readSummary, findK6, MANAGED_K6 };

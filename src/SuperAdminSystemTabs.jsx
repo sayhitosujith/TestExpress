@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import EngineLogo from "./EngineLogo";
 import { closeBrowserSession, getEngineUpdate, getEngines, getLlmInfo, listBrowserSessions, startEngineUpdate } from "./api/runnerInfo";
 import { DEPLOY_PARTS, ageLabel, deployStatus, engineHint, loadConnectors, useDeployments, useLoaded } from "./settingsFeeds";
 import { browserLabel } from "./trRemote";
@@ -104,6 +105,15 @@ export function SkillsTab() {
   const info = useLoaded(getEngines);
   const update = useEngineUpdate();
   const [confirming, setConfirming] = useState(null);
+  // An engine that needs no restart (k6) is in use as soon as it is installed,
+  // so reload the list then: the row shows the new version and its update
+  // panel goes. Keyed on finishedAt so it fires once per install.
+  const liveAt = update.job && update.job.state === "done" && !update.job.restartRequired ? update.job.finishedAt : null;
+  useEffect(() => {
+    if (liveAt) info.reload();
+    // info.reload is a new function every render; liveAt is the trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveAt]);
   return (
     feedState(info) || (
       <>
@@ -155,7 +165,7 @@ function useEngineUpdate() {
 
 /**
  * One engine and its installed version. When the backend reports a newer
- * release (it only does for a Super Admin), its advice follows, ending in an
+ * release (in full only for a Super Admin), its advice follows, ending in an
  * Update button that asks for approval and then installs it on the backend.
  */
 function EngineRow({ engine: e, update, onUpdate }) {
@@ -163,7 +173,7 @@ function EngineRow({ engine: e, update, onUpdate }) {
   const job = update.job && update.job.id === e.id ? update.job : null;
   return (
     <div>
-      <GroupRow name={e.name} hint={engineHint(e)}>
+      <GroupRow name={<><EngineLogo id={e.id} />{e.name}</>} hint={engineHint(e)}>
         {e.version ? <span className={value}>v{e.version}</span> : <Pill ok={false}>Not installed</Pill>}
       </GroupRow>
       {u && (
@@ -196,6 +206,13 @@ function UpdateAction({ engine: e, job, busy, onUpdate }) {
     return (
       <span role="status" className="min-w-0 truncate text-xs font-semibold text-gray-600 dark:text-gray-300" title={last}>
         Installing {job.version}… <span className="font-normal text-gray-500">{last}</span>
+      </span>
+    );
+  }
+  if (job && job.state === "done" && !job.restartRequired) {
+    return (
+      <span role="status" className="text-xs text-gray-600 dark:text-gray-300">
+        Installed {job.version}. In use from the next run.
       </span>
     );
   }
@@ -261,20 +278,16 @@ function ConfirmUpdate({ engine: e, onCancel, onApprove }) {
         </div>
         <div className="space-y-1">
           <p className="text-xs font-semibold text-gray-700 dark:text-gray-200">This runs on the backend:</p>
-          {u.commands.map((c) => (
+          {u.steps.map((c) => (
             <code key={c} className={"block rounded bg-gray-100 px-2 py-1 dark:bg-gray-900 " + value}>
-              $ {c}
+              {c}
             </code>
           ))}
         </div>
         <ul className="list-disc space-y-1 pl-5 text-xs text-gray-600 dark:text-gray-300">
-          <li>
-            Takes a few minutes
-            {e.id === "playwright" ? ", because Playwright also downloads new Chromium, Firefox and WebKit builds" : ""}.
-          </li>
-          <li>Tests already running keep the current version. Restart the backend afterwards to start using {u.latest}.</li>
-          <li>src/Backend/package.json and package-lock.json change; commit them so the repository matches.</li>
-          <li>{u.deploy}</li>
+          {[...u.effects, u.deploy].map((line) => (
+            <li key={line}>{line}</li>
+          ))}
         </ul>
         <div className="flex items-center justify-between gap-3 pt-1">
           <a href={u.notes} target="_blank" rel="noreferrer" className="text-xs font-semibold text-green-600 hover:underline dark:text-green-400">

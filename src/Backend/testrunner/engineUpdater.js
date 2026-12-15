@@ -1,13 +1,14 @@
 // Applies an engine update a Super Admin approved in Settings → Skills: runs
-// npm (and, for Playwright, the browser download) in the backend folder and
-// reports progress. One update at a time, because two npm installs in the same
-// folder corrupt each other's node_modules.
+// npm (and, for Playwright, the browser download) in the backend folder, or
+// the engine's own installer (k6), and reports progress. One update at a
+// time, because two npm installs in the same folder corrupt each other's
+// node_modules.
 //
-// The running process keeps the modules it loaded at start, so a finished
-// update only takes effect after the backend restarts; the status says so.
+// An npm package only takes effect after the backend restarts, because the
+// running process keeps the modules it loaded; the plan says whether a
+// restart is due, and the status passes that on.
 const path = require('path');
 const { spawn } = require('child_process');
-const { installedVersion } = require('./engineVersions');
 
 const BACKEND_DIR = path.join(__dirname, '..');
 const STEP_TIMEOUT_MS = 15 * 60 * 1000;
@@ -63,14 +64,15 @@ function startUpdate(plan, by) {
   if (job.state === 'running') {
     throw Object.assign(new Error(`${job.name} ${job.version} is still being installed. Wait for it to finish.`), { status: 409 });
   }
-  job = { state: 'running', id: plan.id, engine: plan.pkg, name: plan.name, version: plan.version, by, startedAt: Date.now(), log: [] };
+  job = { state: 'running', id: plan.id, name: plan.name, version: plan.version, by, startedAt: Date.now(), log: [] };
   const current = job;
   (async () => {
     try {
-      for (const step of plan.steps) await runStep(step);
-      const onDisk = installedVersion(plan.pkg);
-      if (onDisk !== plan.version) throw new Error(`npm finished, but ${plan.pkg} on disk is ${onDisk || 'missing'}, not ${plan.version}`);
-      Object.assign(current, { state: 'done', restartRequired: true, finishedAt: Date.now() });
+      if (plan.argv) for (const step of plan.argv) await runStep(step);
+      else await plan.install(plan.version, (line) => current.log.push(line));
+      const onDisk = plan.onDisk();
+      if (onDisk !== plan.version) throw new Error(`the install finished, but ${plan.name} is now ${onDisk || 'missing'}, not ${plan.version}`);
+      Object.assign(current, { state: 'done', restartRequired: plan.restartRequired, finishedAt: Date.now() });
     } catch (err) {
       current.log.push(`✖ ${err.message}`);
       Object.assign(current, { state: 'failed', error: err.message, finishedAt: Date.now() });

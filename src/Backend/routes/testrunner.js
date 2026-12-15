@@ -519,12 +519,12 @@ router.get('/engines/update', authenticate, superAdminOnly, (req, res) => {
 /**
  * POST /api/testrunner/engines/:id/update {version}: installs the engine's
  * newest release on this backend, after a Super Admin approved it. `version`
- * is what they were shown; if npm has moved on since, they are asked to look
+ * is what they were shown; if a newer release has come out since, they are asked to look
  * again rather than given something they did not approve.
  */
 router.post('/engines/:id/update', authenticate, superAdminOnly, async (req, res) => {
-  // Render rebuilds the backend from the repository on every deploy, so a
-  // package installed into the running container is gone at the next one.
+  // Render rebuilds the backend from the repository on every deploy, so an
+  // engine installed into the running container is gone at the next one.
   if (process.env.RENDER) {
     return res.status(409).json({
       error: 'This backend runs on Render, where installs are lost on the next deploy. Update the version in the repository instead (see the Deployed backend note).',
@@ -536,7 +536,7 @@ router.post('/engines/:id/update', authenticate, superAdminOnly, async (req, res
     return res.status(409).json({ error: `The newest release is now ${plan.version}, not ${req.body?.version}. Reopen Skills and approve that one.` });
   }
   try {
-    console.log(`[engines] ${req.account.email} approved ${plan.pkg} ${plan.version}`);
+    console.log(`[engines] ${req.account.email} approved ${plan.name} ${plan.version}`);
     res.status(202).json(startUpdate(plan, req.account.email));
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });

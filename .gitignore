@@ -39,6 +39,9 @@ yarn-error.log*
 src/Backend/actions.db
 src/Backend/actions.db-*
 
+# Engines installed from Settings → Skills (k6): per machine, like node_modules
+src/Backend/.engines/
+
 # Test-run output. These are produced by the app (Export / Extent Report) and
 # regenerate on every run, so committing them only ever yields merge noise.
 src/assets/testexpress-report-*.html
