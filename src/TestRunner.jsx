@@ -12904,6 +12904,7 @@ function CicdModal({ testData, tests, suite, parallel, onClose }) {
       trigger: ids(TRIGGERS).has(s.trigger) ? s.trigger : "push",
       tag: typeof s.tag === "string" ? s.tag : "",
       branch: typeof s.branch === "string" && s.branch.trim() ? s.branch : "main",
+      headed: s.headed === true,
     };
   }, []);
   const [provider, setProvider] = useState(saved.provider);
@@ -12911,11 +12912,12 @@ function CicdModal({ testData, tests, suite, parallel, onClose }) {
   const [trigger, setTrigger] = useState(saved.trigger);
   const [tag, setTag] = useState(saved.tag);
   const [branch, setBranch] = useState(saved.branch);
+  const [headed, setHeaded] = useState(saved.headed);
   const [tab, setTab] = useState("pipeline"); // pipeline | schedule
   // Saved as they change, so Done, ✕, Escape and a click outside all keep them.
   useEffect(() => {
-    persistPipelineSettings({ provider, browsers, trigger, tag, branch });
-  }, [provider, browsers, trigger, tag, branch]);
+    persistPipelineSettings({ provider, browsers, trigger, tag, branch, headed });
+  }, [provider, browsers, trigger, tag, branch, headed]);
 
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
@@ -12941,8 +12943,8 @@ function CicdModal({ testData, tests, suite, parallel, onClose }) {
   }, [tag, knownTags]);
 
   const generated = useMemo(
-    () => toPipeline(provider, { browsers, trigger, tag, branch, set: liveSet, parallel }),
-    [provider, browsers, trigger, tag, branch, liveSet, parallel],
+    () => toPipeline(provider, { browsers, trigger, tag, branch, set: liveSet, parallel, headed }),
+    [provider, browsers, trigger, tag, branch, liveSet, parallel, headed],
   );
 
   const secrets = useMemo(() => secretEnv(liveSet), [liveSet]);
@@ -13078,6 +13080,20 @@ function CicdModal({ testData, tests, suite, parallel, onClose }) {
                       </option>
                     ))}
                   </select>,
+                )}
+                {field(
+                  "Mode",
+                  headed
+                    ? "Browsers open a window, on a virtual screen (xvfb) since CI has none. Slower."
+                    : "Browsers run without a window. Faster; what CI normally uses.",
+                  seg(
+                    [
+                      { id: "headless", label: "Headless", hint: "Run without a browser window" },
+                      { id: "headed", label: "Headed", hint: "Run with a browser window, on a virtual screen" },
+                    ],
+                    headed ? "headed" : "headless",
+                    (id) => setHeaded(id === "headed"),
+                  ),
                 )}
                 {secrets.length > 0 &&
                   field(

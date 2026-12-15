@@ -134,7 +134,23 @@ const grepArg = (tag) => {
 // count as one of the differences to rule out.
 const workersArg = (parallel) => (parallel ? ' --workers=100%' : ' --workers=1');
 
+// The test command, one helper for all four providers like the arguments above.
+//
+// Headed needs a display and no CI runner has one, so the command runs under
+// xvfb-run, which gives the browser a virtual screen. Without it a headed run
+// fails at browser launch with "Missing X server". xvfb is already there on
+// every provider: `playwright install --with-deps` installs it on the hosted
+// Ubuntu runners, and the official Playwright image used for GitLab and
+// Jenkins ships it.
+const testCmd = (project, opts) =>
+  `${opts.headed ? 'xvfb-run --auto-servernum ' : ''}npx playwright test --project=${project}` +
+  `${grepArg(opts.tag)}${workersArg(opts.parallel)}${opts.headed ? ' --headed' : ''}`;
+
 // ---- GitHub Actions -------------------------------------------------------
+
+// GitHub's own expression syntax, meant to reach the YAML exactly as written.
+// eslint-disable-next-line no-template-curly-in-string
+const GH_MATRIX_PROJECT = '${{ matrix.project }}';
 
 function github(opts) {
   const browsers = opts.browsers;
@@ -193,7 +209,7 @@ jobs:
       # alone will not start without the system libraries it links against.
       - run: npx playwright install --with-deps \${{ matrix.project }}
 
-      - run: npx playwright test --project=\${{ matrix.project }}${grepArg(opts.tag)}${workersArg(opts.parallel)}
+      - run: ${testCmd(GH_MATRIX_PROJECT, opts)}
         env:
 ${env}
 
@@ -245,7 +261,7 @@ e2e:
       - PROJECT: ${listOf(opts.browsers)}
 ${rules}  script:
     - npm ci
-    - npx playwright test --project=$PROJECT${grepArg(opts.tag)}${workersArg(opts.parallel)}
+    - ${testCmd('$PROJECT', opts)}
   artifacts:
     # on_failure would be wrong: a flaky pass is worth a trace too, and the
     # trace is deleted with the runner the moment the job ends.
@@ -303,7 +319,7 @@ steps:
   - script: npx playwright install --with-deps $(project)
     displayName: Browsers
 
-  - script: npx playwright test --project=$(project)${grepArg(opts.tag)}${workersArg(opts.parallel)}
+  - script: ${testCmd('$(project)', opts)}
     displayName: Test $(project)${env}
 
   # condition: always() — the report matters most on the run that failed.
@@ -362,7 +378,7 @@ ${triggers}
 ${opts.browsers
   .map(
     (b) => `    stage('Test — ${b}') {
-      steps { sh 'npx playwright test --project=${b}${grepArg(opts.tag)}${workersArg(opts.parallel)}' }
+      steps { sh '${testCmd(b, opts)}' }
     }`,
   )
   .join('\n')}
@@ -385,10 +401,11 @@ const EMIT = { github, gitlab, azure, jenkins };
  * The pipeline file for one provider.
  *
  * @param {string} providerId one of PROVIDERS
- * @param {object} opts `{ browsers, trigger, tag, branch, set, parallel }` —
+ * @param {object} opts `{ browsers, trigger, tag, branch, set, parallel, headed }` —
  *   `set` is the test data set the suite runs against, read only for which of
  *   its values are secret and therefore have to arrive from the CI secret
- *   store; `parallel` is whether the job uses every core or one worker.
+ *   store; `parallel` is whether the job uses every core or one worker;
+ *   `headed` runs the browsers with a (virtual) window instead of headless.
  * @returns {{file: string, lang: string, source: string}}
  */
 function toPipeline(providerId, opts) {
@@ -405,6 +422,8 @@ function toPipeline(providerId, opts) {
     // says nothing gets the faster of the two, and the slow one is a choice
     // somebody made rather than one they inherited.
     parallel: !opts || opts.parallel !== false,
+    // Off unless asked for: headless is faster and is what CI normally runs.
+    headed: !!(opts && opts.headed),
   };
   return {
     file: provider.file,
