@@ -36,10 +36,11 @@ const stepsOf = (run) => (run.steps ? run.steps : (run.iterations || []).flatMap
 /**
  * The data ./reportDoc's toReportHtml takes, for one test and one run.
  *
- * @param {{test: object, run: object, suite?: string, browserName?: string}} input
+ * @param {{test: object, run: object, suite?: string, browserName?: string, shot?: object|null}} input
+ *   `shot` is the failed step's capture (see ./reportShot), when the caller has read it.
  * @returns {object}
  */
-function singleRunReport({ test, run, suite, browserName }) {
+function singleRunReport({ test, run, suite, browserName, shot = null }) {
   const passed = run.status !== 'failed';
   return {
     generatedAt: Date.now(),
@@ -60,7 +61,7 @@ function singleRunReport({ test, run, suite, browserName }) {
           ? run.iterations.map((it) => ({ label: it.label || null, status: it.status, steps: (it.steps || []).map(plainStep) }))
           : null,
         shotIteration: run.iterations ? run.shotIteration || 0 : null,
-        shot: null,
+        shot,
         history: [{ status: run.status, startedAt: run.startedAt, durationMs: run.durationMs }],
       },
     ],

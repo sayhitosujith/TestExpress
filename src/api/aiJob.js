@@ -48,10 +48,12 @@ export async function postAiJob(path, body) {
       // eslint-disable-next-line no-await-in-loop
       r = await axios.get(`${API_BASE}/api/testrunner/jobs/${jobId}`, { timeout: 30000 });
     } catch (err) {
-      // A dropped poll is not a failed job: the work is still running on the
-      // server, so try again on the next tick. An actual answer (404 for a
-      // job lost to a restart, 401) is final.
-      if (!err.response) continue;
+      // A failed poll is not a failed job: the work is still running on the
+      // server, so try again on the next tick. That covers no answer at all,
+      // 5xx (a database blip in the sign-in check, the proxy during a deploy)
+      // and 429. Any other answer (404 for a job lost to a restart, 401) is final.
+      const status = err.response && err.response.status;
+      if (!status || status >= 500 || status === 429) continue;
       throw err;
     }
     if (!r.data || !r.data.done) continue;

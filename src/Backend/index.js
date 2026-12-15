@@ -24,6 +24,7 @@ require('dotenv').config({ path: require('path').join(__dirname, '.env') });
 const fs = require('fs');
 const path = require('path');
 const sessions = require('./sessions');
+const { UNSENT_CODES } = require('./pgPool');
 
 const usersRouter = require('./routes/users');
 const authRouter = require('./routes/auth');
@@ -236,6 +237,13 @@ app.use((err, req, res, next) => {
   // Express's handler is the only thing that can still close the connection.
   if (res.headersSent) {
     next(err);
+    return;
+  }
+  // A database the server cannot reach is a temporary outage, not a fault in
+  // the request: 503 tells the client to try again (the AI-job poller does),
+  // and the raw "getaddrinfo ENOTFOUND <host>" meant nothing to the user.
+  if (UNSENT_CODES.has(err.code)) {
+    res.status(503).json({ error: `The database could not be reached just now (${err.code}). Try again in a moment.` });
     return;
   }
   res.status(err.status || 500).json({ error: err.message || 'Server error' });

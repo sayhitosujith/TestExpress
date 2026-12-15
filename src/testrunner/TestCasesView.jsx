@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FiEdit2, FiEye, FiTrash2 } from "react-icons/fi";
+import { FiEdit2, FiEye, FiFileText, FiTrash2 } from "react-icons/fi";
 import { startPageOf } from "../api/storyTest";
 import AutomateDialog from "./AutomateDialog";
 import HealDialog from "./HealDialog";
@@ -38,6 +38,9 @@ import {
   stampStepChanges,
 } from "./testCases";
 import { getPeople } from "../api/corporate";
+import { singleRunReport } from "./jiraArtifacts";
+import { toReportHtml } from "./reportDoc";
+import { failedRunShot } from "./reportShot";
 import { CASES_KEY, loadCases, persistCases } from "./store";
 import { EmptyNote, Pill, Verdict, button, card, input, muted, plural, primaryButton, td, th } from "./viewKit";
 
@@ -257,6 +260,28 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
     onRecord(test, (saved) => linkCase(c, saved, `Recorded ${saved.name} and linked it to ${c.key}`));
   };
   const busyTitle = "Another run or a recording is in progress. Wait for it to finish.";
+  // The latest run's report, in a new tab: the same document the Jira pull
+  // request attaches, plus the failed step's screenshot. From the tab it can be
+  // saved or printed to PDF.
+  //
+  // The tab is opened before the screenshot is read: the read is async, and a
+  // window opened after an await is no longer the click's, so pop-up blockers
+  // stop it.
+  const openReport = async (c, run) => {
+    const test = testOf(c);
+    if (!test || !run) return;
+    const tab = window.open("", "_blank");
+    if (!tab) return;
+    tab.opener = null;
+    tab.document.title = "Preparing the report…";
+    const steps = run.iterations ? (run.iterations[run.shotIteration || 0] || {}).steps : run.steps;
+    const shot = await failedRunShot(run, steps).catch(() => null);
+    const html = toReportHtml(singleRunReport({ test, run, suite: c.folderId ? folderName(c.folderId) : "", browserName: run.browser, shot }));
+    const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    tab.location.href = url;
+    // Long enough for the tab to load it; the page keeps its own copy after.
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
 
   // ---- AI pipeline: Plan → Generate → Execute → Heal ----
   /** Runs one stage with the case's chip showing busy; answers its result, or null after reporting why it failed. */
@@ -875,6 +900,18 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                               </button>
                             );
                           })()}
+                          {testOf(c) && (
+                            <button
+                              type="button"
+                              style={{ ...reportBtn, opacity: history.length ? 1 : 0.45, cursor: history.length ? "pointer" : "not-allowed" }}
+                              disabled={!history.length}
+                              title={history.length ? `Open the report of the latest run of ${c.key}` : "No runs yet: Run it first, then its report opens here."}
+                              aria-label={`Report for ${c.key}`}
+                              onClick={() => openReport(c, history[0])}
+                            >
+                              <FiFileText size={12} aria-hidden="true" /> Report
+                            </button>
+                          )}
                           {automation.value === "manual" && (
                             <span style={betaFloat}>
                               <span style={betaOver}>
@@ -1011,6 +1048,7 @@ const betaFloat = { position: "relative", display: "inline-flex", marginLeft: 6 
 const betaOver = { position: "absolute", bottom: "100%", left: "50%", transform: "translateX(-50%)", marginBottom: 2 };
 // Run in a fixed green, like the Automated pill: --tr-pass follows the theme colour.
 const runBtn = { ...button, padding: "2px 9px", fontSize: 11.5, fontWeight: 700, color: "#16a34a", borderColor: "color-mix(in srgb, #16a34a 45%, transparent)", whiteSpace: "nowrap" };
+const reportBtn = { ...runBtn, marginLeft: 6, display: "inline-flex", alignItems: "center", gap: 4, color: "var(--tr-accent)", borderColor: "var(--tr-accent-line)" };
 const recordBtn = { ...runBtn, color: "var(--tr-rec)", borderColor: "color-mix(in srgb, var(--tr-rec) 45%, transparent)" };
 
 const automateBtn = {

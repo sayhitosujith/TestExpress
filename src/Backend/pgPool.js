@@ -38,7 +38,39 @@ function createPool(url, label = 'db') {
     console.warn(`[${label}] idle client error:`, err.message);
   });
 
+  // A DNS lookup for the database host fails now and then (seen locally against
+  // Neon as getaddrinfo ENOTFOUND), and one such blip used to fail whatever
+  // request was running, now including every few-second poll of an AI job.
+  // Only the promise forms are wrapped: pg-pool's own query() calls connect()
+  // with a callback, which passes straight through.
+  pool.query = retryingUnsent(pool.query.bind(pool), label);
+  pool.connect = retryingUnsent(pool.connect.bind(pool), label);
+
   return pool;
 }
 
-module.exports = { createPool };
+// Raised before any connection exists, so the statement never reached the
+// server and running it again cannot apply it twice. ECONNRESET and timeouts
+// are left out on purpose: they can strike after a write was sent.
+const UNSENT_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED']);
+const RETRY_DELAYS_MS = [300, 1200];
+
+/** Wraps a pool method so a failure from UNSENT_CODES is tried again, twice. */
+function retryingUnsent(call, label) {
+  return async function retrying(...args) {
+    if (typeof args[args.length - 1] === 'function') return call(...args);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        return await call(...args);
+      } catch (err) {
+        if (!UNSENT_CODES.has(err.code) || attempt >= RETRY_DELAYS_MS.length) throw err;
+        console.warn(`[${label}] ${err.code}, retrying (${attempt + 1}/${RETRY_DELAYS_MS.length})`);
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
+      }
+    }
+  };
+}
+
+module.exports = { createPool, UNSENT_CODES };
