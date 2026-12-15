@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import AgentModal from "./AgentModal";
+import HealProgress from "./HealProgress";
 import { healTest } from "./caseAgents";
 import { applyHeal, environmentFailure } from "./casePipeline";
 import { button, muted, primaryButton } from "./viewKit";
@@ -48,7 +49,7 @@ export default function HealDialog({ test, failure, runFrom, describeStep, onApp
 
   const footer = (
     <>
-      <span style={{ ...muted, flex: 1 }}>{busy ? "Replaying up to the failed step and reading the page… (up to 2 minutes)" : notTheTest ? "Close this and press Run on the case." : "Accepting saves the change to the test. Run it again to confirm."}</span>
+      <span style={{ ...muted, flex: 1 }}>{busy ? "This can take up to 2 minutes." : notTheTest ? "Close this and press Run on the case." : "Accepting saves the change to the test. Run it again to confirm."}</span>
       <button type="button" style={button} onClick={onClose}>
         {fixable ? "Reject" : "Close"}
       </button>
@@ -73,7 +74,7 @@ export default function HealDialog({ test, failure, runFrom, describeStep, onApp
       )}
       {initial && initial.note && <div style={{ ...muted, color: "var(--tr-warn)" }}>{initial.note}</div>}
       {err && <div style={{ fontSize: 12.5, color: "var(--tr-rec)", fontWeight: 600 }}>{err}</div>}
-      {busy && <div style={muted}>Working…</div>}
+      {busy && <HealProgress />}
       {proposal && (
         <>
           <Box title={KIND_TEXT[proposal.kind]} tone={fixable ? "var(--tr-pass)" : "var(--tr-warn)"}>
