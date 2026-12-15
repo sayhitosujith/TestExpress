@@ -10,6 +10,7 @@
 const { toMobilewrightPom, toPlaywrightPom } = require('./pom');
 const { MOBILE_CONFIG_NAME, mobilewrightConfigSource } = require('./mobileSpec');
 const { plainStep } = require('./reportSteps');
+const { ownerLabel, ownerOf } = require('./spec');
 
 /** Where an issue's files live in the repository. */
 const jiraDir = (key) => `tests/jira/${key}`;
@@ -36,11 +37,12 @@ const stepsOf = (run) => (run.steps ? run.steps : (run.iterations || []).flatMap
 /**
  * The data ./reportDoc's toReportHtml takes, for one test and one run.
  *
- * @param {{test: object, run: object, suite?: string, browserName?: string, shot?: object|null}} input
+ * @param {{test: object, run: object, suite?: string, browserName?: string, shot?: object|null, owner?: string}} input
+ *   `owner` is used when the test records none (a test case passes its assignee).
  *   `shot` is the failed step's capture (see ./reportShot), when the caller has read it.
  * @returns {object}
  */
-function singleRunReport({ test, run, suite, browserName, shot = null }) {
+function singleRunReport({ test, run, suite, browserName, shot = null, owner }) {
   const passed = run.status !== 'failed';
   return {
     generatedAt: Date.now(),
@@ -53,6 +55,8 @@ function singleRunReport({ test, run, suite, browserName, shot = null }) {
         tags: test.tags || [],
         latest: { status: run.status, durationMs: run.durationMs, startedAt: run.startedAt },
         browser: browserName || '',
+        owner: ownerOf(test) ? ownerLabel(ownerOf(test)) : owner || '',
+        os: run.os || '',
         passed: passed ? 1 : 0,
         total: 1,
         flaky: 0,

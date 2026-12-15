@@ -14,6 +14,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const { addRecorderScripts } = require('../testrunner/recorder');
 const { runStep, resolveUrl } = require('../testrunner/replay');
 const { inventoryPage } = require('../testrunner/pageInventory');
@@ -409,6 +410,10 @@ setInterval(() => {
   }
 }, REAP_INTERVAL_MS).unref();
 
+// The OS the backend browsers run on, as a run report names it ("Linux 6.8, x64").
+// Fixed for the life of the process, so worked out once.
+const SERVER_OS = `${{ linux: 'Linux', win32: 'Windows', darwin: 'macOS' }[process.platform] || os.type()} ${os.release().split('-')[0]}, ${os.arch()}`;
+
 const state = (s) => ({
   id: s.id,
   url: s.curUrl, // portable: a path on the session's own origin
@@ -419,6 +424,7 @@ const state = (s) => ({
   revision: s.revision,
   stepCount: s.steps.length,
   browser: s.browser,
+  os: SERVER_OS,
   device: s.device,
   deviceName: s.deviceName,
   deviceNote: s.deviceNote,

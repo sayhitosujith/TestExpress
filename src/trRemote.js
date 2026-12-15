@@ -90,6 +90,11 @@ export class RemoteSession {
   // Same rule for the device: the backend downgrades an unsupported
   // engine/device pair to viewport-only, and `deviceNote` says so. Reading the
   // request back instead would report emulation that never happened.
+  /** The server's operating system, which is where this browser runs; "" from an older backend. */
+  get os() {
+    return this.state.os || "";
+  }
+
   get device() {
     return this.state.device || "desktop";
   }

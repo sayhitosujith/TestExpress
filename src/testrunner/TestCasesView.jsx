@@ -41,6 +41,7 @@ import { getPeople } from "../api/corporate";
 import { singleRunReport } from "./jiraArtifacts";
 import { toReportHtml } from "./reportDoc";
 import { failedRunShot } from "./reportShot";
+import { browserLabel } from "../trRemote";
 import { CASES_KEY, loadCases, persistCases } from "./store";
 import { EmptyNote, Pill, Verdict, button, card, input, muted, plural, primaryButton, td, th } from "./viewKit";
 
@@ -276,7 +277,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
     tab.document.title = "Preparing the report…";
     const steps = run.iterations ? (run.iterations[run.shotIteration || 0] || {}).steps : run.steps;
     const shot = await failedRunShot(run, steps).catch(() => null);
-    const html = toReportHtml(singleRunReport({ test, run, suite: c.folderId ? folderName(c.folderId) : "", browserName: run.browser, shot }));
+    const html = toReportHtml(singleRunReport({ test, run, suite: c.folderId ? folderName(c.folderId) : "", browserName: run.browser ? browserLabel(run.browser) : "", shot, owner: c.assignee || "" }));
     const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     tab.location.href = url;
     // Long enough for the tab to load it; the page keeps its own copy after.

@@ -106,6 +106,7 @@ import { BROWSERS, PROVIDERS, TRIGGERS, secretEnv, toPipeline } from "./testrunn
 // The downloadable run report — an Extent-style dashboard in one self-contained
 // HTML file. See ./testrunner/reportDoc.
 import { toReportHtml } from "./testrunner/reportDoc";
+import { clientOs } from "./testrunner/clientOs";
 import { failedRunShot } from "./testrunner/reportShot";
 import { plainStep } from "./testrunner/reportSteps";
 import JiraFlow from "./testrunner/JiraFlow";
@@ -3604,6 +3605,9 @@ function Recorder({ mode, initialTest, runFrom, onSave, onClose, onRunComplete, 
         // each one used cannot show it. Reports written before this say nothing,
         // which is why every reader treats the field as optional.
         browser: driven ? sessionRef.current?.browser || browser : "",
+        // The OS under that browser: the server's for a backend browser, this
+        // machine's for an in-page run. Optional for the same reason as browser.
+        os: driven ? sessionRef.current?.os || "" : clientOs(),
       };
       // The two shapes are exclusive, and that is a storage decision rather
       // than a stylistic one. Twenty reports are kept per test inside a ~5MB
@@ -12548,6 +12552,8 @@ function ResultsPage({ runs, tests, suiteNameOf, blocked, activeBatchId, onOpenT
             ? { status: latest.status, durationMs: latest.durationMs, startedAt: latest.startedAt }
             : null,
           browser: latest && latest.browser ? (latest.browser === "in-page" ? "In-page" : browserLabel(latest.browser)) : "",
+          owner: ownerOf(r.test) ? ownerLabel(ownerOf(r.test)) : "",
+          os: (latest && latest.os) || "",
           passed: r.stats.passed,
           total: r.stats.total,
           flaky: r.stats.flaky,
