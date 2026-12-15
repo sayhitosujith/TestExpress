@@ -826,6 +826,7 @@ function UserSettingsModal({
   onProfile,
   onPassword,
   onClose,
+  initialTab = "preferences",
 }) {
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
@@ -920,7 +921,7 @@ function UserSettingsModal({
     "rounded-md border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-gray-200 " +
     "hover:bg-gray-100 dark:hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50";
 
-  const [tab, setTab] = useState("preferences");
+  const [tab, setTab] = useState(initialTab);
 
   // One entry per tab: the rail lists them and the pane shows the picked one.
   // Settings opens on Preferences, which is what the account menu's Settings
@@ -1183,7 +1184,7 @@ function UserSettingsModal({
       id: "skills",
       label: "Skills",
       Glyph: BeakerIcon,
-      description: "Reusable abilities the AI can apply when it generates and maintains tests.",
+      description: "The automation engines that drive browsers and devices, and the versions installed on the server.",
       body: <SkillsTab />,
     },
     {
@@ -2825,6 +2826,7 @@ function AccountsAdmin() {
             onContactMessages={() => setContactMessagesOpen(true)}
             onLoginHistory={() => setImpersonationLogOpen(true)}
             onAnalytics={() => setAnalyticsOpen(true)}
+            onEngineUpdates={() => setSettingsOpen("skills")}
           />
         ) : (
         <>
@@ -3197,6 +3199,9 @@ function AccountsAdmin() {
           onProfile={openProfile}
           onPassword={openOwnPassword}
           onClose={() => setSettingsOpen(false)}
+          // A string names the tab to open on (the dashboard's engine update
+          // notice opens Skills); true is the account menu's plain "Settings".
+          initialTab={typeof settingsOpen === "string" ? settingsOpen : undefined}
         />
       )}
 

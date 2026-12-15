@@ -129,3 +129,18 @@ export async function loadConnectors() {
 /** Minutes or hours, for a session's age. */
 export const ageLabel = (ms) =>
   ms < 60_000 ? "just now" : ms < 3_600_000 ? `${Math.floor(ms / 60_000)} min` : `${Math.floor(ms / 3_600_000)} h`;
+
+/**
+ * An engine row's hint: what the engine is for, plus the device server it
+ * drives through when it has one, which is a separate package that every
+ * mobile run depends on.
+ */
+export const engineHint = (e) =>
+  e.server ? `${e.purpose} Device server: ${e.server.name} ${e.server.version ? `v${e.server.version}` : "not installed"}.` : e.purpose;
+
+/**
+ * "Playwright 1.65.2 → 1.66.0 (minor), …" for engines with a newer release,
+ * worded once so the Super Admin and Test Runner notices always agree.
+ */
+export const describeUpdates = (engines) =>
+  engines.map((e) => `${e.name} ${e.version} → ${e.update.latest} (${e.update.kind})`).join(", ");

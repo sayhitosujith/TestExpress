@@ -17,6 +17,8 @@ const fs = require('fs');
 const { addRecorderScripts } = require('../testrunner/recorder');
 const { runStep, resolveUrl } = require('../testrunner/replay');
 const { inventoryPage } = require('../testrunner/pageInventory');
+const { installedEngines, enginesWithUpdates, updatePlan } = require('../testrunner/engineVersions');
+const { startUpdate, updateStatus } = require('../testrunner/engineUpdater');
 const storyWeb = require('../storyGen/web');
 const storyApi = require('../storyGen/api');
 const { planCases } = require('../storyGen/planner');
@@ -485,6 +487,60 @@ router.get('/llm', identify, async (req, res) => {
     source: choice ? choice.source : null,
     usedFor: ['Web, API and mobile tests generated from a user story'],
   });
+});
+
+/**
+ * GET /api/testrunner/engines: the automation engines this backend drives
+ * (Playwright, Mobilewright) and the versions installed, for Settings → Skills.
+ * Any signed-in user also learns of a newer release (version and kind), so the
+ * dashboard can say one is coming; only a Super Admin gets how to apply it,
+ * because only they can. Signed-out callers get versions alone.
+ */
+router.get('/engines', identify, async (req, res) => {
+  if (!req.account) return res.json({ engines: installedEngines() });
+  const engines = await enginesWithUpdates();
+  if (isPrivilegedRole(req.account.role)) return res.json({ engines });
+  res.json({
+    engines: engines.map((e) => (e.update ? { ...e, update: { latest: e.update.latest, kind: e.update.kind } } : e)),
+  });
+});
+
+/** Refuses anyone but a Super Admin, the only role that may change the server's engines. */
+function superAdminOnly(req, res, next) {
+  if (!isPrivilegedRole(req.account.role)) return res.status(403).json({ error: 'Only a Super Admin can update the automation engines.' });
+  next();
+}
+
+/** GET /api/testrunner/engines/update: progress of the current or last engine update. */
+router.get('/engines/update', authenticate, superAdminOnly, (req, res) => {
+  res.json(updateStatus());
+});
+
+/**
+ * POST /api/testrunner/engines/:id/update {version}: installs the engine's
+ * newest release on this backend, after a Super Admin approved it. `version`
+ * is what they were shown; if npm has moved on since, they are asked to look
+ * again rather than given something they did not approve.
+ */
+router.post('/engines/:id/update', authenticate, superAdminOnly, async (req, res) => {
+  // Render rebuilds the backend from the repository on every deploy, so a
+  // package installed into the running container is gone at the next one.
+  if (process.env.RENDER) {
+    return res.status(409).json({
+      error: 'This backend runs on Render, where installs are lost on the next deploy. Update the version in the repository instead (see the Deployed backend note).',
+    });
+  }
+  const plan = await updatePlan(req.params.id);
+  if (!plan) return res.status(404).json({ error: 'That engine is unknown or already up to date.' });
+  if (req.body?.version !== plan.version) {
+    return res.status(409).json({ error: `The newest release is now ${plan.version}, not ${req.body?.version}. Reopen Skills and approve that one.` });
+  }
+  try {
+    console.log(`[engines] ${req.account.email} approved ${plan.pkg} ${plan.version}`);
+    res.status(202).json(startUpdate(plan, req.account.email));
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
 });
 
 router.get('/session/:id', (req, res) => {

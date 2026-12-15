@@ -1,5 +1,5 @@
 // What the Settings dialog shows about the runner's backend: the model that
-// writes tests, and the live browser sessions.
+// writes tests, the engines that run them, and the live browser sessions.
 import axios from "axios";
 import { apiMessage } from "./apiError";
 
@@ -19,6 +19,55 @@ export async function getLlmInfo() {
     return data;
   } catch (err) {
     throw new Error(apiMessage(err, "Could not read the AI configuration"));
+  }
+}
+
+/**
+ * The automation engines the backend drives tests with, and their installed
+ * versions (null when an engine is not installed). For a Super Admin, each
+ * engine with a newer release also carries `update`: what to do about it.
+ *
+ * @returns {Promise<{id: string, name: string, version: string|null, purpose: string,
+ *   server?: {name: string, version: string|null},
+ *   update?: {latest: string, kind: string, advice: string, commands: string[], deploy: string, notes: string}}[]>}
+ */
+export async function getEngines() {
+  try {
+    const { data } = await axios.get(`${RUNNER}/engines`);
+    return data.engines;
+  } catch (err) {
+    throw new Error(apiMessage(err, "Could not read the automation engines"));
+  }
+}
+
+/**
+ * Installs an engine's newest release on the backend (Super Admin only).
+ *
+ * @param {string} id engine id, e.g. "playwright".
+ * @param {string} version the version the Super Admin approved; refused if npm has moved on.
+ * @returns {Promise<object>} the update's status, as getEngineUpdate returns it.
+ */
+export async function startEngineUpdate(id, version) {
+  try {
+    const { data } = await axios.post(`${RUNNER}/engines/${encodeURIComponent(id)}/update`, { version });
+    return data;
+  } catch (err) {
+    throw new Error(apiMessage(err, "Could not start the update"));
+  }
+}
+
+/**
+ * The current or last engine update (Super Admin only).
+ *
+ * @returns {Promise<{state: "idle"|"running"|"done"|"failed", engine?: string, name?: string,
+ *   version?: string, error?: string, restartRequired?: boolean, log: string[]}>}
+ */
+export async function getEngineUpdate() {
+  try {
+    const { data } = await axios.get(`${RUNNER}/engines/update`);
+    return data;
+  } catch (err) {
+    throw new Error(apiMessage(err, "Could not read the update's progress"));
   }
 }
 

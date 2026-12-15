@@ -6,9 +6,10 @@ import TestExpressMark from "./TestExpressMark";
 import { useBranding } from "./appBranding";
 import { useAuth } from "./context/AuthContext";
 import { updateMyProfile } from "./api/auth";
-import { closeBrowserSession, getLlmInfo, listBrowserSessions } from "./api/runnerInfo";
+import { closeBrowserSession, getEngines, getLlmInfo, listBrowserSessions } from "./api/runnerInfo";
 import { getClientIp } from "./api/clientIp";
-import { DEPLOY_PARTS, ageLabel, deployStatus, loadConnectors, useDeployments, useLoaded } from "./settingsFeeds";
+import { writeClipboard } from "./clipboard";
+import { DEPLOY_PARTS, ageLabel, deployStatus, engineHint, loadConnectors, useDeployments, useLoaded } from "./settingsFeeds";
 import { fileToAvatarDataUrl } from "./avatarImage";
 import useSwitchBack from "./useSwitchBack";
 // Asked rather than hardcoded: the same table the router guards /SuperAdmin
@@ -116,6 +117,7 @@ import { jiraFiles, singleRunReport } from "./testrunner/jiraArtifacts";
 // why, and Backend/routes/performance.js for how it runs.
 import PerformanceModal from "./testrunner/PerformanceModal";
 import Dashboard from "./testrunner/Dashboard.jsx";
+import EngineUpdatesNotice from "./testrunner/EngineUpdatesNotice.jsx";
 import SideNav from "./testrunner/SideNav.jsx";
 import TestCasesView from "./testrunner/TestCasesView.jsx";
 import TestPlansView from "./testrunner/TestPlansView.jsx";
@@ -7005,6 +7007,7 @@ export default function TestRunner() {
               so one row here is the same place on every page and collides with
               none of them. */}
           <div style={S.pageTools}>
+            {view === "dashboard" && <EngineUpdatesNotice />}
             <button
               type="button"
               style={{ ...S.btn, ...S.btnAccent, ...S.btnIcon }}
@@ -10013,36 +10016,6 @@ The repaired locator has been saved to this test, with the old one kept behind i
 }
 
 // ---- copying text out ----------------------------------------------------
-// Returns whether the text actually landed, because the caller shows a tick and
-// a tick that means "probably" is worse than no button at all.
-async function writeClipboard(text) {
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Permission denied, or the document was not focused. Fall through.
-  }
-  // navigator.clipboard does not exist on an insecure origin, and serving this
-  // app to another machine on the LAN — http://192.168.x.x:3000 — is exactly
-  // that. execCommand is deprecated and still the only thing that works there.
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    // Off-screen but focusable: display:none or visibility:hidden cannot be
-    // selected, so the copy would silently do nothing.
-    ta.style.cssText = "position:fixed;top:0;left:-9999px;opacity:0";
-    ta.setAttribute("readonly", "");
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(ta);
-    return ok;
-  } catch {
-    return false;
-  }
-}
 
 // A failure message is the one string in this UI nobody wants to retype — it
 // goes into a ticket, a chat thread or a search box. Selecting it by hand means
@@ -10745,6 +10718,46 @@ function LlmPanel() {
         <SettingRow name="Used for" hint={d.usedFor.join(". ") + "."} />
       </div>
     )
+  );
+}
+
+/** Skills: the automation engines the backend runs tests with, and their versions. */
+function EnginesPanel() {
+  const info = useLoaded(getEngines);
+  return (
+    loadState(info) || (
+      <div style={S.setGroup}>
+        {info.data.map((e) => (
+          <EngineRow key={e.id} engine={e} />
+        ))}
+      </div>
+    )
+  );
+}
+
+/**
+ * One engine and its installed version. Installing a newer release is a Super
+ * Admin action, so this dialog says who does it and where rather than
+ * offering a second way in.
+ */
+function EngineRow({ engine: e }) {
+  const u = e.update;
+  return (
+    <SettingRow
+      name={e.name}
+      hint={
+        <>
+          {engineHint(e)}
+          {u && (
+            <span style={{ display: "block", marginTop: 4, color: "var(--tr-accent)" }}>
+              Update available: {u.latest} ({u.kind}). A Super Admin installs it from Super Admin → Settings → Skills.
+            </span>
+          )}
+        </>
+      }
+    >
+      {e.version ? <span style={S.setValue}>v{e.version}</span> : <StatusPill ok={false}>Not installed</StatusPill>}
+    </SettingRow>
   );
 }
 
@@ -12062,15 +12075,8 @@ function UserSettingsModal({
       id: "skills",
       label: "Skills",
       Glyph: BeakerIcon,
-      description: "Reusable abilities the AI can apply when it generates and maintains tests.",
-      body: (
-        <div style={{ ...S.setGroup, ...S.setGroupPad, alignItems: "flex-start" }}>
-          <span style={{ ...S.roleChip, ...S.pillWarn }}>Coming soon</span>
-          <div style={S.setRowHint}>
-            Skills are not available yet. When they are, you will manage them here.
-          </div>
-        </div>
-      ),
+      description: "The automation engines that drive browsers and devices, and the versions installed on the server.",
+      body: <EnginesPanel />,
     },
     {
       id: "config",

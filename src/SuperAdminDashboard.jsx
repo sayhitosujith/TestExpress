@@ -15,6 +15,7 @@ import { getPayments } from "./api/payments";
 import { getContactMessages } from "./api/contact";
 import { getHomePageAnalytics } from "./api/homePageAnalytics";
 import { listImpersonations } from "./api/admin";
+import EngineUpdatesAlert from "./EngineUpdatesAlert";
 import {
   EXPIRING_WITHIN_DAYS,
   accountStats,
@@ -294,6 +295,7 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
  * @param {() => void} props.onContactMessages
  * @param {() => void} props.onLoginHistory
  * @param {() => void} props.onAnalytics
+ * @param {() => void} props.onEngineUpdates opens Settings → Skills from the engine update notice.
  */
 export default function SuperAdminDashboard({
   accounts,
@@ -308,6 +310,7 @@ export default function SuperAdminDashboard({
   onContactMessages,
   onLoginHistory,
   onAnalytics,
+  onEngineUpdates,
 }) {
   const feeds = useFeeds(refreshKey);
   // Read once per render rather than ticking: every figure here is "as of the
@@ -335,6 +338,8 @@ export default function SuperAdminDashboard({
           </p>
         )}
       </div>
+
+      <EngineUpdatesAlert onReview={onEngineUpdates} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi

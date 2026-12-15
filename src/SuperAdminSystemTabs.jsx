@@ -1,6 +1,6 @@
-import React, { useState } from "react";
-import { closeBrowserSession, getLlmInfo, listBrowserSessions } from "./api/runnerInfo";
-import { DEPLOY_PARTS, ageLabel, deployStatus, loadConnectors, useDeployments, useLoaded } from "./settingsFeeds";
+import React, { useEffect, useState } from "react";
+import { closeBrowserSession, getEngineUpdate, getEngines, getLlmInfo, listBrowserSessions, startEngineUpdate } from "./api/runnerInfo";
+import { DEPLOY_PARTS, ageLabel, deployStatus, engineHint, loadConnectors, useDeployments, useLoaded } from "./settingsFeeds";
 import { browserLabel } from "./trRemote";
 import ConnectorIcon from "./ConnectorIcon";
 
@@ -43,7 +43,7 @@ export function Pill({ ok, children }) {
   return (
     <span
       className={
-        "inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide " +
+        "inline-block whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide " +
         (ok
           ? "border-green-300 bg-green-50 text-green-800 dark:border-green-800 dark:bg-green-900/30 dark:text-green-300"
           : "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-300")
@@ -99,17 +99,202 @@ export function LlmTab() {
   );
 }
 
-/** Skills: not built yet. */
+/** Skills: the automation engines the backend runs tests with, their versions, and pending updates. */
 export function SkillsTab() {
+  const info = useLoaded(getEngines);
+  const update = useEngineUpdate();
+  const [confirming, setConfirming] = useState(null);
   return (
-    <SettingsGroup>
-      <div className="space-y-2 px-4 py-4">
-        <Pill ok={false}>Coming soon</Pill>
-        <p className="text-xs text-gray-500 dark:text-gray-400">
-          Skills are not available yet. When they are, you will manage them here.
-        </p>
+    feedState(info) || (
+      <>
+        <SettingsGroup>
+          {info.data.map((e) => (
+            <EngineRow key={e.id} engine={e} update={update} onUpdate={() => setConfirming(e)} />
+          ))}
+        </SettingsGroup>
+        {update.error && <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-400">{update.error}</p>}
+        {confirming && (
+          <ConfirmUpdate
+            engine={confirming}
+            onCancel={() => setConfirming(null)}
+            onApprove={() => {
+              update.start(confirming);
+              setConfirming(null);
+            }}
+          />
+        )}
+      </>
+    )
+  );
+}
+
+const UPDATE_POLL_MS = 2000;
+
+/**
+ * The backend's engine update: its status, polled while one is running, and
+ * `start` to begin one.
+ */
+function useEngineUpdate() {
+  const [job, setJob] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    getEngineUpdate().then(setJob).catch(() => {});
+  }, []);
+  const running = !!job && job.state === "running";
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = setInterval(() => getEngineUpdate().then(setJob).catch((err) => setError(err.message)), UPDATE_POLL_MS);
+    return () => clearInterval(timer);
+  }, [running]);
+  const start = (engine) => {
+    setError(null);
+    startEngineUpdate(engine.id, engine.update.latest).then(setJob).catch((err) => setError(err.message));
+  };
+  return { job, error, running, start };
+}
+
+/**
+ * One engine and its installed version. When the backend reports a newer
+ * release (it only does for a Super Admin), its advice follows, ending in an
+ * Update button that asks for approval and then installs it on the backend.
+ */
+function EngineRow({ engine: e, update, onUpdate }) {
+  const u = e.update;
+  const job = update.job && update.job.id === e.id ? update.job : null;
+  return (
+    <div>
+      <GroupRow name={e.name} hint={engineHint(e)}>
+        {e.version ? <span className={value}>v{e.version}</span> : <Pill ok={false}>Not installed</Pill>}
+      </GroupRow>
+      {u && (
+        <div className="space-y-2 border-t border-gray-200 px-4 py-3 dark:border-gray-700">
+          <div className="flex items-center gap-2">
+            <Pill ok={u.kind !== "major"}>{u.kind} update</Pill>
+            <span className="text-xs text-gray-600 dark:text-gray-300">{u.advice}</span>
+          </div>
+          <p className="text-xs text-gray-500 dark:text-gray-400">{u.deploy}</p>
+          {job && job.state === "failed" && <UpdateLog job={job} />}
+          <div className="flex items-center justify-between gap-3">
+            <a href={u.notes} target="_blank" rel="noreferrer" className="text-xs font-semibold text-green-600 hover:underline dark:text-green-400">
+              Release notes ↗
+            </a>
+            <UpdateAction engine={e} job={job} busy={update.running} onUpdate={onUpdate} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const PRIMARY =
+  "rounded-md bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50";
+
+/** The right-hand end of an engine's update panel: the button, or where its update has got to. */
+function UpdateAction({ engine: e, job, busy, onUpdate }) {
+  if (job && job.state === "running") {
+    const last = job.log[job.log.length - 1] || "";
+    return (
+      <span role="status" className="min-w-0 truncate text-xs font-semibold text-gray-600 dark:text-gray-300" title={last}>
+        Installing {job.version}… <span className="font-normal text-gray-500">{last}</span>
+      </span>
+    );
+  }
+  if (job && job.state === "done") {
+    return (
+      <span role="status" className="inline-flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+        <Pill ok>Restart required</Pill>
+        Installed {job.version}. Restart the backend to start using it.
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={onUpdate}
+      disabled={busy}
+      title={busy ? "Another update is being installed. Wait for it to finish." : undefined}
+      className={PRIMARY}
+    >
+      {job && job.state === "failed" ? "Try again" : `Update to ${e.update.latest}`}
+    </button>
+  );
+}
+
+/** Why an update failed: the error and npm's last lines, for whoever has to fix it. */
+function UpdateLog({ job }) {
+  return (
+    <div role="alert" className="space-y-1">
+      <p className="text-xs font-semibold text-red-700 dark:text-red-400">The update failed: {job.error}</p>
+      <pre className="max-h-40 overflow-auto rounded bg-gray-100 p-2 text-[11px] leading-snug text-gray-700 dark:bg-gray-900 dark:text-gray-300">
+        {job.log.join("\n")}
+      </pre>
+    </div>
+  );
+}
+
+/**
+ * The approval popup: what will change, exactly what will run on the backend,
+ * and what happens afterwards. Nothing runs until the Super Admin approves.
+ */
+function ConfirmUpdate({ engine: e, onCancel, onApprove }) {
+  const u = e.update;
+  useEffect(() => {
+    const onKey = (ev) => ev.key === "Escape" && onCancel();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+  return (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4" onClick={onCancel}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="engine-update-title"
+        onClick={(ev) => ev.stopPropagation()}
+        className="w-full max-w-lg space-y-3 rounded-xl border border-gray-200 bg-white p-5 shadow-2xl dark:border-gray-700 dark:bg-gray-800"
+      >
+        <h3 id="engine-update-title" className="text-base font-semibold text-gray-900 dark:text-gray-100">
+          Update {e.name} from {e.version} to {u.latest}?
+        </h3>
+        <div className="flex items-center gap-2">
+          <Pill ok={u.kind !== "major"}>{u.kind} update</Pill>
+          <span className="text-xs text-gray-600 dark:text-gray-300">{u.advice}</span>
+        </div>
+        <div className="space-y-1">
+          <p className="text-xs font-semibold text-gray-700 dark:text-gray-200">This runs on the backend:</p>
+          {u.commands.map((c) => (
+            <code key={c} className={"block rounded bg-gray-100 px-2 py-1 dark:bg-gray-900 " + value}>
+              $ {c}
+            </code>
+          ))}
+        </div>
+        <ul className="list-disc space-y-1 pl-5 text-xs text-gray-600 dark:text-gray-300">
+          <li>
+            Takes a few minutes
+            {e.id === "playwright" ? ", because Playwright also downloads new Chromium, Firefox and WebKit builds" : ""}.
+          </li>
+          <li>Tests already running keep the current version. Restart the backend afterwards to start using {u.latest}.</li>
+          <li>src/Backend/package.json and package-lock.json change; commit them so the repository matches.</li>
+          <li>{u.deploy}</li>
+        </ul>
+        <div className="flex items-center justify-between gap-3 pt-1">
+          <a href={u.notes} target="_blank" rel="noreferrer" className="text-xs font-semibold text-green-600 hover:underline dark:text-green-400">
+            Release notes ↗
+          </a>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="rounded-md border border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+            >
+              Cancel
+            </button>
+            <button type="button" onClick={onApprove} className={PRIMARY} autoFocus>
+              Approve and install
+            </button>
+          </div>
+        </div>
       </div>
-    </SettingsGroup>
+    </div>
   );
 }
 
