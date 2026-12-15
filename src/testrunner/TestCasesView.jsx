@@ -42,7 +42,8 @@ import { singleRunReport } from "./jiraArtifacts";
 import { toReportHtml } from "./reportDoc";
 import { failedRunShot } from "./reportShot";
 import { browserLabel } from "../trRemote";
-import { CASES_KEY, loadCases, persistCases } from "./store";
+import { CASES_KEY, loadCases, loadPlans, persistCases, persistPlans } from "./store";
+import { addCasesToPlan } from "./planModel";
 import { EmptyNote, Pill, Verdict, button, card, input, muted, plural, primaryButton, td, th } from "./viewKit";
 
 // Rows per page of the case table.
@@ -464,12 +465,41 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
       window.confirm(
         `Also delete ${orphans.length === 1 ? "its automated test" : `their ${orphans.length} automated tests`} and run history?\n\n` +
           orphans.map((t) => `• ${t.name}`).join("\n") +
-          "\n\nOK deletes them. Cancel keeps them in Test Explorer, where they still count on the Automation Dashboard.",
+          "\n\nOK deletes them. Cancel keeps them in Automation Tests, where they still count on the Automation Dashboard.",
       );
     const message = `Deleted ${plural(ids.length, "test case")}${dropTests ? ` and ${plural(orphans.length, "automated test")}` : ""}.`;
     if (!commit(kept, message)) return;
     setSelected(new Set());
     if (dropTests) onDeleteTests(orphans.map((t) => t.id));
+  };
+
+  // Plans are read when the menu is used, not held in state: Test Plans is
+  // another view that writes them, and a copy taken at mount would go stale.
+  const [plansSeen, setPlansSeen] = useState(() => loadPlans());
+  const NEW_PLAN = "__new__";
+  const addToPlan = (value) => {
+    if (!value) return;
+    const ids = [...selected];
+    let newName = "";
+    if (value === NEW_PLAN) {
+      newName = (window.prompt("Name for the new test plan") || "").trim();
+      if (!newName) return;
+    }
+    const { plans: next, plan, added } = addCasesToPlan(loadPlans(), value === NEW_PLAN ? null : value, ids, { newName });
+    const reason = persistPlans(next);
+    if (reason) {
+      setNote({ ok: false, text: reason });
+      return;
+    }
+    setPlansSeen(next);
+    const already = ids.length - added;
+    setNote({
+      ok: true,
+      text:
+        `✓ ${added ? `Added ${plural(added, "test case")} to` : "Nothing new for"} ${plan.key}: ${plan.name}` +
+        (already ? ` (${plural(already, "case")} already in it)` : "") +
+        (value === NEW_PLAN ? ". Created as a Draft plan." : "."),
+    });
   };
 
   const bulkSet = (field, value) => {
@@ -808,6 +838,22 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                   ))}
                 </select>
               ))}
+              <select
+                style={input}
+                value=""
+                onFocus={() => setPlansSeen(loadPlans())}
+                onChange={(e) => addToPlan(e.target.value)}
+                aria-label="Add to test plan"
+              >
+                <option value="">Add to test plan</option>
+                {plansSeen.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.key ? `${p.key}: ` : ""}
+                    {p.name}
+                  </option>
+                ))}
+                <option value={NEW_PLAN}>+ New test plan…</option>
+              </select>
               {selectedManual.length > 0 && (
                 <span style={betaStack}>
                   <BetaTag />
@@ -913,7 +959,7 @@ export default function TestCasesView({ tests, runs, folders, projects, userEmai
                               type="button"
                               style={{ display: "inline-flex", gap: 8, alignItems: "center", border: "none", background: "transparent", padding: 0, cursor: "pointer", font: "inherit" }}
                               onClick={() => testOf(c) && onOpenTest(testOf(c))}
-                              title="Open the runs in Test Explorer"
+                              title="Open the runs in Automation Tests"
                             >
                               <Verdict latest={history[0]} />
                               <span style={{ ...muted, textDecoration: "underline" }}>{plural(history.length, "run")}</span>

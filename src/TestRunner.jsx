@@ -142,10 +142,14 @@ import { loadAutoHeal, persistAutoHeal } from "./testrunner/autoHealPref";
 // The localStorage home of the recorded tests and the Project › Suite tree.
 // Shared with QaseImport, which files AI-generated cases into the same store.
 import {
+  CASES_KEY,
+  PLANS_KEY,
   RECORDED_KEY,
   RUNS_KEY,
   SCHEDULES_KEY,
+  loadCases,
   loadPipelineSettings,
+  loadPlans,
   loadProjects,
   loadRecorded,
   loadTestData,
@@ -154,6 +158,7 @@ import {
   persistRecorded,
   persistTestData,
 } from "./testrunner/store";
+import { useStoredCount } from "./testrunner/useStoredCount";
 // Named test data: {{email}} in a step, resolved from a data set at playback.
 // Shared with the Playwright export and the Node CLI — see ./testrunner/testdata.
 import {
@@ -5053,6 +5058,14 @@ export default function TestRunner() {
     () => recorded.filter((t) => lastRun(runs[t.id] || [])?.status === "failed").length,
     [recorded, runs],
   );
+  // The sidebar's counts. Cases and plans are owned by their own views and
+  // written straight to storage, so they are followed there rather than held
+  // here. A zero shows no badge, as with Defects.
+  const caseCount = useStoredCount(CASES_KEY, loadCases);
+  const planCount = useStoredCount(PLANS_KEY, loadPlans);
+  const countBadge = (n) => (n > 0 ? <span style={{ color: "var(--tr-dim)", fontWeight: 700 }}>{n}</span> : null);
+  const failingBadge = failingCount > 0 ? <span style={{ color: "var(--tr-rec)", fontWeight: 800 }}>{failingCount}</span> : null;
+
   // What the signed-in account's plan does not include. Held here and passed
   // down rather than each control importing the check for itself: the plan is
   // one fact about one session, and a control that asked its own question
@@ -6516,14 +6529,6 @@ export default function TestRunner() {
                   onClick: () => setView("dashboard"),
                 },
                 {
-                  key: "explorer",
-                  label: "Test Explorer",
-                  icon: <LayersIcon size={15} />,
-                  active: view === "explorer",
-                  hint: "Projects, suites and test cases, and the selected test's steps and runs",
-                  onClick: () => setView("explorer"),
-                },
-                {
                   key: "cicd",
                   label: "CI/CD Pipelines",
                   icon: <PipelineIcon size={15} />,
@@ -6537,6 +6542,7 @@ export default function TestRunner() {
                   active: view === "results",
                   disabled: !recorded.length,
                   hint: "Run history across every test: what is failing, what is flaky, what has never run",
+                  badge: failingBadge,
                   onClick: () => openResults(),
                 },
                 {
@@ -6557,7 +6563,17 @@ export default function TestRunner() {
                   icon: <Icon size={15}><rect x="6" y="4" width="12" height="17" rx="2" /><path d="M9 4h6v3H9z" /><path d="M9 12h6M9 16h4" /></Icon>,
                   active: view === "cases",
                   hint: "Every test case in one searchable, sortable table",
+                  badge: countBadge(caseCount),
                   onClick: () => setView("cases"),
+                },
+                {
+                  key: "explorer",
+                  label: "Automation Tests",
+                  icon: <LayersIcon size={15} />,
+                  active: view === "explorer",
+                  hint: "The automated tests by project and suite, with each one's steps and runs",
+                  badge: countBadge(recorded.length),
+                  onClick: () => setView("explorer"),
                 },
                 {
                   key: "plans",
@@ -6565,6 +6581,7 @@ export default function TestRunner() {
                   icon: <LayersIcon size={15} />,
                   active: view === "plans",
                   hint: "Named sets of tests that run together as one execution",
+                  badge: countBadge(planCount),
                   onClick: () => setView("plans"),
                 },
                 {
@@ -6597,7 +6614,7 @@ export default function TestRunner() {
                   icon: <Icon size={15}><rect x="8" y="6" width="8" height="13" rx="4" /><path d="M9 6a3 3 0 0 1 6 0" /><path d="M4 10h4M16 10h4M4 15h4M16 15h4M12 10v9" /></Icon>,
                   active: view === "defects",
                   hint: "Tests failing on their latest run, with the step and error",
-                  badge: failingCount > 0 ? <span style={{ color: "var(--tr-rec)", fontWeight: 800 }}>{failingCount}</span> : null,
+                  badge: failingBadge,
                   onClick: () => setView("defects"),
                 },
                 {
@@ -6647,7 +6664,7 @@ export default function TestRunner() {
                   hint:
                     view === "explorer" && current
                       ? `Download "${current.name}" as a Page Object Model: page objects plus a spec that runs headless in CI`
-                      : "Open a test in Test Explorer to download its spec",
+                      : "Open a test in Automation Tests to download its spec",
                   onClick: () => current && exportSpec(current),
                 },
                 {

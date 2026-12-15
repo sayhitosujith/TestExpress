@@ -85,7 +85,7 @@ export default function AutomateDialog({ cases, onAutomated, onClose }) {
       footer={
         <>
         <span style={{ ...muted, flex: 1 }}>
-          {started ? `${finished} of ${cases.length} automated${running ? " so far" : ""}` : "Generated tests are filed in each case's folder. Review them in Test Explorer before relying on them."}
+          {started ? `${finished} of ${cases.length} automated${running ? " so far" : ""}` : "Generated tests are filed in each case's folder. Review them in Automation Tests before relying on them."}
         </span>
         <button type="button" style={button} onClick={onClose}>
           {started && !running ? "Done" : "Cancel"}

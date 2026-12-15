@@ -136,7 +136,7 @@ export default function FilesView({ files, tests, onOpenTest, onDownload }) {
                 <Pill>{KIND_LABEL[file.kind]}</Pill>
                 <span style={{ flex: 1 }} />
                 {test && (
-                  <button style={button} onClick={() => onOpenTest(test)} title={`Open "${test.name}" in Test Explorer`}>
+                  <button style={button} onClick={() => onOpenTest(test)} title={`Open "${test.name}" in Automation Tests`}>
                     Open test
                   </button>
                 )}

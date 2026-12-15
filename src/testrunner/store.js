@@ -82,6 +82,17 @@ const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
  * @param {string} what what failed to save, for the message ("the test cases").
  * @returns {string|null}
  */
+// Fired on window after a stored collection changes in this tab (the
+// browser's own "storage" event only reaches other tabs), so a count shown
+// elsewhere, like a sidebar badge, can follow it. detail.key is the key.
+export const STORED_EVENT = "testrunner:stored";
+
+/** Announces that `key` was just written in this tab. */
+export function announceStored(key) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(STORED_EVENT, { detail: { key } }));
+}
+
 export function writeJson(key, value, what) {
   const json = JSON.stringify(value);
   const attempt = () => {
@@ -93,12 +104,19 @@ export function writeJson(key, value, what) {
     }
   };
   let err = attempt();
+  if (!err) {
+    announceStored(key);
+    return null;
+  }
   // The run history itself is never trimmed to make room for itself: its own
   // writer (persistRuns) decides how much history to keep.
   for (let i = 0; err && isQuota(err) && key !== RUNS_KEY && i < TRIM_DEPTHS.length; i += 1) {
     if (trimRunHistory(TRIM_DEPTHS[i])) err = attempt();
   }
-  if (!err) return null;
+  if (!err) {
+    announceStored(key);
+    return null;
+  }
   if (!isQuota(err)) return `Could not write to browser storage — ${what} were NOT saved (${err.message}).`;
   const top = largestEntries()
     .map((e) => `${e.key} ${mb(e.bytes)}`)

@@ -53,6 +53,7 @@ import {
   TESTDATA_KEY,
   CASES_KEY,
   PLANS_KEY,
+  announceStored,
 } from "./testrunner/store";
 
 // localStorage key -> the API that persists it. Mirrors TAB_KEYS in sheetsSync.js
@@ -419,6 +420,7 @@ export async function pullCollections() {
       if (!rows.length) continue;
       const json = JSON.stringify(rows);
       localStorage.setItem(collection.key, JSON.stringify(storedShape(collection, rows)));
+      announceStored(collection.key);
       // A pull reports no keys; collections with a keyOf derive them so a later
       // deletion still reaches the database. The rest record none, which
       // authorises no deletions -- the safe direction.
@@ -494,6 +496,7 @@ async function mergeUnseen(collection) {
   if (!unseen.length) return 0;
 
   localStorage.setItem(collection.key, JSON.stringify(storedShape(collection, appendRecords(local, unseen))));
+  announceStored(collection.key);
   // The new keys join the baseline so deleting one of these later reaches the
   // database. The hash is kept, so a browser that also holds records of its own
   // still pushes them; one that held nothing now matches the database exactly,
@@ -514,6 +517,7 @@ async function fillIfNeverSynced(collection) {
   const rows = await collection.pull();
   if (!rows.length) return 0;
   localStorage.setItem(collection.key, JSON.stringify(storedShape(collection, rows)));
+  announceStored(collection.key);
   // No keys: an empty list authorises no deletions, the safe direction.
   baseline.set(collection.key, { hash: hashOf(JSON.stringify(rows)), keys: [] });
   return rows.length;

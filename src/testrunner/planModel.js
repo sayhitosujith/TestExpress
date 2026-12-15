@@ -107,3 +107,30 @@ export function cycleCounts(cycle, manualCases) {
   });
   return counts;
 }
+
+const keyNumber = (plan) => Number(String(plan.key || "").replace(/^TP-/, "")) || 0;
+
+/** The next free plan key, TP-1, TP-2…, never reusing a deleted plan's. */
+export const nextPlanKey = (plans) => `TP-${Math.max(0, ...plans.map(keyNumber)) + 1}`;
+
+/**
+ * The plans with `caseIds` added to one of them, or to a new Draft plan named
+ * `newName` when `planId` is null. Cases already in the plan are not added
+ * twice. The plan resolves each case to its automated test when it runs (see
+ * planTests), so only the case ids are stored.
+ *
+ * @param {object[]} plans every saved plan.
+ * @param {string|null} planId the plan to add to; null to create one.
+ * @param {string[]} caseIds the test cases to add.
+ * @param {{newName?: string, now?: number}} [opts]
+ * @returns {{plans: object[], plan: object, added: number}}
+ */
+export function addCasesToPlan(plans, planId, caseIds, { newName = "", now = Date.now() } = {}) {
+  const base = planId
+    ? plans.find((p) => p.id === planId)
+    : { id: `plan-${now}`, key: nextPlanKey(plans), name: newName, description: "", version: "", sprint: "", status: "Draft", testIds: [], tags: [], caseIds: [], createdAt: now };
+  const have = new Set(base.caseIds || []);
+  const fresh = caseIds.filter((id) => !have.has(id));
+  const plan = { ...base, caseIds: [...(base.caseIds || []), ...fresh], updatedAt: now };
+  return { plans: planId ? plans.map((p) => (p.id === planId ? plan : p)) : [...plans, plan], plan, added: fresh.length };
+}

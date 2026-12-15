@@ -5,15 +5,12 @@ import CaseDialog from "./CaseDialog";
 import { CaseList, ImportCasesDialog, portal, rowStyle, toggleIn } from "./PlanCaseImport";
 import PlanDetail from "./PlanDetail";
 import PlanExecution from "./PlanExecution";
-import { PLAN_STATUSES, STATUS_COLOR, copyPlanLink, cyclesOf, latestCycle, recordInCycle, removeCycle, startCycle, statusOf } from "./planModel";
+import { PLAN_STATUSES, STATUS_COLOR, copyPlanLink, nextPlanKey, cyclesOf, latestCycle, recordInCycle, removeCycle, startCycle, statusOf } from "./planModel";
 import { loadCases, loadPlans, persistCases, persistPlans } from "./store";
 import { createCase, normalizeCase } from "./testCases";
 import { EmptyNote, PageHeader, Pill, button, card, cardTitle, input, muted, pct, plural, primaryButton } from "./viewKit";
 
 const keyNumber = (plan) => Number(String(plan.key || "").replace(/^TP-/, "")) || 0;
-
-/** The next free plan key, TP-1, TP-2…, never reusing a deleted plan's. */
-const nextPlanKey = (plans) => `TP-${Math.max(0, ...plans.map(keyNumber)) + 1}`;
 
 /** Gives keyless plans (saved before keys existed) one each, in creation order. */
 function withKeys(plans) {

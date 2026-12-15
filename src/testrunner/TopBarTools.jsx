@@ -92,7 +92,7 @@ export function LiveStatus() {
 
 const HELP_TOPICS = [
   ["Dashboard", "Pass rate, execution trend and the latest runs across every suite."],
-  ["Test Explorer", "Record a test in the browser, replay it, and file it into suites."],
+  ["Automation Tests", "Record a test in the browser, replay it, and file it into suites."],
   ["Test Cases & Plans", "Write manual cases in folders, link them to recorded tests, and group them into plans to run."],
   ["Results", "Every run with its per-test breakdown, what is failing, and the Extent report."],
   ["CI/CD Pipelines", "Generate a pipeline or a browser schedule that runs your suites."],
