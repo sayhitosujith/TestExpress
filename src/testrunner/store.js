@@ -280,5 +280,23 @@ export const loadPlans = () => {
 /** Same contract as persistRecorded: null on success, a reason on failure. */
 export const persistPlans = (list) => writeJson(PLANS_KEY, list, "the test plans");
 
+// The CI/CD dialog's choices: { provider, browsers, trigger, tag, branch }.
+// Browser only, like the plans: they shape a file the person downloads, not
+// anything the workspace shares.
+export const PIPELINE_KEY = "testrunner.pipeline";
+
+/** The saved CI/CD choices, or {} when none are stored or the entry is unreadable. */
+export const loadPipelineSettings = () => {
+  try {
+    const v = JSON.parse(localStorage.getItem(PIPELINE_KEY));
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+};
+
+/** Same contract as persistRecorded: null on success, a reason on failure. */
+export const persistPipelineSettings = (settings) => writeJson(PIPELINE_KEY, settings, "the pipeline settings");
+
 // Same contract as persistRecorded: null on success, a reason on failure.
 export const persistProjects = (list) => writeJson(PROJECTS_KEY, list, "the folders and projects");

@@ -143,9 +143,11 @@ import {
   RECORDED_KEY,
   RUNS_KEY,
   SCHEDULES_KEY,
+  loadPipelineSettings,
   loadProjects,
   loadRecorded,
   loadTestData,
+  persistPipelineSettings,
   persistProjects,
   persistRecorded,
   persistTestData,
@@ -12888,12 +12890,32 @@ function ResultsPage({ runs, tests, suiteNameOf, blocked, activeBatchId, onOpenT
 // the exact secret names those tests read, which is the part that is fiddly to
 // get right by hand.
 function CicdModal({ testData, tests, suite, parallel, onClose }) {
-  const [provider, setProvider] = useState("github");
-  const [browsers, setBrowsers] = useState(["chromium"]);
-  const [trigger, setTrigger] = useState("push");
-  const [tag, setTag] = useState("");
-  const [branch, setBranch] = useState("main");
+  // Reopened as it was left. Each saved value is checked against what is on
+  // offer now, so one that no longer exists falls back rather than producing
+  // a pipeline for a provider, engine or trigger this version cannot write.
+  const saved = useMemo(() => {
+    const s = loadPipelineSettings();
+    const ids = (list) => new Set(list.map((o) => o.id));
+    const browserIds = ids(BROWSERS);
+    const picked = Array.isArray(s.browsers) ? s.browsers.filter((b) => browserIds.has(b)) : [];
+    return {
+      provider: ids(PROVIDERS).has(s.provider) ? s.provider : "github",
+      browsers: picked.length ? picked : ["chromium"],
+      trigger: ids(TRIGGERS).has(s.trigger) ? s.trigger : "push",
+      tag: typeof s.tag === "string" ? s.tag : "",
+      branch: typeof s.branch === "string" && s.branch.trim() ? s.branch : "main",
+    };
+  }, []);
+  const [provider, setProvider] = useState(saved.provider);
+  const [browsers, setBrowsers] = useState(saved.browsers);
+  const [trigger, setTrigger] = useState(saved.trigger);
+  const [tag, setTag] = useState(saved.tag);
+  const [branch, setBranch] = useState(saved.branch);
   const [tab, setTab] = useState("pipeline"); // pipeline | schedule
+  // Saved as they change, so Done, ✕, Escape and a click outside all keep them.
+  useEffect(() => {
+    persistPipelineSettings({ provider, browsers, trigger, tag, branch });
+  }, [provider, browsers, trigger, tag, branch]);
 
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
@@ -12913,6 +12935,10 @@ function CicdModal({ testData, tests, suite, parallel, onClose }) {
     (tests || []).forEach((t) => tagsOf(t).forEach((x) => out.includes(x) || out.push(x)));
     return out.sort();
   }, [tests]);
+  // A remembered tag that no test carries any more would filter to nothing.
+  useEffect(() => {
+    if (tag && !knownTags.includes(tag)) setTag("");
+  }, [tag, knownTags]);
 
   const generated = useMemo(
     () => toPipeline(provider, { browsers, trigger, tag, branch, set: liveSet, parallel }),
