@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/playwright:v1.62.0-jammy
+FROM mcr.microsoft.com/playwright:v1.66.0-jammy
 
 # Node bundles its own CA list at compile time and does not read the OS trust
 # store on its own -- refreshing the OS certificates alone (a prior version of
