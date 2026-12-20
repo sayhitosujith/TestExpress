@@ -69,6 +69,54 @@ const CTA_LABELS = {
 };
 
 /**
+ * Named sources for the referrer hosts worth recognising. Matched on the host
+ * or any subdomain of it, so "uk.linkedin.com" and "l.facebook.com" fold in.
+ * Anything not listed is shown as its host: an unknown blog linking to the page
+ * is worth seeing by name, not hidden under "Other".
+ */
+const SOURCES = [
+  ["LinkedIn", ["linkedin.com", "lnkd.in"]],
+  ["Google", ["google.com", "google.co.in", "google.co.uk", "googleadservices.com"]],
+  ["Bing", ["bing.com"]],
+  ["DuckDuckGo", ["duckduckgo.com"]],
+  ["GitHub", ["github.com"]],
+  ["X (Twitter)", ["x.com", "twitter.com", "t.co"]],
+  ["Facebook", ["facebook.com", "fb.com"]],
+  ["Instagram", ["instagram.com"]],
+  ["YouTube", ["youtube.com", "youtu.be"]],
+  ["Reddit", ["reddit.com"]],
+  ["ChatGPT", ["chatgpt.com", "chat.openai.com"]],
+];
+
+/**
+ * The traffic source a referrer host stands for.
+ *
+ * @param {string|null} host the referring host, without "www.", or null when
+ *   the browser sent no referrer.
+ * @param {string} [ownHost] this site's host: a referrer from it is a reload
+ *   or a link from another of its pages, not outside traffic.
+ * @returns {string} "Direct", "This site", a named source, or the host itself.
+ */
+export function trafficSource(host, ownHost) {
+  // No referrer: typed in, bookmarked, or from an app (most mobile LinkedIn
+  // and email clients strip it), so "Direct" undercounts nothing on purpose.
+  if (!host) return "Direct";
+  const h = String(host).toLowerCase();
+  if (ownHost && h === String(ownHost).toLowerCase().replace(/^www\./, "")) return "This site";
+  const within = (domain) => h === domain || h.endsWith("." + domain);
+  const named = SOURCES.find(([, domains]) => domains.some(within));
+  return named ? named[0] : h;
+}
+
+/** Device buckets as the panel names them, in the order it lists them. */
+export const DEVICES = [
+  { id: "desktop", label: "Desktop", note: "1024px and wider" },
+  { id: "tablet", label: "Tablet", note: "640–1023px" },
+  { id: "mobile", label: "Mobile", note: "under 640px" },
+  { id: "unknown", label: "Not recorded", note: "logged before screen width was" },
+];
+
+/**
  * A call-to-action id as a person should read it.
  *
  * @param {string} id the recorded target.

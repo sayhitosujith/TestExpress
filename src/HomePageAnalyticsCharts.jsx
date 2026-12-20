@@ -119,17 +119,156 @@ export function Segmented({ label, options, value, onChange, size = "md" }) {
  * a time, and drawing them as three bars would invite a comparison between
  * quantities that do not share a scale.
  */
-export function Stat({ label, value, note }) {
+export function Stat({ label, value, note, previous, days }) {
   return (
-    <div className="flex-1 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 px-4 py-3">
+    <div className="relative overflow-hidden rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-5 py-5 shadow-sm">
+      {/* A thin theme-coloured rule along the top: marks these three as the
+          headline figures without a second colour competing with the charts. */}
+      <span className="absolute inset-x-0 top-0 h-1" style={{ background: MARK }} aria-hidden="true" />
+      <div className="text-[11px] font-bold uppercase tracking-widest text-gray-500 dark:text-gray-400">{label}</div>
       {/* Proportional figures rather than tabular: nothing is stacked under
           this, and equal-width digits make a number at this size look gappy. */}
-      <div className="text-2xl font-black text-gray-900 dark:text-gray-100">
+      <div className="mt-2 text-4xl font-black tracking-tight text-gray-900 dark:text-gray-100">
         {value.toLocaleString()}
       </div>
-      <div className="mt-0.5 text-xs font-semibold text-gray-600 dark:text-gray-300">{label}</div>
-      {note && <div className="mt-0.5 text-[11px] text-gray-500 dark:text-gray-400">{note}</div>}
+      {note && <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">{note}</div>}
+      {previous != null && <Change value={value} previous={previous} days={days} />}
     </div>
+  );
+}
+
+/**
+ * How a figure moved against the window before it, of the same length.
+ *
+ * Words beside the arrow, not colour alone: green and red are the usual
+ * reading, but the arrow and the sign carry it for anyone who cannot tell
+ * them apart. A rise from nothing has no percentage, so it says so instead of
+ * printing an infinite one.
+ */
+function Change({ value, previous, days }) {
+  const span = "the previous " + days + " days";
+  let text;
+  let tone = "bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300";
+  if (!previous) {
+    if (!value) return null;
+    text = "New — none in " + span;
+  } else {
+    const pct = Math.round(((value - previous) / previous) * 100);
+    if (pct === 0) text = "No change on " + span;
+    else {
+      text = (pct > 0 ? "↑ " : "↓ ") + Math.abs(pct) + "% on " + span;
+      tone =
+        pct > 0
+          ? "bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300"
+          : "bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300";
+    }
+  }
+  return (
+    <div
+      className={"mt-3 inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold " + tone}
+      title={previous.toLocaleString() + " in " + span}
+    >
+      {text}
+    </div>
+  );
+}
+
+/** Monday first, the way a working week is read; values are SQLite's %w. */
+const WEEK = [
+  { dow: 1, label: "Mon" },
+  { dow: 2, label: "Tue" },
+  { dow: 3, label: "Wed" },
+  { dow: 4, label: "Thu" },
+  { dow: 5, label: "Fri" },
+  { dow: 6, label: "Sat" },
+  { dow: 0, label: "Sun" },
+];
+
+const hourSpan = (h) => String(h).padStart(2, "0") + ":00–" + String((h + 1) % 24).padStart(2, "0") + ":00";
+
+const HOUR_VIEWS = [
+  { value: "grid", label: "Heatmap", hint: "Darker is busier" },
+  { value: "table", label: "Table", hint: "Each day's total and busiest hour" },
+];
+
+/**
+ * Visits by weekday and hour, in the reader's local time.
+ *
+ * A heatmap because the question is "when", across two cycles at once, and a
+ * 7 × 24 grid answers it at a glance where a 168-bar chart would not. One hue
+ * at varying strength, matching every other mark here: it is a magnitude, not
+ * a category. Empty slots stay grey rather than faintest blue, so "nobody came"
+ * reads differently from "one person came".
+ *
+ * @param {{hours: {dow: number, hour: number, visits: number}[]}} props only
+ *   the slots that had visits; the rest of the week is filled in here.
+ */
+export function HourGrid({ hours }) {
+  const [view, setView] = useState("grid");
+  const { at, max, busiest, days } = useMemo(() => {
+    const cells = new Map(hours.map((r) => [r.dow + ":" + r.hour, r.visits]));
+    const get = (dow, hour) => cells.get(dow + ":" + hour) || 0;
+    let top = null;
+    for (const r of hours) if (!top || r.visits > top.visits) top = r;
+    const perDay = WEEK.map(({ dow, label }) => {
+      let total = 0;
+      let peak = null;
+      for (let h = 0; h < 24; h++) {
+        const n = get(dow, h);
+        total += n;
+        if (n && (!peak || n > peak.n)) peak = { h, n };
+      }
+      return { label, total, peak };
+    });
+    return { at: get, max: Math.max(1, ...hours.map((r) => r.visits)), busiest: top, days: perDay };
+  }, [hours]);
+
+  const dayName = (dow) => WEEK.find((d) => d.dow === dow).label;
+
+  return (
+    <ChartFrame title="Busiest days and hours" view={view} onView={setView} views={HOUR_VIEWS}>
+      {hours.length === 0 ? (
+        <p className="text-xs text-gray-500 dark:text-gray-400">No visits in this window.</p>
+      ) : view === "table" ? (
+        <DataTable
+          head={["Day", "Visits", "Busiest hour"]}
+          rows={days.map((d) => [d.label, d.total.toLocaleString(), d.peak ? hourSpan(d.peak.h) + " · " + d.peak.n : "—"])}
+        />
+      ) : (
+        <div>
+          <div className="grid gap-[3px]" style={{ gridTemplateColumns: "34px repeat(24, minmax(0, 1fr))" }}>
+            <span />
+            {Array.from({ length: 24 }, (_, h) => (
+              <span key={h} className="text-[10px] leading-none text-gray-400 dark:text-gray-500">
+                {h % 6 === 0 ? String(h).padStart(2, "0") : ""}
+              </span>
+            ))}
+            {WEEK.map(({ dow, label }) => (
+              <React.Fragment key={dow}>
+                <span className="text-[11px] leading-[18px] text-gray-500 dark:text-gray-400">{label}</span>
+                {Array.from({ length: 24 }, (_, h) => {
+                  const n = at(dow, h);
+                  return (
+                    <span
+                      key={h}
+                      title={label + " " + hourSpan(h) + " — " + n.toLocaleString() + (n === 1 ? " visit" : " visits")}
+                      className={"h-[18px] rounded-[3px] " + (n ? "" : "bg-gray-100 dark:bg-gray-900")}
+                      style={n ? { background: MARK, opacity: 0.2 + 0.8 * (n / max) } : undefined}
+                    />
+                  );
+                })}
+              </React.Fragment>
+            ))}
+          </div>
+          {busiest && (
+            <p className="mt-2 text-[11px] text-gray-500 dark:text-gray-400">
+              Busiest: <span className="font-semibold text-gray-700 dark:text-gray-200">{dayName(busiest.dow)} {hourSpan(busiest.hour)}</span>
+              {" "}· {busiest.visits.toLocaleString()} {busiest.visits === 1 ? "visit" : "visits"} · your local time
+            </p>
+          )}
+        </div>
+      )}
+    </ChartFrame>
   );
 }
 

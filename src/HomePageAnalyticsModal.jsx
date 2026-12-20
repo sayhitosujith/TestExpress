@@ -8,13 +8,14 @@ import {
 // The vocabulary the landing page writes: the section order, and readable names
 // for the calls to action. Imported rather than restated so a button renamed on
 // the page is renamed here too.
-import { HOMEPAGE_SECTIONS, ctaLabel } from "./homePageTracking";
+import { DEVICES, HOMEPAGE_SECTIONS, ctaLabel, trafficSource } from "./homePageTracking";
 // The marks. Everything about how a figure is drawn — which encodings a chart
 // offers, how a bar is shaped, what the hover layer says — lives next door, so
 // this file stays about fetching the numbers and laying the panel out.
 import {
   BarList,
   DailyVisits,
+  HourGrid,
   Segmented,
   Stat,
   densify,
@@ -23,6 +24,19 @@ import VisitorMap from "./HomePageAnalyticsMap";
 
 /** The windows offered. Short enough to read a launch, long enough for a trend. */
 const RANGES = [7, 30, 90];
+
+/**
+ * One chart's card. The charts draw their own heading and view picker; this
+ * only gives each a surface of its own, so a two-column grid of them reads as
+ * separate figures rather than one long list.
+ */
+function Panel({ children }) {
+  return (
+    <div className="min-w-0 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5 shadow-sm">
+      {children}
+    </div>
+  );
+}
 
 /** A count as a share of the visits it came from, rounded to a whole percent. */
 const share = (n, total) => (total ? Math.round((n / total) * 100) : 0);
@@ -175,6 +189,42 @@ export default function HomePageAnalyticsModal({ refreshMs = 0, refreshLabel, on
     }));
   }, [data]);
 
+  // Several hosts can be one source (linkedin.com and lnkd.in are both
+  // LinkedIn), so they are folded together here, where the names live.
+  const sourceRows = useMemo(() => {
+    if (!data || !data.referrers) return [];
+    const bySource = new Map();
+    for (const r of data.referrers) {
+      const name = trafficSource(r.host, window.location.hostname);
+      const into = bySource.get(name) || { visits: 0, clicked: 0 };
+      into.visits += r.visits;
+      into.clicked += r.clicked;
+      bySource.set(name, into);
+    }
+    return [...bySource.entries()]
+      .sort((a, b) => b[1].visits - a[1].visits)
+      .map(([name, { visits, clicked }]) => ({
+        key: name,
+        label: name,
+        value: visits,
+        caption: visits.toLocaleString() + " · " + share(clicked, visits) + "% clicked",
+      }));
+  }, [data]);
+
+  const deviceRows = useMemo(() => {
+    if (!data || !data.devices) return [];
+    const counted = new Map(data.devices.map((d) => [d.device, d]));
+    return DEVICES.filter(({ id }) => counted.has(id)).map(({ id, label, note }) => {
+      const { visits, clicked } = counted.get(id);
+      return {
+        key: id,
+        label: label + " (" + note + ")",
+        value: visits,
+        caption: share(visits, data.visits) + "% · " + visits.toLocaleString() + " · " + share(clicked, visits) + "% clicked",
+      };
+    });
+  }, [data]);
+
   const sectionRows = useMemo(() => {
     if (!data) return [];
     const counted = new Map(data.sections.map((r) => [r.section, r.visits]));
@@ -207,7 +257,7 @@ export default function HomePageAnalyticsModal({ refreshMs = 0, refreshLabel, on
         role="dialog"
         aria-modal="true"
         aria-label="HomePage analytics"
-        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white dark:bg-gray-800 shadow-xl"
+        className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white dark:bg-gray-800 shadow-2xl"
       >
         <div className="flex items-center gap-2 border-b border-gray-200 dark:border-gray-700 px-6 py-4">
           <ChartBarIcon className="h-5 w-5 text-gray-500 dark:text-gray-400" />
@@ -251,7 +301,7 @@ export default function HomePageAnalyticsModal({ refreshMs = 0, refreshLabel, on
           </button>
         </div>
 
-        <div className="flex-1 space-y-7 overflow-y-auto px-6 py-5">
+        <div className="flex-1 space-y-6 overflow-y-auto bg-gray-50 dark:bg-gray-900/40 px-6 py-6">
           {error && (
             <p className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/30 px-3 py-2 text-sm text-red-800 dark:text-red-200">
               {error}
@@ -268,35 +318,88 @@ export default function HomePageAnalyticsModal({ refreshMs = 0, refreshLabel, on
 
           {data && data.visits > 0 && (
             <>
-              <div className="flex flex-wrap gap-3">
-                <Stat label="Visits" value={data.visits} note={"Last " + data.days + " days"} />
+              <div className="grid gap-4 sm:grid-cols-3">
+                <Stat
+                  label="Visits"
+                  value={data.visits}
+                  note={"Last " + data.days + " days"}
+                  previous={data.previous && data.previous.visits}
+                  days={data.days}
+                />
                 <Stat
                   label="Visits that clicked"
                   value={data.visitsWithCta}
                   note={share(data.visitsWithCta, data.visits) + "% of visits"}
+                  previous={data.previous && data.previous.visitsWithCta}
+                  days={data.days}
                 />
-                <Stat label="Clicks" value={data.ctaClicks} note="Every press, repeats included" />
+                <Stat
+                  label="Clicks"
+                  value={data.ctaClicks}
+                  note="Every press, repeats included"
+                  previous={data.previous && data.previous.ctaClicks}
+                  days={data.days}
+                />
               </div>
 
-              <DailyVisits series={series} />
+              <Panel>
+                <DailyVisits series={series} />
+              </Panel>
 
-              <VisitorMap countries={data.countries} visits={data.visits} />
+              {/* Two per row on a wide screen, paired by the question they
+                  answer together: who came and from where, what on and when,
+                  and what they did once here. */}
+              <div className="grid gap-6 lg:grid-cols-2">
+                <Panel>
+                  <VisitorMap countries={data.countries} visits={data.visits} />
+                </Panel>
 
-              <BarList
-                title="Where they clicked"
-                rows={ctaRows}
-                max={Math.max(1, ...ctaRows.map((r) => r.value))}
-                empty="Nobody pressed anything in this window."
-                valueHeading="Clicks"
-              />
+                {/* Shares of the visits, so these bars are measured against
+                    the total rather than against the biggest row. */}
+                <Panel>
+                  <BarList
+                    title="Traffic sources"
+                    rows={sourceRows}
+                    max={data.visits}
+                    empty="No sources recorded in this window."
+                    valueHeading="Visits · clicked"
+                  />
+                </Panel>
 
-              <BarList
-                title="How far down they got"
-                rows={sectionRows}
-                max={data.visits}
-                empty="No sections reached."
-                valueHeading="Reach"
-              />
+                <Panel>
+                  <BarList
+                    title="Devices"
+                    rows={deviceRows}
+                    max={data.visits}
+                    empty="No screen widths recorded in this window."
+                    valueHeading="Share · visits · clicked"
+                  />
+                </Panel>
+
+                <Panel>
+                  <HourGrid hours={data.hours || []} />
+                </Panel>
+
+                <Panel>
+                  <BarList
+                    title="Where they clicked"
+                    rows={ctaRows}
+                    max={Math.max(1, ...ctaRows.map((r) => r.value))}
+                    empty="Nobody pressed anything in this window."
+                    valueHeading="Clicks"
+                  />
+                </Panel>
+
+                <Panel>
+                  <BarList
+                    title="How far down they got"
+                    rows={sectionRows}
+                    max={data.visits}
+                    empty="No sections reached."
+                    valueHeading="Reach"
+                  />
+                </Panel>
+              </div>
             </>
           )}
 
@@ -349,7 +452,9 @@ export default function HomePageAnalyticsModal({ refreshMs = 0, refreshLabel, on
             looked up on this server from its IP address, and only the country is kept, never
             the address. A visit is one page
             load, so someone who opens the page twice is two visits, and a section counts
-            once per visit however often they scroll back past it. Days are UTC.
+            once per visit however often they scroll back past it. Days are UTC, except the
+            busiest-hours grid, which is in your local time. A source is the site that linked
+            here; "Direct" includes apps that send no referrer, which many mobile apps do.
           </p>
         </div>
       </div>

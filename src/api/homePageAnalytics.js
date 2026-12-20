@@ -18,12 +18,17 @@ const SUMMARY = `${API_BASE}/api/homepage-analytics`;
  * @param {{days?: number}} [options] the window; the server clamps it to 1–365
  *   and falls back to 30.
  * @returns {Promise<{days: number, visits: number, ctaClicks: number,
- *   visitsWithCta: number, daily: object[], ctas: object[],
- *   sections: object[]}>} the summary.
+ *   visitsWithCta: number, previous: object, daily: object[], ctas: object[],
+ *   sections: object[], countries: object[], referrers: object[],
+ *   devices: object[], hours: object[]}>} the summary; see homePageSummary in
+ *   src/Backend/actionsDb.js for each field.
  */
 export async function getHomePageAnalytics({ days } = {}) {
   try {
-    const { data } = await axios.get(SUMMARY, { params: { days } });
+    // The reader's offset from UTC, so the weekday-and-hour grid is in their
+    // own time. getTimezoneOffset is minutes WEST, hence the sign flip.
+    const tz = -new Date().getTimezoneOffset();
+    const { data } = await axios.get(SUMMARY, { params: { days, tz } });
     return data;
   } catch (err) {
     throw new Error(apiMessage(err, "Could not load HomePage analytics"));

@@ -23,7 +23,10 @@ const router = express.Router();
 // guard instead of relying on someone remembering it.
 router.use(authenticate, requireRole(...PRIVILEGED_ROLES));
 
-// GET /api/homepage-analytics?days=30
+// GET /api/homepage-analytics?days=30&tz=330
+//
+// `tz` is the reader's offset from UTC in minutes east, for the weekday-and-
+// hour grid; every other figure is UTC.
 //
 // From the online copy when there is one: it holds every instance's events,
 // where the local log holds only this machine's, since its last deploy. The
@@ -31,17 +34,17 @@ router.use(authenticate, requireRole(...PRIVILEGED_ROLES));
 // panel degrades to partial figures rather than to an error. `source` says
 // which one answered.
 router.get('/', async (req, res) => {
-  const days = req.query.days;
+  const { days, tz } = req.query;
   if (homeAnalytics.store.isConfigured()) {
     try {
       const events = await homeAnalytics.events();
-      return res.json({ ...summariseEvents(events, { days }), source: 'online' });
+      return res.json({ ...summariseEvents(events, { days, tz }), source: 'online' });
     } catch (err) {
       console.warn('[homepage-analytics] online copy unavailable, using the local log:', err.message);
     }
   }
   try {
-    res.json({ ...homePageSummary({ days }), source: 'local' });
+    res.json({ ...homePageSummary({ days, tz }), source: 'local' });
   } catch (err) {
     console.error('homePageSummary failed:', err.message);
     res.status(500).json({ error: err.message });

@@ -94,6 +94,37 @@ const windowDays = (days) => {
 };
 
 /**
+ * The viewer's offset from UTC, in whole minutes east, as a SQLite modifier.
+ *
+ * Minutes rather than hours because India is +5:30: bucketing by UTC hour and
+ * shifting afterwards would put every visit in the wrong half of its hour.
+ * Clamped to the real range of offsets (UTC-12 to UTC+14), so like windowDays
+ * this is also what keeps a query string out of the SQL.
+ */
+const tzModifier = (tz) => {
+  const n = Math.round(Number(tz));
+  const minutes = Number.isFinite(n) ? Math.min(840, Math.max(-720, n)) : 0;
+  return `${minutes >= 0 ? '+' : ''}${minutes} minutes`;
+};
+
+/**
+ * The host a referrer URL names, without "www.", or null for none.
+ *
+ * Grouped by host rather than by full URL: a LinkedIn post and a LinkedIn
+ * profile are the same source to someone asking where traffic comes from, and
+ * a full URL can carry a person's search terms or tracking ids that have no
+ * business in a summary.
+ */
+const referrerHost = (referrer) => {
+  if (!referrer) return null;
+  try {
+    return new URL(String(referrer)).hostname.toLowerCase().replace(/^www\./, '') || null;
+  } catch {
+    return null;
+  }
+};
+
+/**
  * What the landing page did over the last `days` days.
  *
  * Counts are deliberately of two kinds and the difference matters when reading
@@ -101,19 +132,32 @@ const windowDays = (days) => {
  * them. A single visitor pressing one button eleven times is a real thing that
  * happens, and reporting only the first number would make it look like traffic.
  *
- * Timestamps are UTC, because created_at is written with datetime('now').
+ * Timestamps are UTC, because created_at is written with datetime('now'),
+ * except the weekday-and-hour grid, which is shifted to the viewer's `tz` so
+ * "busiest at 10am" means 10am where they are reading it.
  *
- * @param {{days?: number, source?: DatabaseSync}} [options] the window, 1–365
- *   days, default 30; and the database whose action_logs to read, default the
+ * Per-segment click rates (by source and by device) count a visit as having
+ * clicked when any call-to-action row carries its visit id, which is the same
+ * definition `visitsWithCta` uses for the whole window.
+ *
+ * @param {{days?: number, tz?: number, source?: DatabaseSync}} [options] the
+ *   window, 1–365 days, default 30; the viewer's offset from UTC in minutes
+ *   east, default 0; and the database whose action_logs to read, default the
  *   local log (summariseEvents passes an in-memory copy of the online rows).
  * @returns {{days: number, visits: number, ctaClicks: number,
- *   visitsWithCta: number, daily: object[], ctas: object[],
- *   sections: object[], countries: {country: string|null, visits: number}[]}}
- *   the summary.
+ *   visitsWithCta: number, previous: {visits: number, ctaClicks: number,
+ *   visitsWithCta: number}, daily: object[], ctas: object[],
+ *   sections: object[], countries: {country: string|null, visits: number}[],
+ *   referrers: {host: string|null, visits: number, clicked: number}[],
+ *   devices: {device: string, visits: number, clicked: number}[],
+ *   hours: {dow: number, hour: number, visits: number}[]}} the summary.
  */
-function homePageSummary({ days, source = db } = {}) {
+function homePageSummary({ days, tz, source = db } = {}) {
   const span = windowDays(days);
   const since = `-${span} days`;
+  // The window before this one, the same length, for "up 30% on last week".
+  const before = `-${span * 2} days`;
+  const local = tzModifier(tz);
 
   const one = (sql, ...params) => source.prepare(sql).get(...params);
   const many = (sql, ...params) => source.prepare(sql).all(...params);
@@ -181,11 +225,84 @@ function homePageSummary({ days, source = db } = {}) {
     since,
   );
 
+  const previous = one(
+    `SELECT
+       (SELECT COUNT(*) FROM action_logs
+         WHERE action = ? AND created_at >= datetime('now', ?) AND created_at < datetime('now', ?)) AS visits,
+       (SELECT COUNT(*) FROM action_logs
+         WHERE action = ? AND created_at >= datetime('now', ?) AND created_at < datetime('now', ?)) AS ctaClicks,
+       (SELECT COUNT(DISTINCT ${VISIT}) FROM action_logs
+         WHERE action = ? AND created_at >= datetime('now', ?) AND created_at < datetime('now', ?)) AS visitsWithCta`,
+    HOMEPAGE_VIEW, before, since,
+    HOMEPAGE_CTA, before, since,
+    HOMEPAGE_CTA, before, since,
+  );
+
+  // The visits in this window that pressed anything, joined back to each
+  // visit's own row so a segment can say what share of its visits clicked.
+  const VIEWS_WITH_CLICKS = `
+    FROM action_logs v
+    LEFT JOIN (SELECT DISTINCT ${VISIT} AS vid FROM action_logs
+                WHERE action = ? AND created_at >= datetime('now', ?)) c
+      ON c.vid = json_extract(v.payload, '$.visitId')
+    WHERE v.action = ? AND v.created_at >= datetime('now', ?)`;
+
+  // Grouped by raw referrer here and by host below: SQLite has no URL parser,
+  // and the hosts are few enough that folding them in JavaScript costs nothing.
+  const byReferrer = many(
+    `SELECT json_extract(v.payload, '$.referrer') AS referrer,
+            COUNT(*) AS visits, COUNT(c.vid) AS clicked
+     ${VIEWS_WITH_CLICKS}
+     GROUP BY referrer`,
+    HOMEPAGE_CTA, since, HOMEPAGE_VIEW, since,
+  );
+  const hosts = new Map();
+  for (const row of byReferrer) {
+    const host = referrerHost(row.referrer);
+    const into = hosts.get(host) || { host, visits: 0, clicked: 0 };
+    into.visits += row.visits;
+    into.clicked += row.clicked;
+    hosts.set(host, into);
+  }
+
+  // The page's own breakpoints (Tailwind's sm and lg), so "tablet" here is
+  // the layout a tablet visitor actually saw. Visits logged before the width
+  // was recorded are "unknown" rather than dropped, so the rows still sum to
+  // `visits`.
+  const devices = many(
+    `SELECT CASE
+              WHEN json_extract(v.payload, '$.viewport') IS NULL THEN 'unknown'
+              WHEN json_extract(v.payload, '$.viewport') < 640 THEN 'mobile'
+              WHEN json_extract(v.payload, '$.viewport') < 1024 THEN 'tablet'
+              ELSE 'desktop'
+            END AS device,
+            COUNT(*) AS visits, COUNT(c.vid) AS clicked
+     ${VIEWS_WITH_CLICKS}
+     GROUP BY device`,
+    HOMEPAGE_CTA, since, HOMEPAGE_VIEW, since,
+  );
+
+  // %w is 0 for Sunday. Only the slots that had visits are returned; the
+  // panel fills in the rest of the week.
+  const hours = many(
+    `SELECT CAST(strftime('%w', created_at, ?) AS INTEGER) AS dow,
+            CAST(strftime('%H', created_at, ?) AS INTEGER) AS hour,
+            COUNT(*) AS visits
+       FROM action_logs
+      WHERE action = ? AND created_at >= datetime('now', ?)
+      GROUP BY dow, hour`,
+    local, local, HOMEPAGE_VIEW, since,
+  );
+
   return {
     days: span,
     visits,
     ctaClicks: cta.clicks,
     visitsWithCta: cta.visits,
+    previous: { ...previous },
+    referrers: [...hosts.values()].sort((a, b) => b.visits - a.visits),
+    devices: devices.map((r) => ({ ...r })),
+    hours: hours.map((r) => ({ ...r })),
     // Spread out of their null-prototype rows so the response serialises as
     // plain objects rather than as whatever node:sqlite handed back.
     daily: daily.map((r) => ({ ...r })),
@@ -219,10 +336,11 @@ const toSqliteTime = (value) => {
  * random per-visit id, so two different events never share all three.
  *
  * @param {object[]} events mirrored events: {id, action, created_at, payload}.
- * @param {{days?: number}} [options] the window, as for homePageSummary.
+ * @param {{days?: number, tz?: number}} [options] the window and the viewer's
+ *   offset from UTC, as for homePageSummary.
  * @returns {object} the summary, in homePageSummary's shape.
  */
-function summariseEvents(events, { days } = {}) {
+function summariseEvents(events, { days, tz } = {}) {
   const mem = new DatabaseSync(':memory:');
   try {
     mem.exec(ACTION_LOGS_DDL);
@@ -240,7 +358,7 @@ function summariseEvents(events, { days } = {}) {
       insert.run(e.action, payload, at);
     }
     mem.exec('COMMIT');
-    return homePageSummary({ days, source: mem });
+    return homePageSummary({ days, tz, source: mem });
   } finally {
     mem.close();
   }
