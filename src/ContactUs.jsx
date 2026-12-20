@@ -11,6 +11,29 @@ const SKY_DEEP = "var(--theme-600)";
 const NAVY = "var(--theme-navy)";
 
 const EMPTY_FORM = { name: "", email: "", subject: "", message: "" };
+
+const ICON = {
+  clock: "M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+  mail: "M3 7l9 6 9-6M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z",
+  chat: "M8 10h8M8 14h5M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.2A8 8 0 1 1 21 12Z",
+};
+
+// Only what routes/contact.js actually does: it stores the message, emails
+// the team, and sends the visitor an automatic confirmation.
+const PROMISES = [
+  { icon: "clock", title: "Reply within 24 hours", text: "A real person on the team reads every message and answers by email." },
+  { icon: "mail", title: "Confirmation by email", text: "You'll get an email confirming we've received your message." },
+  { icon: "chat", title: "Anything about the product", text: "Bugs, feature ideas, setup questions, or a demo for your team." },
+];
+
+/** A stroked line icon from ICON, sized to sit beside a line of text. */
+function Icon({ name }) {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={ICON[name]} />
+    </svg>
+  );
+}
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
@@ -67,7 +90,8 @@ function ContactUs() {
   const label = "block text-xs font-bold uppercase tracking-[0.12em] mb-2";
 
   return (
-    <div className="hp min-h-screen bg-[#f5f8fb]">
+    // Column flex so the footer sits at the bottom even on a tall screen.
+    <div className="hp min-h-screen flex flex-col bg-[#f5f8fb]">
       {/* The home page's palette, from the theme variables a Super Admin
           sets (./themeColors), so this page recolours with it. */}
       <style>{`
@@ -81,8 +105,8 @@ function ContactUs() {
           width: 100%;
           background: #fff;
           border: 1px solid #e2e8f0;
-          border-radius: 14px;
-          padding: 12px 14px;
+          border-radius: 10px;
+          padding: 11px 14px;
           color: #0f172a;
           font-size: 14px;
           outline: none;
@@ -132,7 +156,7 @@ function ContactUs() {
 
       {/* ── Heading band: the home hero's gradient, shorter ─────── */}
       <header
-        className="text-center px-6 pt-36 pb-28"
+        className="text-center px-6 pt-32 pb-36"
         style={{ background: "linear-gradient(180deg, var(--theme-200) 0%, var(--theme-100) 45%, var(--theme-50) 75%, #f5f8fb 100%)" }}
       >
         <div
@@ -148,101 +172,141 @@ function ContactUs() {
         >
           Contact Us
         </h1>
-        <p className="mt-5 text-[#334155] text-lg leading-relaxed max-w-xl mx-auto">
+        <p className="mt-4 text-[#475569] text-lg leading-relaxed max-w-xl mx-auto">
           Questions, feedback, or something not working the way you expect? Send us a message and we'll get back to you.
         </p>
       </header>
 
       {/* ── Form ─────────────────────────────────────────────── */}
-      <main className="px-4 pb-24 -mt-16">
-        <form
-          onSubmit={handleSubmit}
-          noValidate
-          className="max-w-xl mx-auto rounded-[28px] bg-white border border-[color:var(--theme-100)] shadow-[0_20px_60px_rgba(15,23,42,0.08)] p-6 md:p-10 space-y-5"
-        >
-          {status === "sent" && (
-            <div
-              className="rounded-2xl border px-4 py-3 text-sm font-medium"
-              style={{ background: "var(--theme-50)", borderColor: "var(--theme-200)", color: SKY_DEEP }}
-            >
-              Thanks, your message has been sent. We'll be in touch within 24 hours, and you'll also receive a copy of
-              your message in your inbox.
-            </div>
-          )}
-          {status === "error" && (
-            <div className="rounded-2xl border border-red-200 bg-red-50 text-red-700 text-sm font-medium px-4 py-3">
-              {errorMessage}
-            </div>
-          )}
-
-          <div className="grid gap-5 sm:grid-cols-2">
-            <div>
-              <label htmlFor="name" className={label} style={{ color: NAVY }}>
-                Name
-              </label>
-              <input
-                id="name"
-                className={`contact-input${fieldErrors.name ? " has-error" : ""}`}
-                placeholder="Your name"
-                value={form.name}
-                onChange={setField("name")}
-              />
-              {fieldErrors.name && <p className="mt-1.5 text-xs text-red-600">{fieldErrors.name}</p>}
-            </div>
-
-            <div>
-              <label htmlFor="email" className={label} style={{ color: NAVY }}>
-                Email
-              </label>
-              <input
-                id="email"
-                type="email"
-                className={`contact-input${fieldErrors.email ? " has-error" : ""}`}
-                placeholder="you@example.com"
-                value={form.email}
-                onChange={setField("email")}
-              />
-              {fieldErrors.email && <p className="mt-1.5 text-xs text-red-600">{fieldErrors.email}</p>}
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="subject" className={label} style={{ color: NAVY }}>
-              Subject <span className="normal-case tracking-normal font-normal text-[#64748b]">(optional)</span>
-            </label>
-            <input
-              id="subject"
-              className="contact-input"
-              placeholder="What's this about?"
-              value={form.subject}
-              onChange={setField("subject")}
-            />
-          </div>
-
-          <div>
-            <label htmlFor="message" className={label} style={{ color: NAVY }}>
-              Message
-            </label>
-            <textarea
-              id="message"
-              rows={5}
-              className={`contact-input resize-none${fieldErrors.message ? " has-error" : ""}`}
-              placeholder="How can we help?"
-              value={form.message}
-              onChange={setField("message")}
-            />
-            {fieldErrors.message && <p className="mt-1.5 text-xs text-red-600">{fieldErrors.message}</p>}
-          </div>
-
-          <button
-            type="submit"
-            disabled={status === "sending"}
-            className="w-full rounded-full text-white font-bold text-base py-4 shadow-lg hover:shadow-xl transition-shadow disabled:opacity-60 disabled:cursor-not-allowed"
-            style={{ background: SKY }}
+      {/* ── Info panel + form, one card ─────────────────────── */}
+      <main className="flex-1 px-4 pb-20 -mt-24">
+        <div className="max-w-5xl mx-auto grid lg:grid-cols-[2fr_3fr] rounded-2xl bg-white border border-[#e2e8f0] shadow-[0_24px_64px_rgba(15,23,42,0.10)] overflow-hidden">
+          {/* After the form on phones, so the form is what a visitor sees first. */}
+          <aside
+            className="order-2 lg:order-1 relative p-8 md:p-10 text-white overflow-hidden"
+            style={{ background: "linear-gradient(160deg, var(--theme-navy) 0%, var(--theme-600) 140%)" }}
           >
-            {status === "sending" ? "Sending…" : "Send message"}
-          </button>
-        </form>
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 opacity-[0.12] pointer-events-none"
+              style={{ backgroundImage: "radial-gradient(#fff 1px, transparent 1.2px)", backgroundSize: "18px 18px" }}
+            />
+            <div className="relative">
+              <h2 className="text-2xl font-bold tracking-tight">How we can help</h2>
+              <p className="mt-2 text-sm text-white/70 leading-relaxed">
+                Questions about {branding.name}, or something to tell us — every message reaches the team directly.
+              </p>
+              <ul className="mt-8 space-y-6">
+                {PROMISES.map((p) => (
+                  <li key={p.title} className="flex gap-4">
+                    <span className="flex-shrink-0 w-10 h-10 rounded-lg bg-white/10 border border-white/15 flex items-center justify-center">
+                      <Icon name={p.icon} />
+                    </span>
+                    <span>
+                      <span className="block font-semibold text-[15px]">{p.title}</span>
+                      <span className="block mt-1 text-sm text-white/70 leading-relaxed">{p.text}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </aside>
+
+          <form
+            onSubmit={handleSubmit}
+            noValidate
+            className="order-1 lg:order-2 p-6 md:p-10 space-y-5"
+          >
+            <div className="pb-1">
+              <h2 className="text-xl font-bold" style={{ color: NAVY }}>Send us a message</h2>
+              <p className="mt-1 text-sm text-[#64748b]">Fields marked optional can be left blank.</p>
+            </div>
+            {status === "sent" && (
+              <div
+                className="rounded-lg border px-4 py-3 text-sm font-medium"
+                style={{ background: "var(--theme-50)", borderColor: "var(--theme-200)", color: SKY_DEEP }}
+              >
+                Thanks, your message has been sent. We'll be in touch within 24 hours, and you'll also get an email confirming we've received it.
+              </div>
+            )}
+            {status === "error" && (
+              <div className="rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm font-medium px-4 py-3">
+                {errorMessage}
+              </div>
+            )}
+
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div>
+                <label htmlFor="name" className={label} style={{ color: NAVY }}>
+                  Name
+                </label>
+                <input
+                  id="name"
+                  className={`contact-input${fieldErrors.name ? " has-error" : ""}`}
+                  placeholder="Your name"
+                  value={form.name}
+                  onChange={setField("name")}
+                />
+                {fieldErrors.name && <p className="mt-1.5 text-xs text-red-600">{fieldErrors.name}</p>}
+              </div>
+
+              <div>
+                <label htmlFor="email" className={label} style={{ color: NAVY }}>
+                  Email
+                </label>
+                <input
+                  id="email"
+                  type="email"
+                  className={`contact-input${fieldErrors.email ? " has-error" : ""}`}
+                  placeholder="you@example.com"
+                  value={form.email}
+                  onChange={setField("email")}
+                />
+                {fieldErrors.email && <p className="mt-1.5 text-xs text-red-600">{fieldErrors.email}</p>}
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="subject" className={label} style={{ color: NAVY }}>
+                Subject <span className="normal-case tracking-normal font-normal text-[#64748b]">(optional)</span>
+              </label>
+              <input
+                id="subject"
+                className="contact-input"
+                placeholder="What's this about?"
+                value={form.subject}
+                onChange={setField("subject")}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="message" className={label} style={{ color: NAVY }}>
+                Message
+              </label>
+              <textarea
+                id="message"
+                rows={5}
+                className={`contact-input resize-none${fieldErrors.message ? " has-error" : ""}`}
+                placeholder="How can we help?"
+                value={form.message}
+                onChange={setField("message")}
+              />
+              {fieldErrors.message && <p className="mt-1.5 text-xs text-red-600">{fieldErrors.message}</p>}
+            </div>
+
+            <button
+              type="submit"
+              disabled={status === "sending"}
+              className="w-full rounded-[10px] text-white font-semibold text-[15px] py-3.5 shadow-md hover:shadow-lg hover:brightness-105 transition disabled:opacity-60 disabled:cursor-not-allowed"
+              style={{ background: `linear-gradient(135deg, ${SKY} 0%, ${SKY_DEEP} 100%)` }}
+            >
+              {status === "sending" ? "Sending…" : "Send message"}
+            </button>
+            <p className="text-xs text-center text-[#94a3b8]">
+              We'll reply to the email address you give above.
+            </p>
+          </form>
+        </div>
       </main>
 
       <footer className="bg-white border-t border-[#e2e8f0] text-center py-6 text-xs text-[#475569]">
