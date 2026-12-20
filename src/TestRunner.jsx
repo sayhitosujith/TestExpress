@@ -12921,8 +12921,10 @@ function CicdModal({ testData, tests, suite, parallel, onClose }) {
       return prev.length === 1 ? prev : prev.filter((b) => b !== id);
     });
 
+  // Hugs its options instead of stretching to the column: a full-width bar
+  // with three buttons on its left reads as a half-drawn control.
   const seg = (options, active, pick) => (
-    <div style={REC.pace}>
+    <div style={{ ...REC.pace, display: "inline-flex", flexWrap: "wrap", maxWidth: "100%" }}>
       {options.map((o) => (
         <button
           key={o.id}
@@ -13034,7 +13036,7 @@ function CicdModal({ testData, tests, suite, parallel, onClose }) {
                   <select
                     value={tag}
                     onChange={(e) => setTag(e.target.value)}
-                    style={{ ...S.dataSetSelect, width: "100%", maxWidth: 240 }}
+                    style={{ ...S.dataInput, fontFamily: "inherit", cursor: "pointer", maxWidth: 240 }}
                     aria-label="Restrict the pipeline to one tag"
                   >
                     <option value="">All tests</option>
@@ -13073,14 +13075,17 @@ function CicdModal({ testData, tests, suite, parallel, onClose }) {
                   )}
               </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
+              {/* Sticky, and no taller than the dialog leaves room for, so the
+                  file stays in view beside whichever setting is being changed
+                  and the code is the only thing that scrolls inside it. */}
+              <div style={CI.preview}>
                 <div style={S.cicdCodeWrap}>
                   <div style={REC.codeBar}>
                     <span style={{ fontFamily: mono }}>{generated.file}</span>
                     <span style={{ flex: 1 }} />
                     <CopyButton text={generated.source} title="Copy this pipeline" />
                   </div>
-                  <pre style={{ ...REC.codeBody, maxHeight: 460, minHeight: 460 }}>{generated.source}</pre>
+                  <pre style={CI.code}>{generated.source}</pre>
                 </div>
                 <div style={CI.hint}>
                   Commit this file at <code>{generated.file}</code>. TestExpress never connects to your CI provider.
@@ -13162,8 +13167,7 @@ function CicdModal({ testData, tests, suite, parallel, onClose }) {
           )}
         </div>
 
-        <div style={S.setFoot}>
-          <span style={{ flex: 1 }} />
+        <div style={{ ...S.setFoot, gap: 8 }}>
           {tab === "pipeline" && (
             <button
               style={{ ...S.btn, ...S.btnAccent, ...S.btnIcon }}
@@ -13176,7 +13180,7 @@ function CicdModal({ testData, tests, suite, parallel, onClose }) {
               <DownloadIcon size={13} /> Download {generated.file.split("/").pop()}
             </button>
           )}
-          <button style={{ ...S.btn, ...S.btnGhost }} onClick={onClose}>
+          <button style={{ ...S.btn, ...S.btnGhost, ...S.btnIcon }} onClick={onClose}>
             Done
           </button>
         </div>
@@ -13261,6 +13265,19 @@ const CI = {
     border: "1px solid var(--tr-border)",
   },
   inlineLink: { background: "none", border: "none", padding: 0, font: "inherit", color: "var(--tr-accent)", cursor: "pointer", textDecoration: "underline" },
+  preview: { display: "flex", flexDirection: "column", gap: 8, minWidth: 0, position: "sticky", top: 0 },
+  code: {
+    ...REC.codeBody,
+    // The dialog's chrome (head, tabs, foot, padding and this pane's bar and
+    // note) takes about 300px of its 88vh.
+    height: "min(460px, calc(88vh - 300px))",
+    minHeight: 200,
+    // Unwrapped, unlike the recorder's narrow pane: in YAML a wrapped line
+    // looks like a new key or a broken comment, and this pane is wide enough
+    // that only the longest comments scroll.
+    whiteSpace: "pre",
+    wordBreak: "normal",
+  },
 };
 
 function UserMenu({ themeChoice, theme, onTheme, headless, onHeadless, selfHeal, onSelfHeal, parallel, onParallel, browser, onBrowser, refusal, settingsOpen, onSettingsOpen: setSettingsOpen }) {
