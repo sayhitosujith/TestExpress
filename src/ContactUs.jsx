@@ -4,13 +4,20 @@ import TestExpressMark from "./TestExpressMark";
 import { useBranding } from "./appBranding";
 import { sendContactMessage } from "./api/contact";
 
+// The home page's palette (see HomePage.js), as CSS variables so the theme a
+// Super Admin picks recolours this page too.
+const SKY = "var(--theme-500)";
+const SKY_DEEP = "var(--theme-600)";
+const NAVY = "var(--theme-navy)";
+
 const EMPTY_FORM = { name: "", email: "", subject: "", message: "" };
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
  * The public Contact Us page.
  *
- * Styled to match the public HomePage rather than the signed-in TestRunner
+ * Styled to match the public HomePage (light page, navy headings, the theme
+ * colour for accents) rather than the signed-in TestRunner
  * shell -- a visitor reaching this from the marketing site should never feel
  * like they have wandered into the product. Deliberately its own small header
  * rather than HomePage's, which is wired to that page's own scroll-spy and
@@ -57,133 +64,151 @@ function ContactUs() {
     }
   };
 
+  const label = "block text-xs font-bold uppercase tracking-[0.12em] mb-2";
+
   return (
-    <div className="hp min-h-screen bg-[#0b1120]">
+    <div className="hp min-h-screen bg-[#f5f8fb]">
+      {/* The home page's palette, from the theme variables a Super Admin
+          sets (./themeColors), so this page recolours with it. */}
       <style>{`
         .hp button:focus-visible,
-        .hp a:focus-visible,
-        .hp input:focus-visible,
-        .hp textarea:focus-visible {
-          outline: 2px solid #34d399;
+        .hp a:focus-visible {
+          outline: 2px solid var(--theme-500);
           outline-offset: 3px;
-          border-radius: 10px;
-        }
-        .section-pill {
-          display: inline-block;
-          padding: 6px 16px;
-          border-radius: 999px;
-          font-size: 0.7rem;
-          font-weight: 700;
-          letter-spacing: 0.12em;
-          text-transform: uppercase;
-          color: #6ee7b7;
-          background: rgba(16,185,129,0.14);
-          border: 1px solid rgba(16,185,129,0.32);
-          margin-bottom: 12px;
+          border-radius: 14px;
         }
         .contact-input {
           width: 100%;
-          background: rgba(255,255,255,0.05);
-          border: 1px solid rgba(255,255,255,0.12);
-          border-radius: 10px;
+          background: #fff;
+          border: 1px solid #e2e8f0;
+          border-radius: 14px;
           padding: 12px 14px;
-          color: #f1f5f9;
+          color: #0f172a;
           font-size: 14px;
-          transition: border-color 0.15s ease, background 0.15s ease;
+          outline: none;
+          transition: border-color 0.15s ease, box-shadow 0.15s ease;
         }
-        .contact-input::placeholder { color: #64748b; }
-        .contact-input:focus { border-color: #34d399; background: rgba(255,255,255,0.08); }
-        .contact-input.has-error { border-color: #f87171; }
+        .contact-input::placeholder { color: #94a3b8; }
+        .contact-input:focus {
+          border-color: var(--theme-500);
+          box-shadow: 0 0 0 4px rgb(var(--theme-500-rgb) / 0.15);
+        }
+        .contact-input.has-error { border-color: #ef4444; }
+        .contact-input.has-error:focus { box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.15); }
       `}</style>
 
       {/* ── Nav ──────────────────────────────────────────────── */}
-      <nav className="fixed top-0 inset-x-0 z-50 bg-[#0b1120]/90 backdrop-blur-md border-b border-white/10">
-        <div className="max-w-5xl mx-auto px-5 md:px-9 h-20 flex items-center justify-between">
+      <nav className="fixed top-0 inset-x-0 z-50 bg-white border-b border-[#e2e8f0]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-5 md:px-9 h-20 flex items-center justify-between gap-3">
           <button
             onClick={() => navigate("/HomePage")}
-            className="flex items-center gap-3"
+            className="flex min-w-0 items-center gap-2.5 sm:gap-3"
             aria-label={`${branding.name} home`}
           >
-            <TestExpressMark size={34} />
-            <span className="text-left leading-none">
-              <span className="block font-black italic tracking-[0.06em] text-[#34d399] text-lg">
+            <TestExpressMark size={40} />
+            <span className="min-w-0 text-left leading-none">
+              <span className="block truncate font-black text-xl tracking-wide" style={{ color: NAVY }}>
                 {branding.name}
               </span>
-              <span className="block text-[10px] font-semibold uppercase tracking-[0.14em] text-[#64748b] mt-1">
+              <span
+                className="block mt-1.5 truncate text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.12em] sm:tracking-[0.32em]"
+                style={{ color: SKY }}
+              >
                 {branding.tagline}
               </span>
             </span>
           </button>
           <button
             onClick={() => navigate("/HomePage")}
-            className="text-sm font-medium text-[#cbd5e1] hover:text-[#6ee7b7] transition-colors duration-200"
+            className="flex-shrink-0 px-4 sm:px-5 py-2.5 rounded-full border-2 text-sm font-bold transition-colors hover:bg-[color:var(--theme-100)]"
+            style={{ borderColor: SKY, color: SKY_DEEP }}
           >
-            ← Back to Home
+            {/* Short on phones: the full label left the wordmark too little room. */}
+            <span className="sm:hidden">← Home</span>
+            <span className="hidden sm:inline">← Back to Home</span>
           </button>
         </div>
       </nav>
 
-      {/* ── Content ──────────────────────────────────────────── */}
-      <main className="max-w-5xl mx-auto px-5 md:px-9 pt-36 pb-24">
-        <div className="max-w-xl">
-          <span className="section-pill">GET IN TOUCH</span>
-          <h1 className="text-4xl md:text-5xl font-extrabold text-white leading-tight">
-            Contact us
-          </h1>
-          <p className="mt-4 text-[#94a3b8] text-base leading-relaxed">
-            Questions, feedback, or something not working the way you expect —
-            send us a message and we'll get back to you.
-          </p>
+      {/* ── Heading band: the home hero's gradient, shorter ─────── */}
+      <header
+        className="text-center px-6 pt-36 pb-28"
+        style={{ background: "linear-gradient(180deg, var(--theme-200) 0%, var(--theme-100) 45%, var(--theme-50) 75%, #f5f8fb 100%)" }}
+      >
+        <div
+          className="inline-flex items-center gap-2.5 bg-white/70 border border-white text-xs font-bold px-4 py-2.5 rounded-full mb-6 shadow-sm"
+          style={{ color: SKY_DEEP }}
+        >
+          <span className="w-2 h-2 rounded-full inline-block" style={{ background: SKY }} />
+          Get in touch
         </div>
+        <h1
+          className="font-black leading-[1.05] tracking-tight"
+          style={{ color: NAVY, fontSize: "clamp(2.2rem, 5.5vw, 3.6rem)", textShadow: "0 8px 24px rgb(var(--theme-navy-rgb) / 0.15)" }}
+        >
+          Contact Us
+        </h1>
+        <p className="mt-5 text-[#334155] text-lg leading-relaxed max-w-xl mx-auto">
+          Questions, feedback, or something not working the way you expect? Send us a message and we'll get back to you.
+        </p>
+      </header>
 
+      {/* ── Form ─────────────────────────────────────────────── */}
+      <main className="px-4 pb-24 -mt-16">
         <form
           onSubmit={handleSubmit}
           noValidate
-          className="mt-10 max-w-xl bg-white/[0.03] border border-white/10 rounded-2xl p-6 md:p-8 space-y-5"
+          className="max-w-xl mx-auto rounded-[28px] bg-white border border-[color:var(--theme-100)] shadow-[0_20px_60px_rgba(15,23,42,0.08)] p-6 md:p-10 space-y-5"
         >
           {status === "sent" && (
-            <div className="rounded-lg border border-[#34d399]/30 bg-[#34d399]/10 text-[#6ee7b7] text-sm font-medium px-4 py-3">
-              Thanks — your message has been sent. We'll be in touch with in 24 hours. you will also receive a copy of your message in your inbox.
+            <div
+              className="rounded-2xl border px-4 py-3 text-sm font-medium"
+              style={{ background: "var(--theme-50)", borderColor: "var(--theme-200)", color: SKY_DEEP }}
+            >
+              Thanks, your message has been sent. We'll be in touch within 24 hours, and you'll also receive a copy of
+              your message in your inbox.
             </div>
           )}
           {status === "error" && (
-            <div className="rounded-lg border border-red-400/30 bg-red-400/10 text-red-300 text-sm font-medium px-4 py-3">
+            <div className="rounded-2xl border border-red-200 bg-red-50 text-red-700 text-sm font-medium px-4 py-3">
               {errorMessage}
             </div>
           )}
 
-          <div>
-            <label htmlFor="name" className="block text-xs font-semibold uppercase tracking-wide text-[#94a3b8] mb-2">
-              Name
-            </label>
-            <input
-              id="name"
-              className={`contact-input${fieldErrors.name ? " has-error" : ""}`}
-              placeholder="Your name"
-              value={form.name}
-              onChange={setField("name")}
-            />
-            {fieldErrors.name && <p className="mt-1.5 text-xs text-red-400">{fieldErrors.name}</p>}
+          <div className="grid gap-5 sm:grid-cols-2">
+            <div>
+              <label htmlFor="name" className={label} style={{ color: NAVY }}>
+                Name
+              </label>
+              <input
+                id="name"
+                className={`contact-input${fieldErrors.name ? " has-error" : ""}`}
+                placeholder="Your name"
+                value={form.name}
+                onChange={setField("name")}
+              />
+              {fieldErrors.name && <p className="mt-1.5 text-xs text-red-600">{fieldErrors.name}</p>}
+            </div>
+
+            <div>
+              <label htmlFor="email" className={label} style={{ color: NAVY }}>
+                Email
+              </label>
+              <input
+                id="email"
+                type="email"
+                className={`contact-input${fieldErrors.email ? " has-error" : ""}`}
+                placeholder="you@example.com"
+                value={form.email}
+                onChange={setField("email")}
+              />
+              {fieldErrors.email && <p className="mt-1.5 text-xs text-red-600">{fieldErrors.email}</p>}
+            </div>
           </div>
 
           <div>
-            <label htmlFor="email" className="block text-xs font-semibold uppercase tracking-wide text-[#94a3b8] mb-2">
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              className={`contact-input${fieldErrors.email ? " has-error" : ""}`}
-              placeholder="you@example.com"
-              value={form.email}
-              onChange={setField("email")}
-            />
-            {fieldErrors.email && <p className="mt-1.5 text-xs text-red-400">{fieldErrors.email}</p>}
-          </div>
-
-          <div>
-            <label htmlFor="subject" className="block text-xs font-semibold uppercase tracking-wide text-[#94a3b8] mb-2">
-              Subject <span className="normal-case font-normal text-[#64748b]">(optional)</span>
+            <label htmlFor="subject" className={label} style={{ color: NAVY }}>
+              Subject <span className="normal-case tracking-normal font-normal text-[#64748b]">(optional)</span>
             </label>
             <input
               id="subject"
@@ -195,7 +220,7 @@ function ContactUs() {
           </div>
 
           <div>
-            <label htmlFor="message" className="block text-xs font-semibold uppercase tracking-wide text-[#94a3b8] mb-2">
+            <label htmlFor="message" className={label} style={{ color: NAVY }}>
               Message
             </label>
             <textarea
@@ -206,20 +231,21 @@ function ContactUs() {
               value={form.message}
               onChange={setField("message")}
             />
-            {fieldErrors.message && <p className="mt-1.5 text-xs text-red-400">{fieldErrors.message}</p>}
+            {fieldErrors.message && <p className="mt-1.5 text-xs text-red-600">{fieldErrors.message}</p>}
           </div>
 
           <button
             type="submit"
             disabled={status === "sending"}
-            className="w-full rounded-xl bg-[#34d399] text-[#04231a] font-bold text-sm uppercase tracking-wide py-3.5 transition-opacity hover:opacity-90 disabled:opacity-60 disabled:cursor-not-allowed"
+            className="w-full rounded-full text-white font-bold text-base py-4 shadow-lg hover:shadow-xl transition-shadow disabled:opacity-60 disabled:cursor-not-allowed"
+            style={{ background: SKY }}
           >
             {status === "sending" ? "Sending…" : "Send message"}
           </button>
         </form>
       </main>
 
-      <footer className="border-t border-white/10 text-center py-6 text-xs text-[#64748b]">
+      <footer className="bg-white border-t border-[#e2e8f0] text-center py-6 text-xs text-[#475569]">
         © {new Date().getFullYear()} {branding.name}. All rights reserved.
       </footer>
     </div>
