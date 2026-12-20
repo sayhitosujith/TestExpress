@@ -14,6 +14,7 @@ const {
   sendContactAutoReply,
   sendContactReply,
   isConfigured: emailConfigured,
+  missingSettings,
 } = require('../emailNotify');
 const { authenticate, requireRole } = require('../requireRole');
 const { PRIVILEGED_ROLES } = require('../accounts');
@@ -22,6 +23,21 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // Generous enough for a real message, small enough that a script cannot use
 // this form to store megabytes of text for free.
 const MAX_MESSAGE_LENGTH = 5000;
+
+/**
+ * The 501 body for a reply attempted without email settings. Names both
+ * places the settings can live: the old text only mentioned .env, which sent
+ * an admin on the deployed site looking at a file Render never reads.
+ */
+function emailNotConfigured() {
+  return {
+    error: `Email is not configured, so a reply cannot be sent (missing: ${missingSettings().join(', ')})`,
+    setup: [
+      'On Render: set RESEND_API_KEY, CONTACT_NOTIFY_EMAIL and RESEND_FROM_EMAIL in the backend service\'s Environment settings. Saving redeploys it.',
+      'Locally: set them in src/Backend/.env and restart the backend (npm run server).',
+    ],
+  };
+}
 
 // POST /api/contact  { name, email, subject?, message }
 router.post('/', async (req, res) => {
@@ -93,13 +109,7 @@ router.post('/:id/reply', authenticate, requireRole(...PRIVILEGED_ROLES), async 
     return res.status(400).json({ error: `Reply must be under ${MAX_MESSAGE_LENGTH} characters` });
   }
   if (!emailConfigured()) {
-    return res.status(501).json({
-      error: 'Email is not configured, so a reply cannot be sent',
-      setup: [
-        'Set RESEND_API_KEY and CONTACT_NOTIFY_EMAIL in src/Backend/.env.',
-        'Restart the backend (npm run server).',
-      ],
-    });
+    return res.status(501).json(emailNotConfigured());
   }
 
   try {
@@ -150,13 +160,7 @@ router.post('/bulk-reply', authenticate, requireRole(...PRIVILEGED_ROLES), async
     return res.status(400).json({ error: `Reply must be under ${MAX_MESSAGE_LENGTH} characters` });
   }
   if (!emailConfigured()) {
-    return res.status(501).json({
-      error: 'Email is not configured, so a reply cannot be sent',
-      setup: [
-        'Set RESEND_API_KEY and CONTACT_NOTIFY_EMAIL in src/Backend/.env.',
-        'Restart the backend (npm run server).',
-      ],
-    });
+    return res.status(501).json(emailNotConfigured());
   }
 
   const results = [];

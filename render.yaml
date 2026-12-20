@@ -7,8 +7,6 @@ services:
     plan: free
     healthCheckPath: /health
     envVars:
-      - key: MONGO_URI
-        sync: false
       # Encrypts connector credentials (Settings → Connectors). Must equal the
       # value in every other backend sharing this database, local dev included.
       - key: CONNECTOR_SECRET_KEY
@@ -19,6 +17,9 @@ services:
         sync: false
       - key: CONTACT_NOTIFY_EMAIL
         sync: false
+      # The frontend's address, used for links inside emails.
+      - key: APP_URL
+        value: https://testexpressin.netlify.app
       - key: TWILIO_ACCOUNT_SID
         sync: false
       - key: TWILIO_AUTH_TOKEN

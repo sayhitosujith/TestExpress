@@ -122,7 +122,7 @@ app.get('/health/email', async (req, res) => {
   const emailNotify = require('./emailNotify');
   const configured = emailNotify.isConfigured();
   const verified = configured ? await emailNotify.verifyConnection() : { ok: false, reason: 'not configured' };
-  res.json({ configured, verified });
+  res.json({ configured, missing: emailNotify.missingSettings(), verified });
 });
 
 // Sign-in, verified server-side against a bcrypt hash. Replaces the plaintext

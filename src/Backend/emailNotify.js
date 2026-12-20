@@ -28,10 +28,24 @@ const contactNotifyEmail = process.env.CONTACT_NOTIFY_EMAIL;
 // frontend rather than localhost, so an email sent from a Render backend
 // still links somewhere the recipient can actually reach. The origin only --
 // see signInUrl in sendAccountAccessKey for the page it is joined with.
-const APP_ORIGIN = (process.env.APP_URL || 'https://testexpress-qa.netlify.app').replace(/\/+$/, '');
+const APP_ORIGIN = (process.env.APP_URL || 'https://testexpressin.netlify.app').replace(/\/+$/, '');
 
 function isConfigured() {
-  return Boolean(RESEND_API_KEY && contactNotifyEmail);
+  return missingSettings().length === 0;
+}
+
+/**
+ * Names the required email settings that are empty, so a "not configured"
+ * answer can say which one to set instead of leaving the admin to guess.
+ * Names only, never values.
+ *
+ * @returns {string[]}
+ */
+function missingSettings() {
+  return [
+    ['RESEND_API_KEY', RESEND_API_KEY],
+    ['CONTACT_NOTIFY_EMAIL', contactNotifyEmail],
+  ].filter(([, value]) => !value).map(([name]) => name);
 }
 
 /**
@@ -519,6 +533,7 @@ async function sendPlanRenewalReminder({ name, email, plan, checkoutToken, daysL
 module.exports = {
   sendContactNotification,
   sendContactAutoReply,
+  missingSettings,
   sendContactReply,
   sendAccountAccessKey,
   sendPlanRenewal,
