@@ -22,6 +22,8 @@ import { landingAfterLogin } from "./routeAccess";
 import GoogleSignIn from "./GoogleSignIn";
 // Shared with VerifyAccessKey.jsx — see the note there for why one copy.
 import { sessionFrom } from "./sessionFrom";
+// The Describe → Explore → Write → Run → Heal ring in the left panel.
+import LoopDiagram from "./LoopDiagram";
 
 /**
  * Where the email of someone who ticked "Remember Me" is kept.
@@ -330,15 +332,6 @@ function App() {
             radial-gradient(circle at 20% 80%, rgba(16,185,129,0.05) 0%, transparent 55%),
             radial-gradient(circle at 80% 20%, rgba(124,58,237,0.05) 0%, transparent 55%);
         }
-        .topo {
-          /* Dark rings now that the panel is white — white-on-white was invisible. */
-          position: absolute; inset: 0; opacity: 0.07;
-          background-image: repeating-radial-gradient(
-            circle at 60% 40%,
-            transparent 0px, transparent 28px,
-            rgba(15,23,42,0.8) 28px, rgba(15,23,42,0.8) 30px
-          );
-        }
         .panel-right {
           width: 380px; background: #ffffff;
           padding: 44px 40px; display: flex; flex-direction: column; justify-content: center;
@@ -391,7 +384,6 @@ function App() {
       <div ref={cardRef} className="login-card" onMouseDown={startDrag}>
         {/* Left Panel */}
         <div className="panel-left">
-          <div className="topo" />
           <div
             style={{
               position: "relative",
@@ -415,29 +407,19 @@ function App() {
               />
             </div>
 
-            {/* Tagline */}
+            {/* Takes the space between the logo and the footer line and centres
+                the diagram in it. The negative side margins let it use the
+                panel's padding: the side labels are the widest part, and
+                without that room the ring would have to be smaller. */}
             <div
               style={{
-                color: "#1f2937",
-                fontSize: 28,
-                fontWeight: 600,
-                lineHeight: 1.3,
-                letterSpacing: "-0.5px",
+                flex: 1,
+                display: "flex",
+                alignItems: "center",
+                margin: "16px -28px",
               }}
             >
-              Modern AI Powered
-              <br />
-              <span
-                style={{
-                  background: "linear-gradient(135deg,#7C3AED,var(--theme-500))",
-                  WebkitBackgroundClip: "text",
-                  WebkitTextFillColor: "transparent",
-                }}
-              >
-                Test Automation
-              </span>
-              <br />
-              Tool
+              <LoopDiagram name={appName} />
             </div>
 
             <div
