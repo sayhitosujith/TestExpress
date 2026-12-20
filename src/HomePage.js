@@ -1164,8 +1164,8 @@ function Welcome() {
       {/* ── Architecture ───────────────────────────────────────── */}
       <section data-section="architecture" className="py-20 px-4 bg-white overflow-hidden">
         <div className="max-w-6xl mx-auto">
-          <SectionHeading title="How It All Fits Together" tagline="Architecture">
-            Tests start in your browser, run on real engines with AI where it helps, and come back as reports, code and pipelines.
+          <SectionHeading title="Platform Architecture" tagline="How it fits together">
+            A browser client, an API that orchestrates every run, and pluggable engines and AI models behind it, with reports, code and pipelines as the output.
           </SectionHeading>
           <ArchitectureDiagram name={branding.name} />
         </div>
