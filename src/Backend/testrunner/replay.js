@@ -13,7 +13,7 @@
 // Self-healing loosens a recording's own selectors when every one of them has
 // gone stale. Shared with the  engine so a test heals identically
 // whichever one replays it — see src/testrunner/selfHeal.js for the rules.
-const { VIA_TEXT, describeHeal, healCandidates } = require('../../testrunner/selfHeal');
+const { VIA_TEXT, ambiguousText, describeHeal, healCandidates } = require('../../testrunner/selfHeal');
 // API steps are sent by the server itself, outside the browser's guard --
 // see followSafely for why each redirect hop is checked.
 const { followSafely } = require('../privateNetwork');
@@ -100,13 +100,16 @@ function candidates(page, st) {
     // before the one on screen ("Sign in" on linkedin.com is the first of
     // several): taking the first regardless picks a hidden copy, and the step
     // then times out waiting for it to appear.
+    //
+    // And exactly one match, as in the heal stage: `all` is every visible
+    // match, and firstMatch acts only when it holds one element. The tag
+    // candidate is `narrow`: nested tags of the same kind all "contain" the
+    // text, so several matches there are not a real ambiguity and the exact
+    // text candidate, which keeps only the innermost, gets its turn.
     if (st.tag && st.tag !== '*') {
       try {
-        out.push({
-          how: `<${st.tag}> containing "${text}"`,
-          heal: VIA_TEXT,
-          loc: page.locator(st.tag, { hasText: text }).filter({ visible: true }).first(),
-        });
+        const all = page.locator(st.tag, { hasText: text }).filter({ visible: true });
+        out.push({ how: `<${st.tag}> containing "${text}"`, heal: VIA_TEXT, narrow: true, all, loc: all.first() });
       } catch {
         /* invalid tag — skip */
       }
@@ -114,16 +117,10 @@ function candidates(page, st) {
     // Exact before partial: a short label is contained in many others ("Me"
     // in "Home" and "Messaging"), and a partial match would take whichever
     // comes first on the page rather than the element that says just that.
-    out.push({
-      how: `text "${text}" (exact)`,
-      heal: VIA_TEXT,
-      loc: page.getByText(text, { exact: true }).filter({ visible: true }).first(),
-    });
-    out.push({
-      how: `text "${text}"`,
-      heal: VIA_TEXT,
-      loc: page.getByText(text, { exact: false }).filter({ visible: true }).first(),
-    });
+    for (const exact of [true, false]) {
+      const all = page.getByText(text, { exact }).filter({ visible: true });
+      out.push({ how: exact ? `text "${text}" (exact)` : `text "${text}"`, heal: VIA_TEXT, all, loc: all.first() });
+    }
   }
   return out;
 }
@@ -134,15 +131,34 @@ async function firstMatch(page, st, timeout) {
   if (!cands.length) return null;
   const end = Date.now() + timeout;
   for (;;) {
+    // Several elements showing the text ends the text stage for this pass: a
+    // looser text candidate can only match more of them, never fewer.
+    let ambiguous = false;
     for (const c of cands) {
+      if (ambiguous && c.heal === VIA_TEXT) continue;
       try {
-        if ((await c.loc.count()) > 0) return c;
+        if (!c.all) {
+          if ((await c.loc.count()) > 0) return c;
+          continue;
+        }
+        const n = await c.all.count();
+        if (n === 1) return c;
+        if (n > 1 && !c.narrow) ambiguous = true;
       } catch {
         /* selector no longer parses, or navigation mid-check — try the next */
       }
     }
     if (Date.now() >= end) return null;
     await page.waitForTimeout(120);
+  }
+}
+
+// How many visible elements show exactly this text, for the failure message.
+async function visibleTextCount(page, text) {
+  try {
+    return await page.getByText(text, { exact: true }).filter({ visible: true }).count();
+  } catch {
+    return 0;
   }
 }
 
@@ -203,7 +219,10 @@ async function requireMatch(page, st, timeout, heal) {
     // lead — the same diagnosis the  engine gives.
     const text = fallbackText(st);
     let why = `on ${page.url()}`;
-    if (text) {
+    const shown = text ? await visibleTextCount(page, text) : 0;
+    if (shown > 1) {
+      why += ` — ${ambiguousText(text, shown)}`;
+    } else if (text) {
       const body = normText(await page.textContent('body').catch(() => '')).toLowerCase();
       why += body.includes(normText(text).toLowerCase())
         ? ' — the text IS on the page, so the element moved; re-record this step'
@@ -260,7 +279,9 @@ async function assertStep(page, st, timeout, heal) {
           return;
         }
       }
-      throw new Error(last);
+      const text = !everMatched ? fallbackText(st) : null;
+      const shown = text ? await visibleTextCount(page, text) : 0;
+      throw new Error(shown > 1 ? `${last} — ${ambiguousText(text, shown)}` : last);
     }
     await page.waitForTimeout(150);
   }

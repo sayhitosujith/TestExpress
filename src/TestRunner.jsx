@@ -201,7 +201,7 @@ import useAutoStart, { AUTO_CANCEL_BTN } from "./useAutoStart";
 // backend engine loads the same file straight from Node — and the bundler
 // declines to hand out named ES bindings from it. Below the imports because a
 // require is a statement, and a statement between imports is a lint error.
-const { describeHeal, healInDocument, textMatch } = require("./testrunner/selfHeal");
+const { ambiguousText, describeHeal, healInDocument, textMatch } = require("./testrunner/selfHeal");
 const { parsePw, pickInPage } = require("./testrunner/pwLocator");
 
 
@@ -1178,19 +1178,22 @@ const repairFrom = (el, st, heal) => {
 // still matches. Only the assertion itself compares text strictly.
 const canon = (s) => normText(s).toLowerCase();
 
-// Of several elements containing the text, the useful one is the innermost —
-// every ancestor up to <body> also "contains" it. Fewest descendants wins.
-const mostSpecific = (nodes) =>
-  nodes.reduce((best, n) =>
-    n.querySelectorAll("*").length < best.querySelectorAll("*").length ? n : best,
-  );
+// The distinct elements among several that contain the text: every ancestor
+// up to <body> also "contains" it, so only those holding no other match count.
+const innermost = (nodes) => nodes.filter((n) => !nodes.some((m) => m !== n && n.contains(m)));
 
-// Look for the element by its text: same tag first (most likely), then any tag,
-// exact match before partial. Widening beyond the recorded tag matters when the
-// app renders the same value in a different element than it did at record time.
-function findByText(doc, text, tag) {
+// Rendered, as Playwright's `visible` means it: hidden copies of the same words
+// (a collapsed menu, a mobile header, a modal template) are not candidates.
+const shown = (n) => n.getClientRects().length > 0 && n.ownerDocument.defaultView.getComputedStyle(n).visibility !== "hidden";
+
+// The visible elements showing the text: same tag first (most likely), then any
+// tag, exact match before partial. Widening beyond the recorded tag matters
+// when the app renders the same value in a different element than it did at
+// record time. The first tier with any match is the answer, one element or
+// several; a wider tier could only add matches, never settle a tie.
+function textMatches(doc, text, tag) {
   const target = canon(text);
-  if (!target) return null;
+  if (!target) return [];
   const scopes = tag && tag !== "*" ? [tag, "*"] : ["*"];
   for (const scope of scopes) {
     let nodes;
@@ -1199,12 +1202,21 @@ function findByText(doc, text, tag) {
     } catch {
       continue;
     }
-    const exact = nodes.filter((n) => canon(n.textContent) === target);
-    if (exact.length) return mostSpecific(exact);
-    const partial = nodes.filter((n) => canon(n.textContent).includes(target));
-    if (partial.length) return mostSpecific(partial);
+    for (const fits of [(t) => t === target, (t) => t.includes(target)]) {
+      const hits = innermost(nodes.filter((n) => fits(canon(n.textContent)))).filter(shown);
+      if (hits.length) return hits;
+    }
   }
-  return null;
+  return [];
+}
+
+// The element with this text, only when exactly one visible element has it.
+// The fallback is a rescue and obeys the heal stage's rule: taking the first
+// of several is how a broken "Edit" in row three clicks row one's instead,
+// passes, and saves the wrong locator into the test.
+function findByText(doc, text, tag) {
+  const hits = textMatches(doc, text, tag);
+  return hits.length === 1 ? hits[0] : null;
 }
 
 // "Not found" has two very different causes: the element moved, or the data the
@@ -1218,6 +1230,8 @@ function whyNotFound(doc, st) {
     /* cross-origin or torn down */
   }
   if (!text) return `on ${where}`;
+  const many = textMatches(doc, text, st.tag).length;
+  if (many > 1) return `on ${where} — ${ambiguousText(text, many)}`;
   const body = doc.body ? canon(doc.body.textContent) : "";
   return body.includes(canon(text))
     ? `on ${where} — the text IS on the page, so the element moved; re-record this step`

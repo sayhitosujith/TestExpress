@@ -240,7 +240,23 @@ function describeHeal(heal) {
   return heal.why || `matched by a loosened selector (${heal.selector})`;
 }
 
+/**
+ * Why the text fallback refused to act: the recorded text is on several
+ * visible elements. Shared so both engines say it the same way.
+ *
+ * The fallback is a rescue, so it obeys the heal stage's rule: exactly one
+ * match or nothing. Taking the first of several is how a broken "Edit" in row
+ * three clicks row one's instead, passes, and saves the wrong locator.
+ *
+ * @param {string} text the recorded text.
+ * @param {number} count how many visible elements show it.
+ */
+function ambiguousText(text, count) {
+  return `"${text}" is on ${count} elements, so the step cannot tell which one it meant — re-record this step`;
+}
+
 module.exports = {
+  ambiguousText,
   VIA_RECORDED,
   VIA_TEXT,
   describeHeal,
