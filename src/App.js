@@ -54,7 +54,7 @@ const FIELD_LABEL_STYLE = {
 };
 
 function App() {
-  const { logo: uploadedLogo, name: appName } = useBranding();
+  const { logo: uploadedLogo, name: appName, tagline: appTagline } = useBranding();
   const navigate = useNavigate();
   const location = useLocation();
   // Renamed on the way in: this one opens the session, the imported
@@ -328,10 +328,32 @@ function App() {
         .panel-left::before {
           content: ''; position: absolute; inset: 0;
           background-image:
-            /* Barely-there brand tint. Anything stronger stops the panel reading as white. */
-            radial-gradient(circle at 20% 80%, rgba(16,185,129,0.05) 0%, transparent 55%),
-            radial-gradient(circle at 80% 20%, rgba(124,58,237,0.05) 0%, transparent 55%);
+            /* A light brand tint in two corners, still reading as a white panel. */
+            radial-gradient(circle at 12% 92%, rgba(16,185,129,0.09) 0%, transparent 50%),
+            radial-gradient(circle at 92% 8%, rgba(124,58,237,0.10) 0%, transparent 50%);
         }
+        /* Texture without shapes: a fine dot grid, faded out towards the
+           middle so it frames the diagram instead of sitting behind it. */
+        .panel-left::after {
+          content: ''; position: absolute; inset: 0; pointer-events: none;
+          background-image: radial-gradient(rgba(15,23,42,0.13) 1px, transparent 1.2px);
+          background-size: 18px 18px;
+          -webkit-mask-image: radial-gradient(ellipse at center, transparent 35%, #000 85%);
+          mask-image: radial-gradient(ellipse at center, transparent 35%, #000 85%);
+        }
+        .brand-name {
+          font-size: 24px; font-weight: 700; letter-spacing: 0.04em; line-height: 1.1;
+          background: linear-gradient(135deg, #0284c7 0%, #6d28d9 100%);
+          -webkit-background-clip: text; background-clip: text; color: transparent;
+        }
+        .brand-tagline { margin-top: 4px; font-size: 12.5px; color: #6b7280; font-weight: 400; }
+        .feature-chip {
+          display: inline-flex; align-items: center; gap: 6px;
+          padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
+          color: #374151; background: rgba(255,255,255,0.85);
+          border: 1px solid #e5e7eb; box-shadow: 0 1px 2px rgba(15,23,42,0.05);
+        }
+        .feature-chip i { width: 6px; height: 6px; border-radius: 999px; display: inline-block; }
         .panel-right {
           width: 380px; background: #ffffff;
           padding: 44px 40px; display: flex; flex-direction: column; justify-content: center;
@@ -394,17 +416,24 @@ function App() {
               justifyContent: "space-between",
             }}
           >
-            {/* Brand */}
-            <div style={{ display: "flex", alignItems: "center" }}>
+            {/* Brand: the mark with the name and tagline beside it, so the
+                top of the panel says whose sign-in this is instead of
+                leaving the logo alone in an empty row. Both come from
+                branding, so a renamed install shows its own. */}
+            <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
               <img
                 src={uploadedLogo || logo}
-                alt={appName}
+                alt=""
                 className="logo-animate"
                 style={{
-                  height: 100,
+                  height: 64,
                   objectFit: "contain",
                 }}
               />
+              <div style={{ minWidth: 0 }}>
+                <div className="brand-name">{appName}</div>
+                {appTagline && <div className="brand-tagline">{appTagline}</div>}
+              </div>
             </div>
 
             {/* Takes the space between the logo and the footer line and centres
@@ -422,17 +451,25 @@ function App() {
               <LoopDiagram name={appName} />
             </div>
 
-            <div
-              style={{
-                // Mid-grey: subordinate to the tagline, still AA on white.
-                color: "#6b7280",
-                fontSize: 13,
-                fontWeight: 600,
-                letterSpacing: 3,
-                textTransform: "uppercase",
-              }}
-            >
-             Designed for SDET Professionals
+            <div>
+              {/* What the loop above stands on, in three real capabilities. */}
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                <span className="feature-chip"><i style={{ background: "#059669" }} />Self-healing</span>
+                <span className="feature-chip"><i style={{ background: "#6d28d9" }} />AI test writing</span>
+                <span className="feature-chip"><i style={{ background: "#0284c7" }} />Real browsers &amp; devices</span>
+              </div>
+              <div
+                style={{
+                  // Mid-grey: subordinate to the tagline, still AA on white.
+                  color: "#6b7280",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  letterSpacing: 3,
+                  textTransform: "uppercase",
+                }}
+              >
+                Designed for SDET Professionals
+              </div>
             </div>
           </div>
         </div>
