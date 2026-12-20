@@ -16,6 +16,7 @@ import { PLANS, addedBy, capabilitiesOf, planKind, priceLabel } from "./plans";
 import { VscArrowRight } from "react-icons/vsc";
 import backendPackageJson from "./Backend/package.json";
 import ConnectorIcon from "./ConnectorIcon";
+import ArchitectureDiagram from "./ArchitectureDiagram";
 import PlanComparison from "./PlanComparison";
 import { getConnectorCatalog } from "./api/connectors";
 
@@ -1157,6 +1158,16 @@ function Welcome() {
               </div>
             ))}
           </div>
+        </div>
+      </section>
+
+      {/* ── Architecture ───────────────────────────────────────── */}
+      <section data-section="architecture" className="py-20 px-4 bg-white overflow-hidden">
+        <div className="max-w-6xl mx-auto">
+          <SectionHeading title="How It All Fits Together" tagline="Architecture">
+            Tests start in your browser, run on real engines with AI where it helps, and come back as reports, code and pipelines.
+          </SectionHeading>
+          <ArchitectureDiagram name={branding.name} />
         </div>
       </section>
 

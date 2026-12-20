@@ -34,6 +34,7 @@ export const HOMEPAGE_SECTIONS = [
   { id: "engines", label: "Engines" },
   { id: "workflow", label: "Workflow" },
   { id: "built_on", label: "Built on" },
+  { id: "architecture", label: "Architecture" },
   { id: "plans", label: "Plans" },
   { id: "faq", label: "Questions" },
   { id: "cta", label: "Closing call to action" },
