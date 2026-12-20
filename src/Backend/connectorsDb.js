@@ -98,7 +98,9 @@ function resolveInput(entry, input, stored) {
       continue;
     }
     if (f.type === 'url') {
-      const problem = urlProblem(typed);
+      // allowLocal fields are re-checked with the server's own setting by the
+      // connector's validate, which also says how to enable it.
+      const problem = urlProblem(typed, { allowLocal: Boolean(f.allowLocal) });
       if (problem) throw bad(`${f.label}: ${problem}`);
     }
     values[f.key] = typed;

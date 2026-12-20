@@ -8,7 +8,7 @@
 // A test makes one harmless, read-only call to the app ("who am I" or "list
 // projects"). Nothing is posted, so testing never sends a Slack message or
 // creates a Jira issue.
-const net = require('net');
+const { isPrivateName, allowPrivateNetwork, HOW_TO_ALLOW } = require('./privateNetwork');
 const { signRequest } = require('./awsSigV4');
 
 const TIMEOUT_MS = 10_000;
@@ -21,32 +21,43 @@ const TIMEOUT_MS = 10_000;
  * that RESOLVES to a private address is not caught here; this stops the
  * obvious cases (localhost, private IP literals).
  *
+ * `allowLocal` lifts both rules (http and private hosts) for the one kind of
+ * connector whose whole point is a model on this machine or network -- see
+ * localAiUrlProblem for who may switch that on.
+ *
  * @param {string} raw the URL as typed.
+ * @param {{allowLocal?: boolean}} [options]
  * @returns {string|null}
  */
-function urlProblem(raw) {
+function urlProblem(raw, { allowLocal = false } = {}) {
   let u;
   try {
     u = new URL(String(raw || '').trim());
   } catch {
     return 'Enter a full address, starting with https://';
   }
+  if (allowLocal) return u.protocol === 'http:' || u.protocol === 'https:' ? null : 'The address must start with http:// or https://';
   if (u.protocol !== 'https:') return 'The address must start with https://';
-  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
-    return 'That address is on a private network.';
-  }
-  if (net.isIP(host)) {
-    const v4 = host.split('.').map(Number);
-    const privateV4 =
-      net.isIPv4(host) &&
-      (v4[0] === 10 || v4[0] === 127 || v4[0] === 0 || (v4[0] === 169 && v4[1] === 254) ||
-        (v4[0] === 172 && v4[1] >= 16 && v4[1] <= 31) || (v4[0] === 192 && v4[1] === 168));
-    const privateV6 = net.isIPv6(host) && (host === '::1' || /^f[cd]/.test(host) || host.startsWith('fe80'));
-    if (privateV4 || privateV6) return 'That address is on a private network.';
-  }
+  // The same ranges the test runner's browsers refuse -- see ./privateNetwork.
+  if (isPrivateName(u.hostname)) return 'That address is on a private network.';
   return null;
 }
+
+
+/**
+ * Why a local model's address cannot be used right now, or null. Checked when
+ * the connector is saved and again before every call, so turning
+ * ALLOW_PRIVATE_NETWORK off disconnects a saved localhost model instead of
+ * leaving it callable.
+ *
+ * @param {string} raw the base URL.
+ * @returns {string|null}
+ */
+const localAiUrlProblem = (raw) => {
+  const problem = urlProblem(raw, { allowLocal: allowPrivateNetwork() });
+  if (!problem || allowPrivateNetwork()) return problem;
+  return `${problem} ${HOW_TO_ALLOW}`;
+};
 
 /** The base of a URL field, without a trailing slash. */
 const base = (raw) => String(raw).trim().replace(/\/+$/, '');
@@ -113,6 +124,51 @@ const modelField = (fallback, help) => ({
   required: false,
   help: help || `Used when this AI writes tests. Leave blank for ${fallback}.`,
 });
+
+/**
+ * A connector for a model served on the operator's own hardware through an
+ * OpenAI-compatible API. Ollama and LM Studio differ only in name, port and
+ * where their model names come from, so they share this one shape rather than
+ * two near-identical entries.
+ *
+ * The model is required: there is no sensible default, only whatever the
+ * operator has downloaded. The key is optional, for a server put behind an
+ * authenticating proxy; neither app asks for one by default.
+ */
+function localAiConnector({ id, name, defaultUrl, modelExample, modelHelp }) {
+  return {
+    id,
+    name,
+    category: 'AI · local',
+    description: `Models running in ${name} on your own hardware, free and private. Can write tests when chosen as the default AI. Needs a self-hosted server with ALLOW_PRIVATE_NETWORK=true for local addresses.`,
+    fields: [
+      {
+        key: 'baseUrl',
+        label: 'Server address',
+        type: 'url',
+        allowLocal: true,
+        placeholder: defaultUrl,
+        required: true,
+        help: `${name}'s OpenAI-compatible address, ending in /v1. ${defaultUrl} when it runs on the same machine as this server.`,
+      },
+      { ...modelField(modelExample, modelHelp), required: true, placeholder: modelExample },
+      { key: 'apiKey', label: 'API key', type: 'secret', required: false, help: 'Only if you put a proxy in front of it that asks for one.' },
+    ],
+    validate: (v) => localAiUrlProblem(v.baseUrl) || modelProblem(v.model),
+    async test(v) {
+      // Listing models is read-only, and it also proves the model typed above
+      // is one this server actually has.
+      const { body } = await call(`${base(v.baseUrl)}/models`, {
+        headers: { Accept: 'application/json', ...(v.apiKey ? { Authorization: `Bearer ${v.apiKey}` } : {}) },
+      });
+      const ids = body && Array.isArray(body.data) ? body.data.map((m) => m.id) : [];
+      if (v.model && ids.length && !ids.includes(v.model)) {
+        throw new Error(`${name} answered, but has no model "${v.model}". It has: ${ids.slice(0, 8).join(', ')}${ids.length > 8 ? ', …' : ''}.`);
+      }
+      return `Connected to ${name}. ${ids.length} model${ids.length === 1 ? '' : 's'} available.`;
+    },
+  };
+}
 
 /**
  * Why `raw` is not a usable Google service-account key, or null when it is.
@@ -408,6 +464,20 @@ const CATALOG = [
       return n == null ? 'Key accepted by Groq.' : `Key accepted by Groq. ${n} models available.`;
     },
   },
+  localAiConnector({
+    id: 'ollama',
+    name: 'Ollama',
+    defaultUrl: 'http://localhost:11434/v1',
+    modelExample: 'qwen2.5-coder:14b',
+    modelHelp: 'A model you have pulled, exactly as `ollama list` shows it.',
+  }),
+  localAiConnector({
+    id: 'lmstudio',
+    name: 'LM Studio',
+    defaultUrl: 'http://localhost:1234/v1',
+    modelExample: 'qwen2.5-coder-14b-instruct',
+    modelHelp: 'A downloaded model, exactly as LM Studio\'s Developer tab lists it.',
+  }),
   {
     id: 'msteams',
     name: 'Microsoft Teams',
@@ -494,4 +564,4 @@ const publicCatalog = () =>
 
 const byId = (id) => CATALOG.find((c) => c.id === id) || null;
 
-module.exports = { CATALOG, publicCatalog, byId, urlProblem, jiraSite };
+module.exports = { CATALOG, publicCatalog, byId, urlProblem, jiraSite, localAiUrlProblem };

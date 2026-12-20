@@ -7,8 +7,12 @@
 //
 // A rejected call rejects with an Error carrying the HTTP `status`, so the
 // route can tell a bad key (401/403) from a rate limit (429) from an outage.
+//
+// Each adapter may also define ready(creds): whether stored credentials are
+// enough to call it at all. Without one, an API key is what it takes.
 const Anthropic = require('@anthropic-ai/sdk');
 const { signRequest } = require('../awsSigV4');
+const { localAiUrlProblem } = require('../connectorCatalog');
 
 // Writing a test can mean reading a whole page inventory; allow minutes, not seconds.
 const TIMEOUT_MS = 5 * 60 * 1000;
@@ -90,22 +94,36 @@ const anthropic = {
 };
 
 /**
- * OpenAI's Chat Completions shape, which Groq also speaks.
+ * OpenAI's Chat Completions shape, which Groq, Ollama and LM Studio also speak.
  *
  * @param {object} spec
  * @param {boolean} spec.jsonSchema whether the API constrains output to a schema;
  *   without it (Groq, across its models) JSON mode is used and the schema goes in the prompt.
+ * @param {string} [spec.baseUrl] the fixed API root of a hosted provider.
+ * @param {boolean} [spec.local] a self-hosted server: its root is the
+ *   connector's `baseUrl`, its key is optional, and its address must still pass
+ *   the private-network rule at the moment of the call -- see
+ *   connectorCatalog's localAiUrlProblem.
  */
-function chatCompletions({ id, name, baseUrl, defaultModel, jsonSchema }) {
+function chatCompletions({ id, name, baseUrl, defaultModel, jsonSchema, local = false }) {
+  const root = (creds) => (local ? String(creds.baseUrl).trim().replace(/\/+$/, '') : baseUrl);
   return {
     id,
     name,
     defaultModel,
+    ready: local ? (creds) => !!(creds.baseUrl && creds.model) && !localAiUrlProblem(creds.baseUrl) : undefined,
     async ask(creds, { system, schema, prompt }) {
+      if (local) {
+        const problem = localAiUrlProblem(creds.baseUrl);
+        if (problem) throw Object.assign(new Error(`${name}: ${problem}`), { status: 400 });
+      }
       const model = creds.model || defaultModel;
       const reply = await postJson(
-        `${baseUrl}/chat/completions`,
-        () => ({ Authorization: `Bearer ${creds.apiKey}`, ...(creds.organization ? { 'OpenAI-Organization': creds.organization } : {}) }),
+        `${root(creds)}/chat/completions`,
+        () => ({
+          ...(creds.apiKey ? { Authorization: `Bearer ${creds.apiKey}` } : {}),
+          ...(creds.organization ? { 'OpenAI-Organization': creds.organization } : {}),
+        }),
         {
           model,
           messages: [
@@ -131,6 +149,12 @@ function chatCompletions({ id, name, baseUrl, defaultModel, jsonSchema }) {
 
 const openai = chatCompletions({ id: 'openai', name: 'OpenAI ChatGPT', baseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-5-mini', jsonSchema: true });
 const groq = chatCompletions({ id: 'groq', name: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', defaultModel: 'openai/gpt-oss-120b', jsonSchema: false });
+// Both accept response_format json_schema (and LM Studio refuses the
+// json_object fallback), so the schema is enforced rather than only asked for.
+// No default model: the connector requires one, as only the operator knows
+// what they have downloaded.
+const ollama = chatCompletions({ id: 'ollama', name: 'Ollama', defaultModel: null, jsonSchema: true, local: true });
+const lmstudio = chatCompletions({ id: 'lmstudio', name: 'LM Studio', defaultModel: null, jsonSchema: true, local: true });
 
 const gemini = {
   id: 'gemini',
@@ -171,6 +195,7 @@ const bedrock = {
   id: 'bedrock',
   name: 'Amazon Bedrock',
   defaultModel: null,
+  ready: (creds) => !!(creds.accessKeyId && creds.secretAccessKey && creds.region),
   async ask(creds, { system, schema, prompt }) {
     if (!creds.model) {
       throw Object.assign(new Error('Amazon Bedrock needs a Model ID: add one to Amazon Bedrock in Super Admin → Settings → MCP servers.'), { status: 400 });
@@ -197,8 +222,12 @@ const bedrock = {
   },
 };
 
-/** Every provider, in the order used when the Super Admin's default is unavailable. */
-const PROVIDERS = [anthropic, openai, gemini, groq, bedrock];
+/**
+ * Every provider, in the order used when the Super Admin's default is
+ * unavailable. Local models come last: a slow model on somebody's own
+ * hardware should be chosen deliberately, not fallen into.
+ */
+const PROVIDERS = [anthropic, openai, gemini, groq, bedrock, ollama, lmstudio];
 
 const providerById = (id) => PROVIDERS.find((p) => p.id === id) || null;
 

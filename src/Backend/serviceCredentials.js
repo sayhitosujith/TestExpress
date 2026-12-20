@@ -26,7 +26,7 @@ const teamDb = require('./teamDb');
 
 // Every service whose server default is cached here: the runner's own three,
 // and the AI providers tests can be written with (see ai/choice.js).
-const SERVICE_IDS = ['anthropic', 'qase', 'sheets', 'openai', 'gemini', 'groq', 'bedrock'];
+const SERVICE_IDS = ['anthropic', 'qase', 'sheets', 'openai', 'gemini', 'groq', 'bedrock', 'ollama', 'lmstudio'];
 
 /** The services an account may bring its own key for, and the field that holds it. */
 const ACCOUNT_SERVICES = { anthropic: 'apiKey', qase: 'apiToken' };

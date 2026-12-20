@@ -15,9 +15,11 @@ const DEFAULT_KEY = 'default_ai_provider';
 
 const scope = new AsyncLocalStorage();
 
-/** Whether stored credentials are enough to call the provider at all. */
-const usable = (id, creds) =>
-  !!creds && (id === 'bedrock' ? !!(creds.accessKeyId && creds.secretAccessKey && creds.region) : !!creds.apiKey);
+/** Whether stored credentials are enough to call the provider at all; each provider says what that takes. */
+const usable = (id, creds) => {
+  const provider = providerById(id);
+  return !!creds && !!provider && (provider.ready ? provider.ready(creds) : !!creds.apiKey);
+};
 
 /** The Super Admin's chosen default provider id, or null for "first connected". */
 async function getDefaultProvider() {
@@ -59,8 +61,8 @@ async function resolveAi(email) {
 }
 
 const SETUP = [
-  'A Super Admin connects an AI in Super Admin → Settings → MCP servers (Anthropic Claude, OpenAI ChatGPT, Google Gemini, Groq or Amazon Bedrock)',
-  'and picks the default there. Gemini and Groq have free keys.',
+  'A Super Admin connects an AI in Super Admin → Settings → MCP servers (Anthropic Claude, OpenAI ChatGPT, Google Gemini, Groq, Amazon Bedrock, Ollama or LM Studio)',
+  'and picks the default there. Gemini and Groq have free keys; Ollama and LM Studio run free models on your own hardware.',
   'You can also add your own Claude key in Settings → MCP servers.',
 ];
 
