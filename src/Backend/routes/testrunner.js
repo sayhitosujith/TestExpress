@@ -30,6 +30,9 @@ const { authenticate, identify } = require('../requireRole');
 const { isPrivilegedRole } = require('../accounts');
 const { requirePlan } = require('../requirePlan');
 const { asyncJob, jobStatus } = require('../testrunner/aiJobs');
+// Every browser context this router opens refuses private addresses on a
+// hosted server -- see the note at the top of that module.
+const { addressProblem, guardContext, followSafely } = require('../privateNetwork');
 
 const router = express.Router();
 
@@ -291,11 +294,16 @@ function createSession(opts) {
 
 async function openSession({ url, headless, browser, device, ownerEmail }) {
   const target = resolveUrl(url || '/', 'http://localhost:3000/');
+  // Said up front, in words, rather than as the bare net::ERR_BLOCKED_BY_CLIENT
+  // the guard below would otherwise produce on the first page.
+  const refused = await addressProblem(target);
+  if (refused) throw Object.assign(new Error(refused), { status: 400 });
   const type = browserId(browser);
   const dev = deviceById(device);
   const br = await getBrowser(type, headless);
   const { options, note } = contextOptions(type, dev.id);
   const context = await br.newContext(options);
+  await guardContext(context);
   const id = crypto.randomUUID();
   const s = {
     id,
@@ -598,6 +606,8 @@ router.post('/session/:id/goto', async (req, res) => {
   if (!s) return;
   try {
     const target = resolveUrl(req.body?.url, s.baseUrl);
+    const refused = await addressProblem(target);
+    if (refused) throw new Error(refused);
     await s.page.goto(target, { waitUntil: 'domcontentloaded' });
     res.json(state(s));
   } catch (err) {
@@ -810,13 +820,35 @@ function withScratchPage(url, act) {
   return holdingBrowsers(() => scratchPage(url, act));
 }
 
+/**
+ * A headless context that reads pages but records nothing: the recorder is
+ * installed behind a no-op binding, because the recorder needs __trEvent to
+ * exist before it installs __trLocator, which the page inventory reads. Shared
+ * by the crawl and the healer so both see pages through the
+ * same locators and the same private-address guard. The caller closes it.
+ *
+ * @returns {Promise<import('playwright').BrowserContext>}
+ */
+async function scratchContext() {
+  const br = await getBrowser(DEFAULT_BROWSER, true);
+  const context = await br.newContext(contextOptions(DEFAULT_BROWSER, DEFAULT_DEVICE).options);
+  try {
+    await guardContext(context);
+    await context.exposeBinding('__trEvent', () => {});
+    await addRecorderScripts(context);
+    return context;
+  } catch (err) {
+    await context.close().catch(() => {});
+    throw err;
+  }
+}
+
 async function scratchPage(url, act) {
   let context = null;
   try {
-    const br = await getBrowser(DEFAULT_BROWSER, true);
-    context = await br.newContext(contextOptions(DEFAULT_BROWSER, DEFAULT_DEVICE).options);
-    await context.exposeBinding('__trEvent', () => {});
-    await addRecorderScripts(context);
+    const refused = await addressProblem(url);
+    if (refused) return { inventory: null, note: refused, pageUrl: url };
+    context = await scratchContext();
     const page = await context.newPage();
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: CRAWL_TIMEOUT_MS });
     // Client-rendered forms appear after DOMContentLoaded; give them a moment,
@@ -913,7 +945,12 @@ async function loadSpec({ specText, specUrl }) {
   let note = null;
   if (!text && specUrl) {
     try {
-      const r = await fetch(new URL(specUrl).href, { signal: AbortSignal.timeout(SPEC_FETCH_TIMEOUT_MS) });
+      // One time budget across every redirect hop, not one per hop.
+      const signal = AbortSignal.timeout(SPEC_FETCH_TIMEOUT_MS);
+      const r = await followSafely(new URL(specUrl).href, async (target) => {
+        const res = await fetch(target, { redirect: 'manual', signal });
+        return { status: res.status, location: res.headers.get('location'), response: res };
+      });
       if (!r.ok) note = `the OpenAPI URL answered ${r.status}`;
       else text = await r.text();
     } catch (err) {
@@ -1051,7 +1088,7 @@ router.post('/heal', authenticate, requirePlan('record'), requireAi, asyncJob(as
   }
 }));
 
-// GET /api/testrunner/jobs/:id: the outcome of a background AI job (see aiJobs).
+// GET /api/testrunner/jobs/:id: the outcome of a background job (see aiJobs).
 router.get('/jobs/:id', authenticate, jobStatus);
 
 module.exports = router;

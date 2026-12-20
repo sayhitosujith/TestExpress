@@ -13,6 +13,10 @@
 // current CSV row at run time. Without a data set the text stays `{{col}}` and
 // is sent as typed.
 
+const fs = require('fs');
+// The same private-address rules every other server-side request follows.
+const { isPrivateName, allowPrivateNetwork, addressProblem, HOW_TO_ALLOW } = require('../privateNetwork');
+
 const MAX_THREADS = 50;
 const MAX_LOOPS = 200;
 const MAX_RAMP_UP_SECONDS = 300;
@@ -138,24 +142,6 @@ const restoreTemplates = (str, asVariables) =>
 const applyTemplate = (str, hasDataSet) =>
   hasDataSet ? String(str).replace(TEMPLATE_RE, (_, name) => `\${${name}}`) : str;
 
-// A baseline guard, not a substitute for a real allow-list: this only catches
-// a target naming a loopback/private address literally. It does not resolve
-// DNS to catch a hostname that *points at* one (a rebind), which would need
-// an async lookup here — worth doing before this is opened up further.
-function isPrivateLiteral(hostname) {
-  const host = hostname.toLowerCase();
-  return (
-    host === 'localhost' ||
-    host === '::1' ||
-    /^127\./.test(host) ||
-    /^0\.0\.0\.0$/.test(host) ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-    /^169\.254\./.test(host)
-  );
-}
-
 /**
  * Validates and normalises one target URL + method, sharing the caller's
  * headers/body — every target in a run answers to the same auth header or
@@ -176,11 +162,12 @@ function normaliseTarget(input, index, sharedHeaders, sharedBody, hasDataSet, ba
   }
   if (!/^https?:$/.test(url.protocol)) bad(`${label}: only http and https are supported.`);
   // Checked on the restored hostname: a templated host ("{{tenant}}.example.com")
-  // would otherwise compare its protected placeholder token against this list
-  // and never match, silently skipping a guard that matters more, not less,
-  // once the actual host is only known at run time from a CSV.
-  if (isPrivateLiteral(restoreTemplates(url.hostname, false))) {
-    bad(`${label}: cannot be a loopback or private address.`);
+  // would otherwise compare its protected placeholder token against the rules
+  // and never match. This is only the quick, by-name check that can answer
+  // while the form is validated; targetProblem does the full one, per CSV row
+  // and with DNS, before a run starts.
+  if (!allowPrivateNetwork() && isPrivateName(restoreTemplates(url.hostname, false))) {
+    bad(`${label}: cannot be a loopback or private address. ${HOW_TO_ALLOW}`);
   }
 
   const method = String(input?.method || 'GET').toUpperCase();
@@ -275,8 +262,75 @@ function normalisePlan(input = {}, dataSet = null) {
   };
 }
 
+/**
+ * A data set's rows as objects keyed by column, parsed with the same parser
+ * the upload was validated with. Shared by the k6 run files and the target
+ * check, so both see exactly the same values.
+ *
+ * @param {{path: string}} dataSet
+ * @returns {object[]}
+ */
+function dataSetRows(dataSet) {
+  const [header, ...rows] = parseCsv(fs.readFileSync(dataSet.path, 'utf8'));
+  return rows.map((r) => Object.fromEntries(header.map((h, i) => [h, r[i]])));
+}
+
+/**
+ * The URL k6 will request for a target and data row. Must stay identical to
+ * the URL built in k6.js's script (hit()): that is the address actually
+ * requested, so it is the one that has to be checked.
+ *
+ * @param {object} target a normalised target.
+ * @param {object|null} row a data-set row, or null.
+ * @returns {string}
+ */
+function targetUrlFor(target, row) {
+  const fill = (s) => (row ? String(s).replace(/\$\{(\w+)\}/g, (m, k) => (k in row ? row[k] : m)) : s);
+  return `${target.protocol}://${fill(target.domain)}:${target.port}${fill(target.path)}`;
+}
+
+/**
+ * Why a run must not start because it would load a private address, or null.
+ *
+ * Every address the run can hit is checked, not only the URL as typed: with a
+ * data set the host can come from the CSV ("${tenant}.example.com"), and a
+ * row's value is free to name 127.0.0.1 or to smuggle a host in with "@".
+ * Each distinct origin is checked once, by name and by DNS.
+ *
+ * A load test pointed inward is worse than one request: it is built to send
+ * hundreds at once, at the server's own neighbours.
+ *
+ * @param {object} plan from normalisePlan.
+ * @returns {Promise<string|null>}
+ */
+async function targetProblem(plan) {
+  if (allowPrivateNetwork()) return null;
+  const rows = plan.dataSet ? dataSetRows(plan.dataSet) : [null];
+  const origins = new Map();
+  plan.requests.forEach((target, t) => {
+    rows.forEach((row, r) => {
+      let origin;
+      try {
+        origin = new URL(targetUrlFor(target, row)).origin;
+      } catch {
+        return; // k6 would fail this request itself; it reaches nobody.
+      }
+      if (!origins.has(origin)) origins.set(origin, { t, r: row ? r + 1 : null });
+    });
+  });
+  for (const [origin, where] of origins) {
+    // eslint-disable-next-line no-await-in-loop
+    const refused = await addressProblem(origin);
+    if (refused) return `Target #${where.t + 1}${where.r ? `, data row ${where.r},` : ''} would load ${origin}. ${refused}`;
+  }
+  return null;
+}
+
 module.exports = {
   normalisePlan,
+  dataSetRows,
+  targetUrlFor,
+  targetProblem,
   parseCsv,
   validateCsvRows,
   MAX_THREADS,

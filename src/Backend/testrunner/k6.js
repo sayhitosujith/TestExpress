@@ -15,8 +15,12 @@
 //     each tagged metric makes k6 report it separately -- that is what fills
 //     the per-request breakdown.
 //
-// Redirect hops are requests of their own in k6's counts, so a redirecting URL
-// shows more samples than iterations.
+// On a self-hosted server, redirect hops are requests of their own in k6's
+// counts, so a redirecting URL shows more samples than iterations. On a hosted
+// one redirects are not followed at all (followRedirects false): k6 cannot
+// check where a redirect points, and a public URL answering "302 to
+// http://169.254.169.254/" would otherwise aim the whole load inward. The 3xx
+// itself is then the measured response.
 //
 // The script itself is a fixed string. The caller's plan reaches it only as
 // data (plan.json, rows.json, read with open()), never spliced into code, so
@@ -26,7 +30,8 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { runProcess } = require('./loadProcess');
-const { parseCsv } = require('./loadPlan');
+const { dataSetRows } = require('./loadPlan');
+const { allowPrivateNetwork } = require('../privateNetwork');
 
 // ---- discovery --------------------------------------------------------
 
@@ -111,6 +116,8 @@ PLAN.targets.forEach((t, i) => {
 export const options = {
   scenarios,
   thresholds,
+  // k6's own default is 10.
+  maxRedirects: PLAN.followRedirects ? 10 : 0,
   discardResponseBodies: true,
   summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)'],
 };
@@ -159,15 +166,14 @@ function writeRunFiles(dir, plan, timeoutMs) {
     rampUpSeconds: plan.rampUpSeconds,
     auth: plan.auth,
     hasData: !!plan.dataSet,
+    followRedirects: allowPrivateNetwork(),
     // A backstop past the route's own timeout, which is what normally stops an
     // overrunning run.
     maxDuration: `${Math.ceil(timeoutMs / 1000) + 60}s`,
   };
   fs.writeFileSync(path.join(dir, 'plan.json'), JSON.stringify(runPlan), 'utf8');
   if (plan.dataSet) {
-    const [header, ...rows] = parseCsv(fs.readFileSync(plan.dataSet.path, 'utf8'));
-    const objects = rows.map((r) => Object.fromEntries(header.map((h, i) => [h, r[i]])));
-    fs.writeFileSync(path.join(dir, 'rows.json'), JSON.stringify(objects), 'utf8');
+    fs.writeFileSync(path.join(dir, 'rows.json'), JSON.stringify(dataSetRows(plan.dataSet)), 'utf8');
   }
 }
 

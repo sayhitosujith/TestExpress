@@ -258,7 +258,7 @@ router.get('/runs', authenticate, requirePerformancePlan, (req, res) => {
 // `engine` in the body is ignored: every run is k6. A frontend from before
 // JMeter was removed may still ask for "jmeter", and running its plan on k6
 // answers it in the same shape, which beats refusing it.
-router.post('/runs', authenticate, requirePerformancePlan, (req, res) => {
+router.post('/runs', authenticate, requirePerformancePlan, async (req, res) => {
   const pre = engine.preflight();
   if (!pre.canRun) {
     res.status(501).json({ error: pre.missing.join(' ') });
@@ -283,6 +283,13 @@ router.post('/runs', authenticate, requirePerformancePlan, (req, res) => {
     plan = loadPlan.normalisePlan(req.body, dataSet);
   } catch (err) {
     res.status(err.status || 400).json({ error: err.message });
+    return;
+  }
+  // Every address the run could hit, including hosts filled in from the CSV,
+  // checked before a single virtual user starts -- see targetProblem.
+  const refused = await loadPlan.targetProblem(plan).catch((err) => `The targets could not be checked: ${err.message}`);
+  if (refused) {
+    res.status(400).json({ error: refused });
     return;
   }
 

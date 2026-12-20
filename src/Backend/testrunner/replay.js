@@ -14,6 +14,9 @@
 // gone stale. Shared with the  engine so a test heals identically
 // whichever one replays it — see src/testrunner/selfHeal.js for the rules.
 const { VIA_TEXT, describeHeal, healCandidates } = require('../../testrunner/selfHeal');
+// API steps are sent by the server itself, outside the browser's guard --
+// see followSafely for why each redirect hop is checked.
+const { followSafely } = require('../privateNetwork');
 const { pwLocator } = require('../../testrunner/pwLocator');
 
 // The REST step. Only the transport is this file's business — the model, the
@@ -322,7 +325,19 @@ async function apiRequestStep(page, st, session, timeout) {
   const t0 = Date.now();
   let response;
   try {
-    response = await page.request.fetch(url, options);
+    response = await followSafely(
+      url,
+      async (target, { asGet }) => {
+        const hop = { ...options, maxRedirects: 0 };
+        if (asGet) {
+          hop.method = 'GET';
+          delete hop.data;
+        }
+        const res = await page.request.fetch(target, hop);
+        return { status: res.status(), location: res.headers().location, response: res };
+      },
+      { method: step.method },
+    );
   } catch (err) {
     // Connection refused, DNS failure, timeout. Name the address: the usual
     // cause is a relative URL resolved against the wrong base, and the resolved
